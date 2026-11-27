@@ -93,14 +93,14 @@ export function Navbar() {
 
   return (
     <>
-      {/* Clean Top Header: Logo left, Search + Hamburger/CMS right */}
-      <header className="fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-neutral-950/85 backdrop-blur-md">
+      {/* Seamless Top Header: Wordmark left, frameless Search + Hamburger/CMS right */}
+      <header className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.06] bg-[#0b0c10]/85 backdrop-blur-md">
         <nav className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link
             to="/"
-            className="flex shrink-0 items-center font-sans text-xl tracking-tighter select-none sm:text-2xl"
+            className="flex shrink-0 items-center font-sans text-xl tracking-tight select-none sm:text-2xl"
           >
-            <span className="font-extrabold text-white">Levi</span>
+            <span className="font-extrabold tracking-tight text-white">Levi</span>
             <span className="bg-linear-to-r from-indigo-400 via-violet-400 to-indigo-300 bg-clip-text font-semibold text-transparent">
               Stream
             </span>
@@ -128,18 +128,16 @@ export function Navbar() {
             })}
           </div>
 
-          {/* Right Actions: Search trigger + Mobile Hamburger / Desktop CMS */}
+          {/* Right Actions: Frameless Search trigger + Mobile Hamburger / Desktop CMS */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            <Button
+            <button
               type="button"
-              variant="ghost"
-              size="icon"
-              className="size-9 rounded-xl text-zinc-300"
+              className="cursor-pointer border-0 bg-transparent p-2 text-neutral-300 transition-all hover:text-white active:scale-95"
               onClick={() => setSearchOpen(true)}
               aria-label="Cari film atau serial"
             >
-              <Search className="size-4.5" />
-            </Button>
+              <Search className="h-5 w-5" strokeWidth={1.75} />
+            </button>
 
             {/* Desktop CMS Quick Link */}
             <Button asChild variant="glass" size="sm" className="hidden rounded-xl md:inline-flex">
@@ -149,17 +147,15 @@ export function Navbar() {
               </Link>
             </Button>
 
-            {/* Mobile Hamburger Button */}
-            <Button
+            {/* Mobile Frameless Hamburger Button */}
+            <button
               type="button"
-              variant="glass"
-              size="icon"
-              className="size-9 rounded-xl md:hidden"
+              className="cursor-pointer border-0 bg-transparent p-2 text-neutral-300 transition-all hover:text-white active:scale-95 md:hidden"
               onClick={() => setDrawerOpen(true)}
               aria-label="Buka menu navigasi"
             >
-              <Menu className="size-4.5" />
-            </Button>
+              <Menu className="h-5 w-5" strokeWidth={1.75} />
+            </button>
           </div>
         </nav>
       </header>
