@@ -1,5 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Calendar, Clock, Film, Play, Sparkles, Star, Tv, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Film,
+  LayoutGrid,
+  List,
+  Play,
+  Sparkles,
+  Star,
+  Tv,
+  Users,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { DetailSkeleton } from '@/components/DetailSkeleton';
@@ -23,6 +37,8 @@ interface DisplayEpisode {
   runtimeMinutes: number | null;
 }
 
+const EPISODES_PER_PAGE = 10;
+
 export function WatchPage() {
   const navigate = useNavigate();
   const { mediaType: rawType, tmdbId: rawId } = useParams<{
@@ -38,6 +54,8 @@ export function WatchPage() {
   const [videoSourceMode, setVideoSourceMode] = useState<'cms' | 'trailer'>('cms');
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [activeEpisodeKey, setActiveEpisodeKey] = useState<string | null>(null);
+  const [episodeViewMode, setEpisodeViewMode] = useState<'list' | 'grid'>('list');
+  const [episodePage, setEpisodePage] = useState<number>(1);
 
   const handleBack = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx;
@@ -71,7 +89,6 @@ export function WatchPage() {
   const detail = detailQuery.data?.detail;
   const cmsPost = cmsPostQuery.data;
 
-  // Derive available seasons from CMS episodes + TMDB seasons
   const availableSeasons = useMemo(() => {
     const set = new Set<number>();
     for (const ep of cmsPost?.episodes ?? []) {
@@ -129,6 +146,13 @@ export function WatchPage() {
       runtimeMinutes: ep.runtimeMinutes,
     }));
   }, [mediaType, cmsPost?.episodes, currentSeason, seasonEpisodesQuery.data]);
+
+  const totalEpisodePages = Math.max(1, Math.ceil(displayEpisodes.length / EPISODES_PER_PAGE));
+  const safeEpisodePage = Math.min(episodePage, totalEpisodePages);
+  const pagedEpisodes = useMemo(() => {
+    const start = (safeEpisodePage - 1) * EPISODES_PER_PAGE;
+    return displayEpisodes.slice(start, start + EPISODES_PER_PAGE);
+  }, [displayEpisodes, safeEpisodePage]);
 
   const activeEpisode = useMemo(() => {
     if (displayEpisodes.length === 0) return null;
@@ -247,7 +271,7 @@ export function WatchPage() {
           )}
         </section>
 
-        {/* Netflix-style Season & Episode Selector (TV Shows Only) */}
+        {/* Netflix-style Season & Episode Selector with List/Grid Toggle & 10-item Pagination */}
         {mediaType === 'tv' && availableSeasons.length > 0 ? (
           <section className="mb-8 rounded-2xl border border-white/10 bg-[#12131a] p-4 sm:p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
@@ -262,30 +286,102 @@ export function WatchPage() {
                 ) : null}
               </div>
 
-              <select
-                aria-label="Pilih Season"
-                value={currentSeason}
-                onChange={(e) => {
-                  setSelectedSeason(Number.parseInt(e.target.value, 10));
-                  setActiveEpisodeKey(null);
-                }}
-                className="h-9 cursor-pointer rounded-xl border border-white/12 bg-[#0b0d14] px-3 text-xs font-medium text-zinc-100 focus:border-indigo-400/60 focus:outline-none sm:text-sm"
-              >
-                {availableSeasons.map((sNum) => (
-                  <option key={sNum} value={sNum}>
-                    Season {sNum}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Pilih Season"
+                  value={currentSeason}
+                  onChange={(e) => {
+                    setSelectedSeason(Number.parseInt(e.target.value, 10));
+                    setActiveEpisodeKey(null);
+                    setEpisodePage(1);
+                  }}
+                  className="h-9 cursor-pointer rounded-xl border border-white/12 bg-[#0b0d14] px-3 text-xs font-medium text-zinc-100 focus:border-indigo-400/60 focus:outline-none sm:text-sm"
+                >
+                  {availableSeasons.map((sNum) => (
+                    <option key={sNum} value={sNum}>
+                      Season {sNum}
+                    </option>
+                  ))}
+                </select>
+
+                {/* List vs Grid View Mode Toggle */}
+                <div
+                  role="group"
+                  aria-label="Mode tampilan episode"
+                  className="inline-flex items-center rounded-xl border border-white/12 bg-[#0b0d14] p-0.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setEpisodeViewMode('list')}
+                    aria-label="Tampilan List"
+                    className={cn(
+                      'cursor-pointer rounded-lg p-1.5 transition-colors',
+                      episodeViewMode === 'list'
+                        ? 'bg-indigo-500 text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    )}
+                  >
+                    <List className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEpisodeViewMode('grid')}
+                    aria-label="Tampilan Grid"
+                    className={cn(
+                      'cursor-pointer rounded-lg p-1.5 transition-colors',
+                      episodeViewMode === 'grid'
+                        ? 'bg-indigo-500 text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    )}
+                  >
+                    <LayoutGrid className="size-4" />
+                  </button>
+                </div>
+              </div>
             </div>
 
             {displayEpisodes.length === 0 ? (
               <p className="py-6 text-center text-xs text-zinc-400">
                 Daftar episode untuk Season {currentSeason} belum tersedia.
               </p>
+            ) : episodeViewMode === 'grid' ? (
+              /* Compact Grid Mode */
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+                {pagedEpisodes.map((ep) => {
+                  const key = `${ep.seasonNumber}:${ep.episodeNumber}`;
+                  const isActive =
+                    activeEpisode?.seasonNumber === ep.seasonNumber &&
+                    activeEpisode?.episodeNumber === ep.episodeNumber &&
+                    Boolean(ep.videoUrl);
+
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!ep.videoUrl}
+                      onClick={() => {
+                        setActiveEpisodeKey(key);
+                        setVideoSourceMode('cms');
+                      }}
+                      title={ep.title}
+                      className={cn(
+                        'flex h-11 items-center justify-center rounded-xl border text-xs font-semibold transition-colors',
+                        isActive
+                          ? 'border-indigo-400 bg-indigo-500 text-white shadow-sm shadow-indigo-500/30'
+                          : ep.videoUrl
+                            ? 'cursor-pointer border-white/10 bg-white/4 text-zinc-200 hover:border-white/25 hover:bg-white/10'
+                            : 'cursor-not-allowed border-white/6 bg-white/2 text-zinc-500 opacity-50'
+                      )}
+                    >
+                      Ep {ep.episodeNumber}
+                    </button>
+                  );
+                })}
+              </div>
             ) : (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {displayEpisodes.map((ep) => {
+              /* Default List Mode */
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {pagedEpisodes.map((ep) => {
                   const key = `${ep.seasonNumber}:${ep.episodeNumber}`;
                   const isActive =
                     activeEpisode?.seasonNumber === ep.seasonNumber &&
@@ -350,6 +446,35 @@ export function WatchPage() {
                 })}
               </div>
             )}
+
+            {/* Episode Pagination Controls (> 10 episodes) */}
+            {totalEpisodePages > 1 ? (
+              <div className="mt-4 flex items-center justify-center gap-2 border-t border-white/8 pt-3">
+                <button
+                  type="button"
+                  disabled={safeEpisodePage <= 1}
+                  onClick={() => setEpisodePage((p) => Math.max(1, p - 1))}
+                  aria-label="Halaman episode sebelumnya"
+                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#0b0d14] text-zinc-300 hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft className="size-4" />
+                </button>
+
+                <span className="px-2 text-xs font-medium text-zinc-300">
+                  {safeEpisodePage} / {totalEpisodePages}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={safeEpisodePage >= totalEpisodePages}
+                  onClick={() => setEpisodePage((p) => Math.min(totalEpisodePages, p + 1))}
+                  aria-label="Halaman episode berikutnya"
+                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#0b0d14] text-zinc-300 hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronRight className="size-4" />
+                </button>
+              </div>
+            ) : null}
           </section>
         ) : null}
 

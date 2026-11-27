@@ -27,6 +27,7 @@ export interface ValidatedPostPayload {
   original_language: string | null;
   vote_average: number | null;
   markdown_content: string | null;
+  is_featured: number;
   is_trending: number;
   status: PostStatus;
   published_at: string;
@@ -225,6 +226,8 @@ export function validatePostPayload(
       : null;
 
   const markdownContent = sanitizeMarkdownInput(body.markdown_content);
+  const isFeatured =
+    body.is_featured === true || body.is_featured === 1 || body.is_featured === '1' ? 1 : 0;
   const isTrending =
     body.is_trending === true || body.is_trending === 1 || body.is_trending === '1' ? 1 : 0;
   const status: PostStatus = body.status === 'draft' ? 'draft' : 'published';
@@ -248,6 +251,7 @@ export function validatePostPayload(
       original_language: originalLanguage,
       vote_average: voteAverage,
       markdown_content: markdownContent,
+      is_featured: isFeatured,
       is_trending: isTrending,
       status,
       published_at: publishedAt,

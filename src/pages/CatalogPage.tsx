@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpDown, Globe } from 'lucide-react';
+import { ArrowUpDown, ChevronLeft, ChevronRight, Globe } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { MovieCard } from '@/components/MovieCard';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
 import { type CatalogSortOption, fetchDiscoverByType } from '@/lib/tmdb';
+import { cn } from '@/lib/utils';
 import type { MediaCardItem, MediaType } from '@/types/media';
 
 interface CatalogPageProps {
@@ -25,9 +26,25 @@ const LANGUAGE_OPTIONS = [
   { value: 'zh', label: 'Mandarin (zh)' },
 ];
 
+function getVisiblePageNumbers(current: number, total: number): number[] {
+  const maxButtons = 5;
+  if (total <= maxButtons) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  let start = Math.max(1, current - 2);
+  const end = Math.min(total, start + maxButtons - 1);
+  start = Math.max(1, end - maxButtons + 1);
+  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+}
+
 export function CatalogPage({ mediaType }: CatalogPageProps) {
+  return <CatalogPageInner key={mediaType} mediaType={mediaType} />;
+}
+
+function CatalogPageInner({ mediaType }: CatalogPageProps) {
   const [sort, setSort] = useState<CatalogSortOption>('latest');
   const [language, setLanguage] = useState<string>('all');
+  const [page, setPage] = useState<number>(1);
 
   const cmsQuery = useQuery({
     queryKey: ['catalog-cms', mediaType],
@@ -37,43 +54,61 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
 
   const cmsFiltered = useMemo(() => {
     const cards = (cmsQuery.data?.items ?? []).map(postRecordToCard);
-    if (language === 'all') return cards;
-    return cards.filter((item) => item.originalLanguage === language);
-  }, [cmsQuery.data, language]);
+    const langFiltered =
+      language === 'all' ? cards : cards.filter((item) => item.originalLanguage === language);
 
-  // Smart < 10 Fallback: fetch TMDB Discover whenever CMS items on this view are < 10
-  const needsTmdbFallback = !cmsQuery.isLoading && cmsFiltered.length < 10;
+    if (sort === 'rating') {
+      return [...langFiltered].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    }
+    if (sort === 'year') {
+      return [...langFiltered].sort(
+        (a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0)
+      );
+    }
+    return langFiltered;
+  }, [cmsQuery.data, language, sort]);
+
+  // Smart < 10 Fallback on page 1, and full TMDB pagination on page >= 2
+  const needsTmdb = page > 1 || (!cmsQuery.isLoading && cmsFiltered.length < 10);
 
   const tmdbDiscoverQuery = useQuery({
-    queryKey: ['catalog-discover', mediaType, sort, language],
-    queryFn: () => fetchDiscoverByType(mediaType, { sort, language, page: 1 }),
-    enabled: needsTmdbFallback,
+    queryKey: ['catalog-discover', mediaType, sort, language, page],
+    queryFn: () => fetchDiscoverByType(mediaType, { sort, language, page }),
+    enabled: needsTmdb,
     staleTime: 15 * 60_000,
   });
 
   const items = useMemo(() => {
-    const combined: MediaCardItem[] = [...cmsFiltered];
-    if (combined.length < 10) {
-      const seen = new Set(combined.map((c) => `${c.mediaType}-${c.tmdbId}`));
-      for (const tmdbItem of tmdbDiscoverQuery.data?.items ?? []) {
-        if (!seen.has(`${tmdbItem.mediaType}-${tmdbItem.tmdbId}`)) {
-          seen.add(`${tmdbItem.mediaType}-${tmdbItem.tmdbId}`);
-          combined.push(tmdbItem);
+    if (page === 1) {
+      const combined: MediaCardItem[] = [...cmsFiltered];
+      if (combined.length < 10) {
+        const seen = new Set(combined.map((c) => `${c.mediaType}-${c.tmdbId}`));
+        for (const tmdbItem of tmdbDiscoverQuery.data?.items ?? []) {
+          if (!seen.has(`${tmdbItem.mediaType}-${tmdbItem.tmdbId}`)) {
+            seen.add(`${tmdbItem.mediaType}-${tmdbItem.tmdbId}`);
+            combined.push(tmdbItem);
+          }
+          if (combined.length >= 20) break;
         }
-        if (combined.length >= 20) break;
       }
+      return combined.slice(0, 20);
     }
 
-    if (sort === 'rating') {
-      return [...combined].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-    }
-    if (sort === 'year') {
-      return [...combined].sort((a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0));
-    }
-    return combined;
-  }, [cmsFiltered, tmdbDiscoverQuery.data, sort]);
+    const seenCms = new Set(cmsFiltered.map((c) => `${c.mediaType}-${c.tmdbId}`));
+    return (tmdbDiscoverQuery.data?.items ?? []).filter(
+      (item) => !seenCms.has(`${item.mediaType}-${item.tmdbId}`)
+    );
+  }, [page, cmsFiltered, tmdbDiscoverQuery.data]);
 
-  const isLoading = cmsQuery.isLoading || (needsTmdbFallback && tmdbDiscoverQuery.isLoading);
+  const totalPages = Math.max(1, Math.min(20, tmdbDiscoverQuery.data?.totalPages ?? 1));
+  const pageNumbers = getVisiblePageNumbers(page, totalPages);
+  const isLoading = cmsQuery.isLoading || (needsTmdb && tmdbDiscoverQuery.isLoading);
+
+  const handlePageChange = (nextPage: number) => {
+    if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
+    setPage(nextPage);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-12 sm:px-6">
@@ -84,7 +119,10 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           <select
             aria-label="Urutkan katalog"
             value={sort}
-            onChange={(e) => setSort(e.target.value as CatalogSortOption)}
+            onChange={(e) => {
+              setSort(e.target.value as CatalogSortOption);
+              setPage(1);
+            }}
             className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
           >
             {SORT_OPTIONS.map((opt) => (
@@ -100,7 +138,10 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           <select
             aria-label="Filter bahasa atau negara"
             value={language}
-            onChange={(e) => setLanguage(e.target.value)}
+            onChange={(e) => {
+              setLanguage(e.target.value);
+              setPage(1);
+            }}
             className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
           >
             {LANGUAGE_OPTIONS.map((opt) => (
@@ -129,6 +170,52 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           ))}
         </div>
       )}
+
+      {/* Dark-Glass Pagination Bar */}
+      {totalPages > 1 ? (
+        <nav
+          aria-label="Navigasi halaman katalog"
+          className="mt-10 flex flex-wrap items-center justify-center gap-2"
+        >
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => handlePageChange(page - 1)}
+            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/10 bg-[#12131a] px-3 text-xs font-medium text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ChevronLeft className="size-3.5" />
+            Sebelumnya
+          </button>
+
+          <div className="flex items-center gap-1">
+            {pageNumbers.map((num) => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => handlePageChange(num)}
+                className={cn(
+                  'flex size-9 cursor-pointer items-center justify-center rounded-xl border text-xs font-semibold transition-colors',
+                  num === page
+                    ? 'border-indigo-400/60 bg-indigo-500 text-white'
+                    : 'border-white/10 bg-[#12131a] text-zinc-300 hover:border-white/20 hover:text-white'
+                )}
+              >
+                {num}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            disabled={page >= totalPages}
+            onClick={() => handlePageChange(page + 1)}
+            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/10 bg-[#12131a] px-3 text-xs font-medium text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Berikutnya
+            <ChevronRight className="size-3.5" />
+          </button>
+        </nav>
+      ) : null}
     </main>
   );
 }

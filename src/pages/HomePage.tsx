@@ -11,6 +11,12 @@ type TrendingFilter = 'all' | 'movie' | 'tv';
 export function HomePage() {
   const [trendingFilter, setTrendingFilter] = useState<TrendingFilter>('all');
 
+  const featuredQuery = useQuery({
+    queryKey: ['public-posts', 'featured'],
+    queryFn: () => fetchPublicPosts({ page: 1, limit: 10, featured: true }),
+    staleTime: 60_000,
+  });
+
   const recentQuery = useQuery({
     queryKey: ['public-posts', 'recent'],
     queryFn: () => fetchPublicPosts({ page: 1, limit: 20 }),
@@ -47,19 +53,28 @@ export function HomePage() {
     staleTime: 20 * 60_000,
   });
 
+  const featuredCards = useMemo(
+    () => (featuredQuery.data?.items ?? []).map(postRecordToCard).slice(0, 6),
+    [featuredQuery.data]
+  );
+
   const recentCards = useMemo(
     () => (recentQuery.data?.items ?? []).map(postRecordToCard).slice(0, 20),
     [recentQuery.data]
   );
 
-  // Use CMS-curated trending posts when available, falling back cleanly to TMDB Trending
+  const tmdbTrendingItems = useMemo(
+    () => (tmdbTrendingQuery.data?.items ?? []).slice(0, 20),
+    [tmdbTrendingQuery.data]
+  );
+
+  // Trending Hari Ini uses ONLY CMS items with is_trending=1, falling back to TMDB Trending if empty
   const trendingSourceItems = useMemo(() => {
     const cmsCurated = (cmsTrendingQuery.data?.items ?? []).map(postRecordToCard);
     if (cmsCurated.length > 0) return cmsCurated.slice(0, 20);
-    return (tmdbTrendingQuery.data?.items ?? []).slice(0, 20);
-  }, [cmsTrendingQuery.data, tmdbTrendingQuery.data]);
+    return tmdbTrendingItems;
+  }, [cmsTrendingQuery.data, tmdbTrendingItems]);
 
-  // Smart Conditional Filter: only display when Trending contains BOTH movie and tv items
   const hasMixedTrendingTypes = useMemo(() => {
     let hasMovie = false;
     let hasTv = false;
@@ -123,7 +138,8 @@ export function HomePage() {
 
   return (
     <main className="flex-1 pb-10">
-      <HeroBanner recentItems={recentCards} trendingItems={trendingSourceItems} />
+      {/* Hero takes ONLY is_featured=1 CMS posts, falling back to TMDB Trending if empty */}
+      <HeroBanner recentItems={featuredCards} trendingItems={tmdbTrendingItems} />
 
       <div className="mx-auto mt-8 max-w-7xl space-y-10 px-4 sm:px-6">
         <MediaCarousel

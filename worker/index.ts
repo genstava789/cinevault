@@ -16,7 +16,7 @@ import type { Env, EpisodeRecord, PostRecord } from './types';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 const POST_COLUMNS =
-  'id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average, markdown_content, is_trending, status, published_at, updated_at';
+  'id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average, markdown_content, is_featured, is_trending, status, published_at, updated_at';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -186,6 +186,7 @@ app.get('/api/posts', async (c) => {
   const limit = Math.min(50, Math.max(1, Number.parseInt(c.req.query('limit') || '20', 10) || 20));
   const offset = (page - 1) * limit;
   const mediaType = c.req.query('media_type');
+  const featuredOnly = c.req.query('featured') === '1';
   const trendingOnly = c.req.query('trending') === '1';
   const search = c.req.query('q')?.trim();
   const nowIso = new Date().toISOString();
@@ -196,6 +197,10 @@ app.get('/api/posts', async (c) => {
   if (mediaType === 'movie' || mediaType === 'tv') {
     conditions.push('media_type = ?');
     params.push(mediaType);
+  }
+
+  if (featuredOnly) {
+    conditions.push('is_featured = 1');
   }
 
   if (trendingOnly) {
@@ -456,8 +461,8 @@ app.post('/api/admin/posts', async (c) => {
     `INSERT INTO posts (
       tmdb_id, media_type, title, slug, video_url, thumbnail_url,
       backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average,
-      markdown_content, is_trending, status, published_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      markdown_content, is_featured, is_trending, status, published_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING *`
   )
     .bind(
@@ -476,6 +481,7 @@ app.post('/api/admin/posts', async (c) => {
       data.original_language,
       data.vote_average,
       data.markdown_content,
+      data.is_featured,
       data.is_trending,
       data.status,
       data.published_at,
@@ -531,6 +537,7 @@ app.put('/api/admin/posts/:id', async (c) => {
       original_language = ?,
       vote_average = ?,
       markdown_content = ?,
+      is_featured = ?,
       is_trending = ?,
       status = ?,
       published_at = ?,
@@ -554,6 +561,7 @@ app.put('/api/admin/posts/:id', async (c) => {
       data.original_language,
       data.vote_average,
       data.markdown_content,
+      data.is_featured,
       data.is_trending,
       data.status,
       data.published_at,

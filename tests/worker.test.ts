@@ -26,6 +26,7 @@ describe('CMS Input Validation & Strict Enums', () => {
       expect(res.data.status).toBe('published');
       expect(res.data.release_type).toBe('BluRay');
       expect(res.data.resolution).toBe('2160p');
+      expect(res.data.is_featured).toBe(0);
       expect(res.data.is_trending).toBe(0);
     }
   });

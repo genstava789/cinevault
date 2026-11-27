@@ -187,6 +187,7 @@ interface RawTmdbListItem {
 
 interface RawTmdbListResponse {
   results: RawTmdbListItem[];
+  total_pages?: number;
 }
 
 function mapTmdbItem(item: RawTmdbListItem, forcedType?: MediaType): MediaCardItem | null {
@@ -333,7 +334,7 @@ export type CatalogSortOption = 'latest' | 'rating' | 'year';
 export async function fetchDiscoverByType(
   mediaType: MediaType,
   options: { sort?: CatalogSortOption; language?: string; page?: number } = {}
-): Promise<{ items: MediaCardItem[]; isFallback: boolean }> {
+): Promise<{ items: MediaCardItem[]; totalPages: number; isFallback: boolean }> {
   const { sort = 'latest', language = 'all', page = 1 } = options;
   const dateField = mediaType === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc';
   const sortBy =
@@ -358,7 +359,8 @@ export async function fetchDiscoverByType(
     const items = res.results
       .map((item) => mapTmdbItem(item, mediaType))
       .filter((x): x is MediaCardItem => x !== null);
-    if (items.length > 0) return { items, isFallback: false };
+    const totalPages = Math.min(500, Math.max(1, res.total_pages ?? 1));
+    if (items.length > 0) return { items, totalPages, isFallback: false };
   } catch {
     // Graceful fallback
   }
@@ -374,7 +376,7 @@ export async function fetchDiscoverByType(
       (a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0)
     );
   }
-  return { items: fallback, isFallback: true };
+  return { items: fallback, totalPages: 1, isFallback: true };
 }
 
 export async function searchTmdb(

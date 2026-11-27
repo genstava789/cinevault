@@ -41,6 +41,7 @@ export function postRecordToCard(post: PostRecord): MediaCardItem {
     publishedAt: post.published_at,
     slug: post.slug,
     hasCmsPost: true,
+    isFeatured: Boolean(post.is_featured),
     isTrending: Boolean(post.is_trending),
     videoUrl: post.video_url,
   };
@@ -69,6 +70,7 @@ export async function fetchPublicPosts(params?: {
   page?: number;
   limit?: number;
   mediaType?: MediaType | 'all';
+  featured?: boolean;
   trending?: boolean;
   q?: string;
 }): Promise<PublicPostsResponse> {
@@ -81,6 +83,7 @@ export async function fetchPublicPosts(params?: {
   if (params?.mediaType && params.mediaType !== 'all') {
     url.searchParams.set('media_type', params.mediaType);
   }
+  if (params?.featured) url.searchParams.set('featured', '1');
   if (params?.trending) url.searchParams.set('trending', '1');
   if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
 
@@ -91,6 +94,9 @@ export async function fetchPublicPosts(params?: {
   } catch {
     // Decoupled graceful fallback: filter curated sample posts locally
     let items = [...FALLBACK_SAMPLE_POSTS];
+    if (params?.featured) {
+      items = items.filter((p) => Boolean(p.is_featured));
+    }
     if (params?.trending) {
       items = items.filter((p) => Boolean(p.is_trending));
     }
@@ -239,6 +245,7 @@ export interface SavePostInput {
   original_language?: string | null;
   vote_average?: number | null;
   markdown_content?: string | null;
+  is_featured?: boolean | number;
   is_trending?: boolean | number;
   status: PostStatus;
   published_at: string;

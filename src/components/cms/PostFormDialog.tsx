@@ -100,10 +100,11 @@ interface PostFormDialogBodyProps {
 }
 
 function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFormDialogBodyProps) {
-  // Universal TMDB input (ID, Title, or Full URL)
+  // Universal TMDB input (ID, Title, or Full URL) + instant debounced search
   const [tmdbInput, setTmdbInput] = useState(() =>
     editingPost ? String(editingPost.tmdb_id) : ''
   );
+  const [userTypedSearch, setUserTypedSearch] = useState(false);
   const [tmdbResults, setTmdbResults] = useState<MediaCardItem[]>([]);
   const [searchingTmdb, setSearchingTmdb] = useState(false);
 
@@ -126,6 +127,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     editingPost && editingPost.vote_average !== null ? String(editingPost.vote_average) : ''
   );
   const [markdownContent, setMarkdownContent] = useState(editingPost?.markdown_content ?? '');
+  const [isFeatured, setIsFeatured] = useState(() => Boolean(editingPost?.is_featured));
   const [isTrending, setIsTrending] = useState(() => Boolean(editingPost?.is_trending));
   const [status, setStatus] = useState<PostStatus>(editingPost?.status ?? 'published');
   const [publishedAtLocal, setPublishedAtLocal] = useState(() =>
@@ -144,6 +146,38 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const [uploadingS3, setUploadingS3] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Debounced 350ms instant TMDB Quick-Search when admin types >= 2 title chars
+  useEffect(() => {
+    if (!userTypedSearch) return;
+    const raw = tmdbInput.trim();
+    const parsed = parseTmdbSmartInput(raw);
+    if (raw.length < 2 || parsed.kind !== 'query') {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setSearchingTmdb(true);
+      void searchTmdb(parsed.query, 'multi')
+        .then((res) => {
+          if (!cancelled) {
+            setTmdbResults(res.items.slice(0, 8));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setTmdbResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingTmdb(false);
+        });
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [tmdbInput, userTypedSearch]);
 
   // Load existing episodes when editing a TV post
   useEffect(() => {
@@ -169,6 +203,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     setSearchingTmdb(true);
     setError(null);
     setTmdbResults([]);
+    setUserTypedSearch(false);
     try {
       const { detail } = await fetchMediaDetails(targetType, targetId);
       setTmdbId(String(detail.tmdbId));
@@ -231,6 +266,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
 
   const handleSelectTmdbItem = async (item: MediaCardItem) => {
     setTmdbResults([]);
+    setUserTypedSearch(false);
     await applyTmdbDetail(item.mediaType, item.tmdbId);
   };
 
@@ -378,6 +414,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
       original_language: originalLanguage.trim() || null,
       vote_average: voteAverage ? Number(voteAverage) : null,
       markdown_content: markdownContent.trim() || null,
+      is_featured: isFeatured,
       is_trending: isTrending,
       status,
       published_at: isoPublished,
@@ -407,8 +444,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           {editingPost ? `Edit Postingan: ${editingPost.title}` : 'Publikasikan Konten Baru'}
         </DialogTitle>
         <DialogDescription>
-          Tempel ID, URL, atau ketik judul TMDB lalu klik <strong>Cari</strong> untuk auto-fill
-          metadata.
+          Ketik judul untuk pencarian cepat otomatis, atau tempel ID/URL TMDB.
         </DialogDescription>
       </DialogHeader>
 
@@ -419,7 +455,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </div>
         ) : null}
 
-        {/* Universal TMDB Smart Input + Tipe + Judul */}
+        {/* Universal TMDB Smart Input (Debounced Quick Search) + Tipe + Judul */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
           <div className="relative sm:col-span-6">
             <label className="mb-1 block text-xs font-medium text-zinc-300">
@@ -431,8 +467,13 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                 onChange={(e) => {
                   const val = e.target.value;
                   setTmdbInput(val);
-                  if (/^\d+$/.test(val.trim())) {
-                    setTmdbId(val.trim());
+                  setUserTypedSearch(true);
+                  const trimmed = val.trim();
+                  if (/^\d+$/.test(trimmed)) {
+                    setTmdbId(trimmed);
+                  }
+                  if (trimmed.length < 2 || parseTmdbSmartInput(trimmed).kind !== 'query') {
+                    setTmdbResults([]);
                   }
                 }}
                 onKeyDown={(e) => {
@@ -441,7 +482,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                     void handleUniversalTmdbLookup();
                   }
                 }}
-                placeholder="157336, Interstellar, atau https://themoviedb.org/..."
+                placeholder="Ketik judul, ID (157336), atau URL TMDB..."
               />
               <Button
                 type="button"
@@ -459,9 +500,9 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
               </Button>
             </div>
 
-            {/* Mini Dropdown Search Results */}
+            {/* Floating Quick-Result Dropdown */}
             {tmdbResults.length > 0 ? (
-              <div className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-60 space-y-1 overflow-y-auto rounded-xl border border-white/15 bg-[#0e1018] p-2 shadow-2xl">
+              <div className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-64 space-y-1 overflow-y-auto rounded-xl border border-white/15 bg-[#0e1018] p-2 shadow-2xl">
                 {tmdbResults.map((item) => (
                   <button
                     key={item.id}
@@ -476,10 +517,12 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                     />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-medium text-white">{item.title}</p>
-                      <p className="text-[11px] text-zinc-400">
-                        {item.mediaType.toUpperCase()} • {item.releaseYear || 'N/A'} • #
-                        {item.tmdbId}
-                      </p>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
+                        <Badge variant="muted" className="px-1.5 py-0 text-[10px] uppercase">
+                          {item.mediaType === 'tv' ? 'TV' : 'Movie'}
+                        </Badge>
+                        <span>{item.releaseYear || 'N/A'}</span>
+                      </div>
                     </div>
                   </button>
                 ))}
@@ -653,7 +696,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </div>
         </div>
 
-        {/* TV Series Panel (Only shown when mediaType === 'tv') */}
+        {/* TV Series Panel */}
         {mediaType === 'tv' ? (
           <section className="space-y-3 rounded-2xl border border-indigo-500/25 bg-indigo-500/6 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -675,7 +718,6 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
               </div>
             </div>
 
-            {/* Season Pills & Controls */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 {availableSeasons.map((sNum) => (
@@ -734,7 +776,6 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
               </div>
             </div>
 
-            {/* Episodes List for Active Season */}
             {activeSeasonEpisodes.length === 0 ? (
               <p className="rounded-xl border border-dashed border-white/10 py-4 text-center text-xs text-zinc-500">
                 Belum ada episode pada Season {activeSeason}. Klik &ldquo;Muat Episode TMDB&rdquo;
@@ -794,16 +835,28 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </section>
         ) : null}
 
-        {/* Minimalist Single-Line Trending Checkbox */}
-        <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/4 px-3.5 py-2.5">
-          <span className="text-xs font-semibold text-zinc-200">Trending</span>
-          <input
-            type="checkbox"
-            checked={isTrending}
-            onChange={(e) => setIsTrending(e.target.checked)}
-            className="size-4 accent-indigo-500"
-          />
-        </label>
+        {/* Separate Compact Checkboxes: Featured (Hero) & Trending */}
+        <div className="grid grid-cols-2 gap-3">
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/4 px-3.5 py-2.5">
+            <span className="text-xs font-semibold text-zinc-200">Featured</span>
+            <input
+              type="checkbox"
+              checked={isFeatured}
+              onChange={(e) => setIsFeatured(e.target.checked)}
+              className="size-4 accent-indigo-500"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/4 px-3.5 py-2.5">
+            <span className="text-xs font-semibold text-zinc-200">Trending</span>
+            <input
+              type="checkbox"
+              checked={isTrending}
+              onChange={(e) => setIsTrending(e.target.checked)}
+              className="size-4 accent-indigo-500"
+            />
+          </label>
+        </div>
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
