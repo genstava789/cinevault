@@ -1,7 +1,7 @@
 import Hls from 'hls.js';
 import { AlertCircle, ExternalLink, Play } from 'lucide-react';
-import { Plyr, type PlyrOptions, type PlyrSource } from 'plyr-react';
-import 'plyr-react/plyr.css';
+import Plyr from 'plyr';
+import 'plyr/dist/plyr.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PosterImage } from '@/components/PosterImage';
 
@@ -10,6 +10,19 @@ interface VideoPlayerProps {
   poster?: string | null;
   title?: string;
 }
+
+const BASE_PLYR_CONTROLS = [
+  'play-large',
+  'play',
+  'progress',
+  'current-time',
+  'mute',
+  'volume',
+  'captions',
+  'settings',
+  'pip',
+  'fullscreen',
+];
 
 function extractYouTubeId(url: string): string | null {
   try {
@@ -58,8 +71,8 @@ export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
 }
 
 function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
-  const hlsVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [hlsError, setHlsError] = useState<string | null>(null);
+  const playerHostRef = useRef<HTMLDivElement | null>(null);
+  const [playerError, setPlayerError] = useState<string | null>(null);
   const [activated, setActivated] = useState(false);
 
   const kind = useMemo(() => {
@@ -81,67 +94,125 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
   }, [poster, kind]);
 
   useEffect(() => {
-    if (!activated || kind.type !== 'hls' || !hlsVideoRef.current) return;
-    const video = hlsVideoRef.current;
+    if (!activated || (kind.type !== 'hls' && kind.type !== 'html5')) return;
+    const host = playerHostRef.current;
+    if (!host) return;
 
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = url;
-      return;
+    let disposed = false;
+    let plyr: Plyr | null = null;
+    let hls: Hls | null = null;
+
+    const video = document.createElement('video');
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.className = 'size-full object-contain';
+    if (previewPoster) {
+      video.poster = previewPoster;
     }
+    host.replaceChildren(video);
 
-    if (Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true });
+    const mountPlyr = (extraOptions?: Plyr.Options) => {
+      if (disposed) return;
+      plyr = new Plyr(video, {
+        autoplay: true,
+        ratio: '16:9',
+        controls: BASE_PLYR_CONTROLS,
+        ...extraOptions,
+      });
+      void Promise.resolve(plyr.play()).catch(() => undefined);
+    };
+
+    const handleVideoError = () => {
+      if (!disposed) {
+        setPlayerError(
+          'Video tidak dapat dimuat di pemutar web (periksa format, CORS, atau coba buka tautan langsung).'
+        );
+      }
+    };
+
+    const handlePlaying = () => {
+      if (!disposed) {
+        setPlayerError(null);
+      }
+    };
+
+    video.addEventListener('playing', handlePlaying);
+
+    if (kind.type === 'html5') {
+      video.addEventListener('error', handleVideoError);
+      video.src = url;
+      mountPlyr();
+    } else if (Hls.isSupported()) {
+      hls = new Hls({ enableWorker: true });
       hls.loadSource(url);
       hls.attachMedia(video);
+
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        setHlsError(null);
-        void video.play().catch(() => undefined);
+        if (disposed || !hls) return;
+        setPlayerError(null);
+
+        const heights = Array.from(
+          new Set(hls.levels.map((level) => level.height).filter((h) => h > 0))
+        ).sort((a, b) => b - a);
+
+        const activeHls = hls;
+        const qualityOptions: Plyr.Options | undefined =
+          heights.length > 0
+            ? {
+                quality: {
+                  default: 0,
+                  forced: true,
+                  options: [0, ...heights],
+                  onChange: (newQuality: number) => {
+                    if (newQuality === 0) {
+                      activeHls.currentLevel = -1;
+                      return;
+                    }
+                    activeHls.levels.forEach((level, levelIndex) => {
+                      if (level.height === newQuality) {
+                        activeHls.currentLevel = levelIndex;
+                      }
+                    });
+                  },
+                },
+                i18n: {
+                  qualityLabel: { 0: 'Auto' },
+                },
+              }
+            : undefined;
+
+        mountPlyr(qualityOptions);
       });
+
       hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          setHlsError('Stream HLS tidak dapat dimuat (periksa CORS atau tautan sumber).');
+        if (data.fatal && !disposed) {
+          setPlayerError('Stream HLS tidak dapat dimuat (periksa CORS atau tautan sumber).');
         }
       });
-      return () => hls.destroy();
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.addEventListener('error', handleVideoError);
+      video.src = url;
+      mountPlyr();
+    } else {
+      queueMicrotask(() => {
+        if (!disposed) {
+          setPlayerError('Browser ini tidak mendukung pemutaran HLS.');
+        }
+      });
     }
 
-    queueMicrotask(() => setHlsError('Browser ini tidak mendukung pemutaran HLS.'));
-  }, [activated, kind.type, url]);
-
-  const plyrSource: PlyrSource | null = useMemo(() => {
-    if (kind.type === 'vimeo') {
-      return { type: 'video', sources: [{ src: kind.id, provider: 'vimeo' }] };
-    }
-    if (kind.type === 'html5') {
-      return {
-        type: 'video',
-        poster: previewPoster || undefined,
-        sources: [{ src: url, type: 'video/mp4' }],
-      };
-    }
-    return null;
-  }, [kind, previewPoster, url]);
-
-  const plyrOptions: PlyrOptions = useMemo(
-    () => ({
-      autoplay: true,
-      ratio: '16:9',
-      playsinline: true,
-      controls: [
-        'play-large',
-        'play',
-        'progress',
-        'current-time',
-        'mute',
-        'volume',
-        'captions',
-        'settings',
-        'pip',
-        'fullscreen',
-      ],
-    }),
-    []
-  );
+    return () => {
+      disposed = true;
+      video.removeEventListener('playing', handlePlaying);
+      video.removeEventListener('error', handleVideoError);
+      plyr?.destroy();
+      hls?.destroy();
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      host.replaceChildren();
+    };
+  }, [activated, kind.type, previewPoster, url]);
 
   // Lite Facade Preview before mounting video player / YouTube iframe
   if (!activated) {
@@ -188,23 +259,19 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
     );
   }
 
-  if (kind.type === 'hls') {
+  // Clean Vimeo embed
+  if (kind.type === 'vimeo') {
+    const embedSrc = `https://player.vimeo.com/video/${kind.id}?autoplay=1`;
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
-        <video
-          ref={hlsVideoRef}
-          controls
-          playsInline
-          autoPlay
-          poster={previewPoster || undefined}
-          className="size-full object-contain"
+      <div className="aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+        <iframe
+          src={embedSrc}
+          title={title || 'Vimeo Video Player'}
+          className="size-full border-0"
+          allow="autoplay; fullscreen; picture-in-picture"
+          allowFullScreen
+          referrerPolicy="no-referrer"
         />
-        {hlsError ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/80 p-4 text-center text-sm text-zinc-300">
-            <AlertCircle className="size-6 text-rose-400" />
-            <p>{hlsError}</p>
-          </div>
-        ) : null}
       </div>
     );
   }
@@ -234,8 +301,23 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
   }
 
   return (
-    <div className="aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
-      <Plyr source={plyrSource} options={plyrOptions} />
+    <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+      <div ref={playerHostRef} className="size-full" />
+      {playerError ? (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/85 p-4 text-center text-sm text-zinc-300">
+          <AlertCircle className="size-6 text-rose-400" />
+          <p className="max-w-md">{playerError}</p>
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium text-white glass-pill hover:border-indigo-400/60"
+          >
+            Buka Video Langsung
+            <ExternalLink className="size-3.5" />
+          </a>
+        </div>
+      ) : null}
     </div>
   );
 }
