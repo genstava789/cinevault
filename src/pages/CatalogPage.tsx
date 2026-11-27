@@ -1,5 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpDown, ChevronLeft, ChevronRight, Globe } from 'lucide-react';
+import {
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Globe,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { MovieCard } from '@/components/MovieCard';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
@@ -27,11 +34,11 @@ const LANGUAGE_OPTIONS = [
 ];
 
 function getVisiblePageNumbers(current: number, total: number): number[] {
-  const maxButtons = 5;
+  const maxButtons = 3;
   if (total <= maxButtons) {
     return Array.from({ length: total }, (_, i) => i + 1);
   }
-  let start = Math.max(1, current - 2);
+  let start = Math.max(1, current - 1);
   const end = Math.min(total, start + maxButtons - 1);
   start = Math.max(1, end - maxButtons + 1);
   return Array.from({ length: end - start + 1 }, (_, i) => start + i);
@@ -171,48 +178,68 @@ function CatalogPageInner({ mediaType }: CatalogPageProps) {
         </div>
       )}
 
-      {/* Dark-Glass Pagination Bar */}
+      {/* Compact Single-Row Icon Pagination Bar */}
       {totalPages > 1 ? (
         <nav
           aria-label="Navigasi halaman katalog"
-          className="mt-10 flex flex-wrap items-center justify-center gap-2"
+          className="mt-10 flex flex-nowrap items-center justify-center gap-1.5"
         >
           <button
             type="button"
             disabled={page <= 1}
-            onClick={() => handlePageChange(page - 1)}
-            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/10 bg-[#12131a] px-3 text-xs font-medium text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={() => handlePageChange(1)}
+            aria-label="Halaman pertama"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-[#12131a] text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <ChevronLeft className="size-3.5" />
-            Sebelumnya
+            <ChevronsLeft className="size-4" />
           </button>
 
-          <div className="flex items-center gap-1">
-            {pageNumbers.map((num) => (
-              <button
-                key={num}
-                type="button"
-                onClick={() => handlePageChange(num)}
-                className={cn(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-xl border text-xs font-semibold transition-colors',
-                  num === page
-                    ? 'border-indigo-400/60 bg-indigo-500 text-white'
-                    : 'border-white/10 bg-[#12131a] text-zinc-300 hover:border-white/20 hover:text-white'
-                )}
-              >
-                {num}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => handlePageChange(page - 1)}
+            aria-label="Halaman sebelumnya"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-[#12131a] text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+
+          {pageNumbers.map((num) => (
+            <button
+              key={num}
+              type="button"
+              onClick={() => handlePageChange(num)}
+              aria-label={`Halaman ${num}`}
+              aria-current={num === page ? 'page' : undefined}
+              className={cn(
+                'flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border text-xs font-semibold transition-colors',
+                num === page
+                  ? 'border-indigo-400/60 bg-indigo-600 text-white'
+                  : 'border-white/10 bg-[#12131a] text-zinc-300 hover:border-white/20 hover:text-white'
+              )}
+            >
+              {num}
+            </button>
+          ))}
 
           <button
             type="button"
             disabled={page >= totalPages}
             onClick={() => handlePageChange(page + 1)}
-            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/10 bg-[#12131a] px-3 text-xs font-medium text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label="Halaman berikutnya"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-[#12131a] text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Berikutnya
-            <ChevronRight className="size-3.5" />
+            <ChevronRight className="size-4" />
+          </button>
+
+          <button
+            type="button"
+            disabled={page >= totalPages}
+            onClick={() => handlePageChange(totalPages)}
+            aria-label="Halaman terakhir"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-[#12131a] text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ChevronsRight className="size-4" />
           </button>
         </nav>
       ) : null}
