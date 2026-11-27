@@ -4,6 +4,7 @@ import { BrowserRouter, Route, Routes } from 'react-router';
 import { DetailSkeleton, GridSkeleton } from '@/components/DetailSkeleton';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
+import { ScrollToTop } from '@/components/ScrollToTop';
 import { HomePage } from '@/pages/HomePage';
 
 const CatalogPage = lazy(() =>
@@ -28,6 +29,7 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <ScrollToTop />
         <div className="flex min-h-dvh flex-col bg-[#06070b] text-zinc-100">
           <Navbar />
           <div className="flex flex-1 flex-col">

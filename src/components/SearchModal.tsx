@@ -187,7 +187,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
           aria-describedby={undefined}
           className="fixed inset-0 z-50 flex flex-col bg-[#0d0e12] text-zinc-100 focus:outline-none"
         >
-          <DialogPrimitive.Title className="sr-only">Pencarian CineVault</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="sr-only">Pencarian LeviStream</DialogPrimitive.Title>
 
           {/* Top Search Bar */}
           <div className="border-b border-white/10 bg-[#0d0e12]">

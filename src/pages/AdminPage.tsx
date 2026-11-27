@@ -127,7 +127,7 @@ export function AdminPage() {
               <Lock className="size-5 text-indigo-300" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-white">CineVault CMS Studio</h1>
+              <h1 className="text-xl font-bold text-white">LeviStream CMS Studio</h1>
               <p className="text-xs text-zinc-400">Autentikasi Admin Cloudflare Workers</p>
             </div>
           </div>

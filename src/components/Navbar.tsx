@@ -96,12 +96,13 @@ export function Navbar() {
       {/* Clean Top Header: Logo left, Search + Hamburger/CMS right */}
       <header className="fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-neutral-950/85 backdrop-blur-md">
         <nav className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link to="/" className="flex shrink-0 items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-xl bg-indigo-500/20 ring-1 ring-indigo-400/40">
-              <Film className="size-4 text-indigo-300" />
-            </div>
-            <span className="text-base font-semibold tracking-tight text-white">
-              Cine<span className="text-indigo-400">Vault</span>
+          <Link
+            to="/"
+            className="flex shrink-0 items-center font-sans text-xl tracking-tighter select-none sm:text-2xl"
+          >
+            <span className="font-extrabold text-white">Levi</span>
+            <span className="bg-linear-to-r from-indigo-400 via-violet-400 to-indigo-300 bg-clip-text font-semibold text-transparent">
+              Stream
             </span>
           </Link>
 
@@ -175,9 +176,11 @@ export function Navbar() {
             className="fixed inset-y-0 right-0 z-50 flex w-80 max-w-[86vw] flex-col border-l border-white/10 bg-[#0b0d14] p-5 text-zinc-100 focus:outline-none"
           >
             <div className="mb-6 flex items-center justify-between border-b border-white/10 pb-4">
-              <DialogPrimitive.Title className="flex items-center gap-2 text-base font-semibold text-white">
-                <Film className="size-4 text-indigo-400" />
-                Menu CineVault
+              <DialogPrimitive.Title className="flex items-center font-sans text-xl tracking-tighter select-none">
+                <span className="font-extrabold text-white">Levi</span>
+                <span className="bg-linear-to-r from-indigo-400 via-violet-400 to-indigo-300 bg-clip-text font-semibold text-transparent">
+                  Stream
+                </span>
               </DialogPrimitive.Title>
               <DialogPrimitive.Close
                 aria-label="Tutup menu"

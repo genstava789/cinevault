@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Calendar, Clock, Film, Play, Sparkles, Star, Tv, Users } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { DetailSkeleton } from '@/components/DetailSkeleton';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MediaCarousel } from '@/components/MediaCarousel';
@@ -15,6 +15,7 @@ import { formatFullDateTime } from '@/lib/utils';
 import type { MediaType } from '@/types/media';
 
 export function WatchPage() {
+  const navigate = useNavigate();
   const { mediaType: rawType, tmdbId: rawId } = useParams<{
     mediaType: string;
     tmdbId: string;
@@ -26,6 +27,15 @@ export function WatchPage() {
   const tmdbId = Number.parseInt(rawId || '0', 10);
 
   const [videoSourceMode, setVideoSourceMode] = useState<'cms' | 'trailer'>('cms');
+
+  const handleBack = () => {
+    const idx = (window.history.state as { idx?: number } | null)?.idx;
+    if (typeof idx === 'number' && idx > 0) {
+      navigate(-1);
+    } else {
+      navigate(mediaType === 'tv' ? '/tv' : '/movies', { replace: true });
+    }
+  };
 
   const detailQuery = useQuery({
     queryKey: ['tmdb-detail', mediaType, tmdbId],
@@ -90,13 +100,11 @@ export function WatchPage() {
       ) : null}
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 pt-20 sm:px-6">
-        {/* 1. Back button + Video source toggle */}
+        {/* 1. History-aware Back button + Video source toggle */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <Button asChild variant="glass" size="sm">
-            <Link to="/">
-              <ArrowLeft className="size-4" />
-              Kembali
-            </Link>
+          <Button type="button" variant="glass" size="sm" onClick={handleBack}>
+            <ArrowLeft className="size-4" />
+            Kembali
           </Button>
 
           {hasCmsVideo && hasTrailer ? (

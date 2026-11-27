@@ -156,7 +156,7 @@ export function getFallbackDetail(mediaType: 'movie' | 'tv', tmdbId: number): Me
     tmdbId: match.tmdbId,
     mediaType: match.mediaType,
     title: match.title,
-    tagline: 'Sinema Pilihan CineVault',
+    tagline: 'Sinema Pilihan LeviStream',
     overview:
       'Tambahkan VITE_TMDB_API_KEY untuk memuat sinopsis, daftar pemeran, dan rekomendasi lengkap secara langsung dari TMDB API.',
     posterUrl: match.posterUrl.replace('/w342/', '/w500/'),
