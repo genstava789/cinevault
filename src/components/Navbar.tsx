@@ -1,18 +1,20 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowRight,
   ChevronRight,
   Database,
   Film,
+  LayoutDashboard,
   LayoutGrid,
   Lock,
+  LogIn,
   LogOut,
   Menu,
   Search,
-  ShieldCheck,
   Tv,
-  UserCheck,
-  UserCircle2,
+  User,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -20,6 +22,13 @@ import { Link, useLocation } from 'react-router';
 import { SearchModal } from '@/components/SearchModal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { checkAdminSession, fetchCapabilities, loginAdmin, logoutAdmin } from '@/lib/api';
 import { isTmdbConfigured } from '@/lib/tmdb';
@@ -31,9 +40,8 @@ export function Navbar() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
 
-  // Inline admin login inside Sidebar Drawer
-  const [loginExpanded, setLoginExpanded] = useState(false);
   const [adminPassword, setAdminPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
@@ -55,7 +63,7 @@ export function Navbar() {
   const dbReady = Boolean(capabilitiesQuery.data?.dbConfigured);
   const tmdbReady = isTmdbConfigured();
 
-  const handleDrawerLogin = async (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     setLoggingIn(true);
@@ -66,7 +74,7 @@ export function Navbar() {
         return;
       }
       setAdminPassword('');
-      setLoginExpanded(false);
+      setLoginModalOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['admin-auth'] });
     } catch {
       setLoginError('Gagal menghubungi server Workers.');
@@ -75,7 +83,7 @@ export function Navbar() {
     }
   };
 
-  const handleDrawerLogout = async () => {
+  const handleLogout = async () => {
     await logoutAdmin();
     await queryClient.invalidateQueries({ queryKey: ['admin-auth'] });
   };
@@ -93,7 +101,7 @@ export function Navbar() {
 
   return (
     <>
-      {/* Seamless Top Header: Wordmark left, frameless Search + Hamburger/CMS right */}
+      {/* Seamless Top Header: Wordmark left, frameless Profile + Hamburger right */}
       <header className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.06] bg-[#0b0c10]/85 backdrop-blur-md">
         <nav className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link
@@ -128,24 +136,79 @@ export function Navbar() {
             })}
           </div>
 
-          {/* Right Actions: Frameless Search trigger + Mobile Hamburger / Desktop CMS */}
+          {/* Right Actions: Frameless Profile Dropdown + Mobile Hamburger */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              className="cursor-pointer border-0 bg-transparent p-2 text-neutral-300 transition-all hover:text-white active:scale-95"
-              onClick={() => setSearchOpen(true)}
-              aria-label="Cari film atau serial"
-            >
-              <Search className="h-5 w-5" strokeWidth={1.75} />
-            </button>
+            <DropdownMenuPrimitive.Root>
+              <DropdownMenuPrimitive.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Menu profil admin"
+                  className="relative cursor-pointer border-0 bg-transparent p-2 text-neutral-300 transition-all hover:text-white focus:outline-none active:scale-95"
+                >
+                  <User className="h-5 w-5" strokeWidth={1.75} />
+                  {isAuthenticated ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 size-2 rounded-full bg-emerald-400 ring-2 ring-[#0b0c10]"
+                    />
+                  ) : null}
+                </button>
+              </DropdownMenuPrimitive.Trigger>
 
-            {/* Desktop CMS Quick Link */}
-            <Button asChild variant="glass" size="sm" className="hidden rounded-xl md:inline-flex">
-              <Link to="/admin">
-                <ShieldCheck className="size-3.5 text-indigo-300" />
-                <span>{isAuthenticated ? 'CMS Studio' : 'CMS Admin'}</span>
-              </Link>
-            </Button>
+              <DropdownMenuPrimitive.Portal>
+                <DropdownMenuPrimitive.Content
+                  align="end"
+                  sideOffset={10}
+                  className="z-50 w-64 rounded-2xl border border-white/10 bg-[#13141b] p-2 text-zinc-100 shadow-2xl focus:outline-none"
+                >
+                  {isAuthenticated ? (
+                    <div className="flex flex-col gap-1">
+                      <DropdownMenuPrimitive.Item asChild>
+                        <Link
+                          to="/admin"
+                          className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+                        >
+                          <LayoutDashboard className="size-4 text-indigo-400" />
+                          <span>CMS Studio</span>
+                        </Link>
+                      </DropdownMenuPrimitive.Item>
+
+                      <DropdownMenuPrimitive.Item
+                        onSelect={() => void handleLogout()}
+                        className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-rose-400 transition-colors hover:bg-rose-500/10 focus:bg-rose-500/10 focus:outline-none"
+                      >
+                        <LogOut className="size-4" />
+                        <span>Logout</span>
+                      </DropdownMenuPrimitive.Item>
+                    </div>
+                  ) : (
+                    <div className="p-1.5">
+                      <div className="mb-3 space-y-1 px-1">
+                        <p className="text-sm font-semibold text-white">Belum masuk</p>
+                        <p className="text-xs text-zinc-400">Masuk untuk mengelola katalog CMS.</p>
+                      </div>
+
+                      <DropdownMenuPrimitive.Item asChild>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLoginError(null);
+                            setLoginModalOpen(true);
+                          }}
+                          className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 focus:outline-none"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <LogIn className="size-4" />
+                            Masuk
+                          </span>
+                          <ArrowRight className="size-4" />
+                        </button>
+                      </DropdownMenuPrimitive.Item>
+                    </div>
+                  )}
+                </DropdownMenuPrimitive.Content>
+              </DropdownMenuPrimitive.Portal>
+            </DropdownMenuPrimitive.Root>
 
             {/* Mobile Frameless Hamburger Button */}
             <button
@@ -160,10 +223,51 @@ export function Navbar() {
         </nav>
       </header>
 
+      {/* Admin Credential Login Modal */}
+      <Dialog open={loginModalOpen} onOpenChange={setLoginModalOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Lock className="size-4 text-indigo-400" />
+              Masuk Admin CMS
+            </DialogTitle>
+            <DialogDescription>
+              Masukkan kredensial admin untuk mengelola katalog dan postingan LeviStream.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            {loginError ? (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200">
+                {loginError}
+              </div>
+            ) : null}
+
+            <Input
+              type="password"
+              value={adminPassword}
+              onChange={(e) => setAdminPassword(e.target.value)}
+              placeholder="Password admin..."
+              required
+              autoFocus
+            />
+
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setLoginModalOpen(false)}>
+                Batal
+              </Button>
+              <Button type="submit" disabled={loggingIn}>
+                {loggingIn ? 'Memverifikasi...' : 'Masuk'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {/* Command Search Modal */}
       <SearchModal open={searchOpen} onOpenChange={setSearchOpen} />
 
-      {/* Slide-Over Dark-Glass Sidebar Drawer */}
+      {/* Clean Slide-Over Dark-Glass Sidebar Drawer (Navigasi & Status Katalog) */}
       <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/75 transition-opacity" />
@@ -172,8 +276,8 @@ export function Navbar() {
             className="fixed inset-y-0 right-0 z-50 flex w-80 max-w-[86vw] flex-col border-l border-white/10 bg-[#0b0d14] p-5 text-zinc-100 focus:outline-none"
           >
             <div className="mb-6 flex items-center justify-between border-b border-white/10 pb-4">
-              <DialogPrimitive.Title className="flex items-center font-sans text-xl tracking-tighter select-none">
-                <span className="font-extrabold text-white">Levi</span>
+              <DialogPrimitive.Title className="flex items-center font-sans text-xl tracking-tight select-none">
+                <span className="font-extrabold tracking-tight text-white">Levi</span>
                 <span className="bg-linear-to-r from-indigo-400 via-violet-400 to-indigo-300 bg-clip-text font-semibold text-transparent">
                   Stream
                 </span>
@@ -187,160 +291,51 @@ export function Navbar() {
             </div>
 
             <div className="flex flex-1 flex-col justify-between gap-6 overflow-y-auto">
-              <div className="space-y-6">
-                {/* Admin Auth & Profile Section */}
-                <section className="rounded-2xl border border-white/10 bg-white/4 p-4">
-                  {isAuthenticated ? (
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-3">
-                        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30">
-                          <UserCheck className="size-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <p className="truncate text-sm font-semibold text-white">
-                              Administrator
-                            </p>
-                            <Badge variant="emerald" className="px-1.5 py-0 text-[10px]">
-                              Aktif
-                            </Badge>
-                          </div>
-                          <p className="text-xs text-zinc-400">Sesi CMS terverifikasi</p>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <Button asChild size="sm" className="w-full">
-                          <Link to="/admin" onClick={() => setDrawerOpen(false)}>
-                            <ShieldCheck className="size-3.5" />
-                            CMS Studio
-                          </Link>
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void handleDrawerLogout()}
-                        >
-                          <LogOut className="size-3.5" />
-                          Logout
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-3">
-                        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-zinc-400 ring-1 ring-white/12">
-                          <UserCircle2 className="size-5" />
-                        </div>
-                        <div>
-                          <p className="text-sm font-semibold text-white">Pengunjung Tamu</p>
-                          <p className="text-xs text-zinc-400">Masuk untuk kelola katalog</p>
-                        </div>
-                      </div>
-
-                      {loginExpanded ? (
-                        <form onSubmit={handleDrawerLogin} className="space-y-2.5 pt-1">
-                          {loginError ? (
-                            <p className="rounded-lg border border-rose-500/30 bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-200">
-                              {loginError}
-                            </p>
-                          ) : null}
-                          <Input
-                            type="password"
-                            value={adminPassword}
-                            onChange={(e) => setAdminPassword(e.target.value)}
-                            placeholder="Password admin..."
-                            className="h-9 text-xs"
-                            required
-                            autoFocus
-                          />
-                          <div className="flex gap-2">
-                            <Button type="submit" size="sm" className="flex-1" disabled={loggingIn}>
-                              {loggingIn ? 'Masuk...' : 'Masuk'}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setLoginExpanded(false);
-                                setLoginError(null);
-                              }}
-                            >
-                              Batal
-                            </Button>
-                          </div>
-                        </form>
-                      ) : (
-                        <div className="flex gap-2 pt-1">
-                          <Button
-                            type="button"
-                            size="sm"
-                            className="flex-1"
-                            onClick={() => setLoginExpanded(true)}
-                          >
-                            <Lock className="size-3.5" />
-                            Login Admin
-                          </Button>
-                          <Button asChild variant="glass" size="sm">
-                            <Link to="/admin" onClick={() => setDrawerOpen(false)}>
-                              Halaman CMS
-                            </Link>
-                          </Button>
-                        </div>
+              <section className="space-y-1.5">
+                <p className="px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                  Navigasi
+                </p>
+                {desktopNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = isNavActive(item.to);
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      onClick={() => setDrawerOpen(false)}
+                      className={cn(
+                        'flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
+                        active
+                          ? 'bg-indigo-500/20 text-white ring-1 ring-indigo-400/30'
+                          : 'text-zinc-300 hover:bg-white/8 hover:text-white'
                       )}
-                    </div>
-                  )}
-                </section>
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon
+                          className={cn('size-4', active ? 'text-indigo-300' : 'text-zinc-400')}
+                        />
+                        {item.label}
+                      </span>
+                      <ChevronRight className="size-4 text-zinc-500" />
+                    </Link>
+                  );
+                })}
 
-                {/* Navigation List */}
-                <section className="space-y-1.5">
-                  <p className="px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
-                    Navigasi
-                  </p>
-                  {desktopNavItems.map((item) => {
-                    const Icon = item.icon;
-                    const active = isNavActive(item.to);
-                    return (
-                      <Link
-                        key={item.to}
-                        to={item.to}
-                        onClick={() => setDrawerOpen(false)}
-                        className={cn(
-                          'flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
-                          active
-                            ? 'bg-indigo-500/20 text-white ring-1 ring-indigo-400/30'
-                            : 'text-zinc-300 hover:bg-white/8 hover:text-white'
-                        )}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Icon
-                            className={cn('size-4', active ? 'text-indigo-300' : 'text-zinc-400')}
-                          />
-                          {item.label}
-                        </span>
-                        <ChevronRight className="size-4 text-zinc-500" />
-                      </Link>
-                    );
-                  })}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerOpen(false);
-                      setSearchOpen(true);
-                    }}
-                    className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Search className="size-4 text-zinc-400" />
-                      Pencarian Katalog
-                    </span>
-                    <ChevronRight className="size-4 text-zinc-500" />
-                  </button>
-                </section>
-              </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setSearchOpen(true);
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Search className="size-4 text-zinc-400" />
+                    Pencarian
+                  </span>
+                  <ChevronRight className="size-4 text-zinc-500" />
+                </button>
+              </section>
 
               {/* Connection Status Footer */}
               <section className="rounded-xl border border-white/8 bg-white/3 p-3 text-xs text-zinc-400">
