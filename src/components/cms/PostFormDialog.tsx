@@ -1,15 +1,18 @@
 import {
   Calendar,
   CheckCircle2,
+  Download,
   Film,
   Image as ImageIcon,
   Loader2,
+  Plus,
   Search,
-  Sparkles,
+  Trash2,
+  Tv,
   Upload,
   Video,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MarkdownEditor } from '@/components/cms/MarkdownEditor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,13 +26,28 @@ import {
 import { Input } from '@/components/ui/input';
 import {
   createAdminPost,
+  fetchAdminPostEpisodes,
   type SavePostInput,
   updateAdminPost,
   uploadThumbnailToBucket,
 } from '@/lib/api';
-import { fetchMediaDetails, searchTmdb } from '@/lib/tmdb';
-import { toLocalDateTimeInputValue } from '@/lib/utils';
-import type { MediaCardItem, MediaType, PostRecord, PostStatus } from '@/types/media';
+import {
+  fetchMediaDetails,
+  fetchTmdbSeasonEpisodes,
+  parseTmdbSmartInput,
+  searchTmdb,
+} from '@/lib/tmdb';
+import { cn, toLocalDateTimeInputValue } from '@/lib/utils';
+import type {
+  EpisodeRecord,
+  MediaCardItem,
+  MediaType,
+  PostRecord,
+  PostStatus,
+  ReleaseType,
+  SeriesStatus,
+  VideoResolution,
+} from '@/types/media';
 
 interface PostFormDialogProps {
   open: boolean;
@@ -39,8 +57,18 @@ interface PostFormDialogProps {
   onSaved: () => void;
 }
 
-const RELEASE_TYPE_PRESETS = ['WEB-DL', 'BluRay', 'HDRip', 'IMAX', 'HDTV'];
-const RESOLUTION_PRESETS = ['1080p', '2160p 4K', '720p', '480p'];
+const RELEASE_TYPE_OPTIONS: readonly ReleaseType[] = ['WEB-DL', 'BluRay', 'CAM'];
+const RESOLUTION_OPTIONS: readonly VideoResolution[] = ['480p', '720p', '1080p', '2160p'];
+
+function normalizeReleaseType(val?: string | null): ReleaseType {
+  if (val === 'BluRay' || val === 'CAM') return val;
+  return 'WEB-DL';
+}
+
+function normalizeResolution(val?: string | null): VideoResolution {
+  if (val === '480p' || val === '720p' || val === '2160p') return val;
+  return '1080p';
+}
 
 export function PostFormDialog({
   open,
@@ -72,8 +100,10 @@ interface PostFormDialogBodyProps {
 }
 
 function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFormDialogBodyProps) {
-  const [tmdbQuery, setTmdbQuery] = useState('');
-  const [tmdbSearchType, setTmdbSearchType] = useState<'multi' | MediaType>('multi');
+  // Universal TMDB input (ID, Title, or Full URL)
+  const [tmdbInput, setTmdbInput] = useState(() =>
+    editingPost ? String(editingPost.tmdb_id) : ''
+  );
   const [tmdbResults, setTmdbResults] = useState<MediaCardItem[]>([]);
   const [searchingTmdb, setSearchingTmdb] = useState(false);
 
@@ -84,9 +114,11 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const [videoUrl, setVideoUrl] = useState(editingPost?.video_url ?? '');
   const [thumbnailUrl, setThumbnailUrl] = useState(editingPost?.thumbnail_url ?? '');
   const [backdropUrl, setBackdropUrl] = useState(editingPost?.backdrop_url ?? '');
-  const [releaseType, setReleaseType] = useState(editingPost?.release_type ?? 'WEB-DL');
-  const [resolution, setResolution] = useState(
-    editingPost?.resolution ?? editingPost?.quality_label ?? '1080p'
+  const [releaseType, setReleaseType] = useState<ReleaseType>(() =>
+    normalizeReleaseType(editingPost?.release_type)
+  );
+  const [resolution, setResolution] = useState<VideoResolution>(() =>
+    normalizeResolution(editingPost?.resolution ?? editingPost?.quality_label)
   );
   const [releaseYear, setReleaseYear] = useState(editingPost?.release_year ?? '');
   const [originalLanguage, setOriginalLanguage] = useState(editingPost?.original_language ?? '');
@@ -100,17 +132,96 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     toLocalDateTimeInputValue(editingPost?.published_at)
   );
 
+  // TV Series State
+  const [seriesStatus, setSeriesStatus] = useState<SeriesStatus>(
+    editingPost?.series_status ?? 'Ongoing'
+  );
+  const [availableSeasons, setAvailableSeasons] = useState<number[]>([1]);
+  const [activeSeason, setActiveSeason] = useState<number>(1);
+  const [episodes, setEpisodes] = useState<EpisodeRecord[]>(editingPost?.episodes ?? []);
+  const [loadingSeasonEps, setLoadingSeasonEps] = useState(false);
+
   const [uploadingS3, setUploadingS3] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSearchTmdb = async () => {
-    if (!tmdbQuery.trim()) return;
+  // Load existing episodes when editing a TV post
+  useEffect(() => {
+    if (!editingPost || editingPost.media_type !== 'tv') return;
+    let active = true;
+    void fetchAdminPostEpisodes(editingPost.id).then((loaded) => {
+      if (!active || loaded.length === 0) return;
+      setEpisodes(loaded);
+      const seasonNums = Array.from(new Set(loaded.map((e) => e.season_number))).sort(
+        (a, b) => a - b
+      );
+      if (seasonNums.length > 0) {
+        setAvailableSeasons(seasonNums);
+        setActiveSeason(seasonNums[0]);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [editingPost]);
+
+  const applyTmdbDetail = async (targetType: MediaType, targetId: number) => {
+    setSearchingTmdb(true);
+    setError(null);
+    setTmdbResults([]);
+    try {
+      const { detail } = await fetchMediaDetails(targetType, targetId);
+      setTmdbId(String(detail.tmdbId));
+      setTmdbInput(String(detail.tmdbId));
+      setMediaType(detail.mediaType);
+      setTitle(detail.title);
+      if (detail.posterUrl) setThumbnailUrl(detail.posterUrl);
+      if (detail.backdropUrl) setBackdropUrl(detail.backdropUrl);
+      setReleaseYear(detail.releaseYear || '');
+      setOriginalLanguage(detail.originalLanguage || '');
+      setVoteAverage(detail.voteAverage !== null ? String(detail.voteAverage) : '');
+      if (!videoUrl.trim() && detail.trailerUrl) {
+        setVideoUrl(detail.trailerUrl);
+      }
+
+      if (detail.mediaType === 'tv') {
+        if (detail.seriesStatus) setSeriesStatus(detail.seriesStatus);
+        if (detail.seasons.length > 0) {
+          const nums = detail.seasons.map((s) => s.seasonNumber);
+          setAvailableSeasons(nums);
+          setActiveSeason(nums[0]);
+        }
+      }
+    } catch {
+      setError('Gagal menarik metadata dari TMDB.');
+    } finally {
+      setSearchingTmdb(false);
+    }
+  };
+
+  const handleUniversalTmdbLookup = async () => {
+    const raw = tmdbInput.trim();
+    if (!raw) return;
+    const parsed = parseTmdbSmartInput(raw);
+
+    if (parsed.kind === 'url') {
+      await applyTmdbDetail(parsed.mediaType, parsed.tmdbId);
+      return;
+    }
+
+    if (parsed.kind === 'id') {
+      await applyTmdbDetail(mediaType, parsed.tmdbId);
+      return;
+    }
+
     setSearchingTmdb(true);
     setError(null);
     try {
-      const res = await searchTmdb(tmdbQuery, tmdbSearchType);
+      const res = await searchTmdb(parsed.query, 'multi');
       setTmdbResults(res.items.slice(0, 8));
+      if (res.items.length === 0) {
+        setError(`Tidak ditemukan hasil TMDB untuk "${parsed.query}".`);
+      }
     } catch {
       setError('Gagal mencari metadata di TMDB.');
     } finally {
@@ -119,25 +230,93 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   };
 
   const handleSelectTmdbItem = async (item: MediaCardItem) => {
-    setTmdbId(String(item.tmdbId));
-    setMediaType(item.mediaType);
-    setTitle(item.title);
-    setThumbnailUrl(item.posterUrl);
-    setBackdropUrl(item.backdropUrl || '');
-    setReleaseYear(item.releaseYear || '');
-    setOriginalLanguage(item.originalLanguage || '');
-    setVoteAverage(item.rating !== null ? String(item.rating) : '');
     setTmdbResults([]);
+    await applyTmdbDetail(item.mediaType, item.tmdbId);
+  };
 
-    if (!videoUrl.trim()) {
-      const { detail } = await fetchMediaDetails(item.mediaType, item.tmdbId);
-      if (detail.trailerUrl) {
-        setVideoUrl(detail.trailerUrl);
-      }
-      if (!item.backdropUrl && detail.backdropUrl) {
-        setBackdropUrl(detail.backdropUrl);
-      }
+  const handleFetchSeasonEpisodesFromTmdb = async () => {
+    const parsedId = Number.parseInt(tmdbId, 10);
+    if (!Number.isInteger(parsedId) || parsedId <= 0) {
+      setError('Isi TMDB ID terlebih dahulu untuk memuat daftar episode.');
+      return;
     }
+    setLoadingSeasonEps(true);
+    setError(null);
+    try {
+      const tmdbEps = await fetchTmdbSeasonEpisodes(parsedId, activeSeason);
+      if (tmdbEps.length === 0) {
+        setError(`Tidak ada daftar episode TMDB untuk Season ${activeSeason}.`);
+        return;
+      }
+      setEpisodes((prev) => {
+        const existingMap = new Map(
+          prev.filter((e) => e.season_number === activeSeason).map((e) => [e.episode_number, e])
+        );
+        const otherSeasons = prev.filter((e) => e.season_number !== activeSeason);
+        const mergedSeason = tmdbEps.map((ep) => {
+          const existing = existingMap.get(ep.episodeNumber);
+          return {
+            season_number: activeSeason,
+            episode_number: ep.episodeNumber,
+            title: existing?.title || ep.name,
+            video_url: existing?.video_url || '',
+          };
+        });
+        return [...otherSeasons, ...mergedSeason].sort(
+          (a, b) => a.season_number - b.season_number || a.episode_number - b.episode_number
+        );
+      });
+    } finally {
+      setLoadingSeasonEps(false);
+    }
+  };
+
+  const handleAddSeason = () => {
+    const nextNum = availableSeasons.length > 0 ? Math.max(...availableSeasons) + 1 : 1;
+    setAvailableSeasons((prev) => [...prev, nextNum]);
+    setActiveSeason(nextNum);
+  };
+
+  const activeSeasonEpisodes = useMemo(
+    () =>
+      episodes
+        .filter((e) => e.season_number === activeSeason)
+        .sort((a, b) => a.episode_number - b.episode_number),
+    [episodes, activeSeason]
+  );
+
+  const handleAddManualEpisode = () => {
+    const nextEpNum =
+      activeSeasonEpisodes.length > 0
+        ? Math.max(...activeSeasonEpisodes.map((e) => e.episode_number)) + 1
+        : 1;
+    setEpisodes((prev) => [
+      ...prev,
+      {
+        season_number: activeSeason,
+        episode_number: nextEpNum,
+        title: `Episode ${nextEpNum}`,
+        video_url: '',
+      },
+    ]);
+  };
+
+  const handleUpdateEpisode = (
+    seasonNum: number,
+    epNum: number,
+    patch: Partial<Pick<EpisodeRecord, 'episode_number' | 'title' | 'video_url'>>
+  ) => {
+    setEpisodes((prev) =>
+      prev.map((ep) =>
+        ep.season_number === seasonNum && ep.episode_number === epNum ? { ...ep, ...patch } : ep
+      )
+    );
+  };
+
+  const handleRemoveEpisode = (seasonNum: number, epNum: number) => {
+    setEpisodes((prev) =>
+      prev.filter((ep) => !(ep.season_number === seasonNum && ep.episode_number === epNum))
+    );
   };
 
   const handleS3Upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -162,11 +341,16 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
 
     const parsedTmdbId = Number.parseInt(tmdbId, 10);
     if (!Number.isInteger(parsedTmdbId) || parsedTmdbId <= 0) {
-      setError('Pilih judul dari pencarian TMDB atau masukkan TMDB ID yang valid.');
+      setError('Cari judul/link atau masukkan TMDB ID yang valid.');
       return;
     }
-    if (!videoUrl.trim()) {
-      setError('URL Video wajib diisi.');
+
+    const filledEpisodes =
+      mediaType === 'tv' ? episodes.filter((ep) => ep.video_url.trim().length > 0) : [];
+
+    const effectiveVideoUrl = videoUrl.trim() || filledEpisodes[0]?.video_url?.trim() || '';
+    if (!effectiveVideoUrl) {
+      setError('URL Video wajib diisi (atau isi minimal 1 URL Episode untuk Serial TV).');
       return;
     }
     if (!thumbnailUrl.trim()) {
@@ -183,12 +367,13 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
       media_type: mediaType,
       title: title.trim() || `TMDB #${parsedTmdbId}`,
       slug: slug.trim() || undefined,
-      video_url: videoUrl.trim(),
+      video_url: effectiveVideoUrl,
       thumbnail_url: thumbnailUrl.trim(),
       backdrop_url: backdropUrl.trim() || null,
-      release_type: releaseType.trim() || 'WEB-DL',
-      resolution: resolution.trim() || '1080p',
-      quality_label: resolution.trim() || '1080p',
+      release_type: releaseType,
+      resolution,
+      quality_label: `${releaseType} ${resolution}`,
+      series_status: mediaType === 'tv' ? seriesStatus : null,
       release_year: releaseYear.trim() || null,
       original_language: originalLanguage.trim() || null,
       vote_average: voteAverage ? Number(voteAverage) : null,
@@ -196,6 +381,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
       is_trending: isTrending,
       status,
       published_at: isoPublished,
+      episodes: mediaType === 'tv' ? filledEpisodes : undefined,
     };
 
     setSaving(true);
@@ -221,89 +407,10 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           {editingPost ? `Edit Postingan: ${editingPost.title}` : 'Publikasikan Konten Baru'}
         </DialogTitle>
         <DialogDescription>
-          Cari judul dari TMDB untuk auto-fill metadata. Cukup isi <strong>URL Video</strong> dan{' '}
-          <strong>Thumbnail</strong> — deskripsi Markdown bersifat opsional.
+          Tempel ID, URL, atau ketik judul TMDB lalu klik <strong>Cari</strong> untuk auto-fill
+          metadata.
         </DialogDescription>
       </DialogHeader>
-
-      <div className="mb-5 rounded-2xl border border-indigo-500/25 bg-indigo-500/8 p-4">
-        <div className="mb-2.5 flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300 uppercase">
-            <Sparkles className="size-3.5" />
-            TMDB Auto-Fill
-          </span>
-          <div className="flex items-center gap-1">
-            {(['multi', 'movie', 'tv'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTmdbSearchType(t)}
-                className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                  tmdbSearchType === t
-                    ? 'bg-indigo-500 text-white'
-                    : 'bg-white/5 text-zinc-400 hover:text-white'
-                }`}
-              >
-                {t === 'multi' ? 'Semua' : t === 'movie' ? 'Movie' : 'TV'}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex gap-2">
-          <Input
-            value={tmdbQuery}
-            onChange={(e) => setTmdbQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void handleSearchTmdb();
-              }
-            }}
-            placeholder="Ketik judul film/serial atau TMDB ID (mis. 157336)..."
-          />
-          <Button
-            type="button"
-            variant="glass"
-            onClick={() => void handleSearchTmdb()}
-            disabled={searchingTmdb}
-          >
-            {searchingTmdb ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Search className="size-4" />
-            )}
-            Cari TMDB
-          </Button>
-        </div>
-
-        {tmdbResults.length > 0 ? (
-          <div className="mt-3 grid max-h-60 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
-            {tmdbResults.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => void handleSelectTmdbItem(item)}
-                className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-black/45 p-2 text-left transition-colors hover:border-indigo-400/50 hover:bg-white/10"
-              >
-                <img
-                  src={item.posterUrl}
-                  alt={item.title}
-                  className="h-14 w-10 shrink-0 rounded-lg object-cover"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-white">{item.title}</p>
-                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-zinc-400">
-                    <span className="uppercase">{item.mediaType}</span>
-                    <span>• {item.releaseYear || 'N/A'}</span>
-                    <span>• #{item.tmdbId}</span>
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error ? (
@@ -312,18 +419,75 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-300">TMDB ID *</label>
-            <Input
-              value={tmdbId}
-              onChange={(e) => setTmdbId(e.target.value)}
-              placeholder="157336"
-              required
-            />
+        {/* Universal TMDB Smart Input + Tipe + Judul */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="relative sm:col-span-6">
+            <label className="mb-1 block text-xs font-medium text-zinc-300">
+              TMDB ID, Judul, atau Link TMDB *
+            </label>
+            <div className="flex gap-1.5">
+              <Input
+                value={tmdbInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setTmdbInput(val);
+                  if (/^\d+$/.test(val.trim())) {
+                    setTmdbId(val.trim());
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleUniversalTmdbLookup();
+                  }
+                }}
+                placeholder="157336, Interstellar, atau https://themoviedb.org/..."
+              />
+              <Button
+                type="button"
+                variant="glass"
+                onClick={() => void handleUniversalTmdbLookup()}
+                disabled={searchingTmdb}
+                className="shrink-0 px-3"
+              >
+                {searchingTmdb ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Search className="size-4" />
+                )}
+                Cari
+              </Button>
+            </div>
+
+            {/* Mini Dropdown Search Results */}
+            {tmdbResults.length > 0 ? (
+              <div className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-60 space-y-1 overflow-y-auto rounded-xl border border-white/15 bg-[#0e1018] p-2 shadow-2xl">
+                {tmdbResults.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => void handleSelectTmdbItem(item)}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-white/10"
+                  >
+                    <img
+                      src={item.posterUrl}
+                      alt={item.title}
+                      className="h-12 w-8 shrink-0 rounded object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-white">{item.title}</p>
+                      <p className="text-[11px] text-zinc-400">
+                        {item.mediaType.toUpperCase()} • {item.releaseYear || 'N/A'} • #
+                        {item.tmdbId}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
 
-          <div>
+          <div className="sm:col-span-2">
             <label className="mb-1 block text-xs font-medium text-zinc-300">Tipe</label>
             <select
               value={mediaType}
@@ -335,31 +499,32 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             </select>
           </div>
 
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-zinc-300">
-              Judul (Auto-fill TMDB / Bisa Diedit)
-            </label>
+          <div className="sm:col-span-4">
+            <label className="mb-1 block text-xs font-medium text-zinc-300">Judul</label>
             <Input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Judul film atau serial..."
+              placeholder="Auto-fill TMDB / edit manual"
             />
           </div>
         </div>
 
+        {/* REQUIRED: URL Video */}
         <div>
           <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-200">
             <Video className="size-3.5 text-indigo-400" />
-            URL Video <Badge variant="accent">Wajib</Badge>
+            {mediaType === 'tv' ? 'URL Video Utama / Trailer Fallback' : 'URL Video'}{' '}
+            <Badge variant="accent">Wajib</Badge>
           </label>
           <Input
             value={videoUrl}
             onChange={(e) => setVideoUrl(e.target.value)}
             placeholder="https://www.youtube.com/watch?v=... atau https://cdn.example.com/video.mp4 / .m3u8"
-            required
+            required={mediaType !== 'tv' || episodes.every((e) => !e.video_url.trim())}
           />
         </div>
 
+        {/* REQUIRED: Thumbnail */}
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
@@ -385,7 +550,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
               </label>
             ) : (
               <span className="text-[11px] text-zinc-500">
-                Mode Gratis: Menggunakan TMDB CDN / URL Eksternal (S3 nonaktif)
+                Mode Gratis: TMDB CDN / URL Eksternal
               </span>
             )}
           </div>
@@ -405,41 +570,62 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             <Input
               value={thumbnailUrl}
               onChange={(e) => setThumbnailUrl(e.target.value)}
-              placeholder="https://image.tmdb.org/t/p/w500/..."
+              placeholder="https://image.tmdb.org/t/p/w342/..."
               required
             />
           </div>
         </div>
 
+        {/* Strict Release Type + Strict Required Resolution + Status + Timestamp */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-300">Sumber Rilisan</label>
-            <Input
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-zinc-300">Sumber Rilisan</label>
+            <select
               value={releaseType}
-              onChange={(e) => setReleaseType(e.target.value)}
-              list="release-type-presets"
-              placeholder="WEB-DL / BluRay"
-            />
-            <datalist id="release-type-presets">
-              {RELEASE_TYPE_PRESETS.map((r) => (
-                <option key={r} value={r} />
+              onChange={(e) => setReleaseType(e.target.value as ReleaseType)}
+              className="flex h-10 w-full rounded-xl border border-white/12 bg-[#0d1018] px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
+            >
+              {RELEASE_TYPE_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
               ))}
-            </datalist>
+            </select>
+            <div className="flex flex-wrap gap-1">
+              {RELEASE_TYPE_OPTIONS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setReleaseType(chip)}
+                  className={cn(
+                    'cursor-pointer rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors',
+                    releaseType === chip
+                      ? 'border-indigo-400/50 bg-indigo-500/25 text-indigo-200'
+                      : 'border-white/10 bg-white/4 text-zinc-400 hover:text-white'
+                  )}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-300">Resolusi Video</label>
-            <Input
+            <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+              Resolusi Video <Badge variant="accent">Wajib</Badge>
+            </label>
+            <select
               value={resolution}
-              onChange={(e) => setResolution(e.target.value)}
-              list="resolution-presets"
-              placeholder="1080p / 2160p 4K"
-            />
-            <datalist id="resolution-presets">
-              {RESOLUTION_PRESETS.map((q) => (
-                <option key={q} value={q} />
+              onChange={(e) => setResolution(e.target.value as VideoResolution)}
+              required
+              className="flex h-10 w-full rounded-xl border border-white/12 bg-[#0d1018] px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
+            >
+              {RESOLUTION_OPTIONS.map((resOpt) => (
+                <option key={resOpt} value={resOpt}>
+                  {resOpt}
+                </option>
               ))}
-            </datalist>
+            </select>
           </div>
 
           <div>
@@ -467,13 +653,150 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </div>
         </div>
 
-        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/4 px-3.5 py-2.5">
-          <div>
-            <p className="text-xs font-medium text-zinc-200">Tampilkan di Trending Beranda</p>
-            <p className="text-[11px] text-zinc-500">
-              Kurasi postingan ini agar muncul pada baris Trending Hari Ini di halaman utama.
-            </p>
-          </div>
+        {/* TV Series Panel (Only shown when mediaType === 'tv') */}
+        {mediaType === 'tv' ? (
+          <section className="space-y-3 rounded-2xl border border-indigo-500/25 bg-indigo-500/6 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-indigo-300 uppercase">
+                <Tv className="size-4" />
+                Manajemen Serial TV
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-zinc-400">Status Serial:</span>
+                <select
+                  value={seriesStatus}
+                  onChange={(e) => setSeriesStatus(e.target.value as SeriesStatus)}
+                  className="h-8 rounded-lg border border-white/15 bg-[#0d1018] px-2.5 text-xs font-medium text-white focus:border-indigo-400/60 focus:outline-none"
+                >
+                  <option value="Ongoing">Ongoing</option>
+                  <option value="Complete">Complete</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Season Pills & Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {availableSeasons.map((sNum) => (
+                  <button
+                    key={sNum}
+                    type="button"
+                    onClick={() => setActiveSeason(sNum)}
+                    className={cn(
+                      'cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+                      activeSeason === sNum
+                        ? 'border-indigo-400/60 bg-indigo-500/25 text-white'
+                        : 'border-white/10 bg-white/4 text-zinc-400 hover:text-white'
+                    )}
+                  >
+                    Season {sNum}
+                  </button>
+                ))}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAddSeason}
+                  className="h-7 px-2 text-xs"
+                >
+                  <Plus className="size-3" />
+                  Season
+                </Button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  onClick={() => void handleFetchSeasonEpisodesFromTmdb()}
+                  disabled={loadingSeasonEps}
+                  className="h-7 text-xs"
+                >
+                  {loadingSeasonEps ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <Download className="size-3" />
+                  )}
+                  Muat Episode TMDB
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAddManualEpisode}
+                  className="h-7 text-xs"
+                >
+                  <Plus className="size-3" />
+                  Episode
+                </Button>
+              </div>
+            </div>
+
+            {/* Episodes List for Active Season */}
+            {activeSeasonEpisodes.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-white/10 py-4 text-center text-xs text-zinc-500">
+                Belum ada episode pada Season {activeSeason}. Klik &ldquo;Muat Episode TMDB&rdquo;
+                atau &ldquo;+ Episode&rdquo;.
+              </p>
+            ) : (
+              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                {activeSeasonEpisodes.map((ep) => (
+                  <div
+                    key={`${ep.season_number}-${ep.episode_number}`}
+                    className="grid grid-cols-12 items-center gap-2 rounded-xl border border-white/10 bg-black/30 p-2"
+                  >
+                    <Input
+                      type="number"
+                      min={1}
+                      value={ep.episode_number}
+                      onChange={(e) =>
+                        handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                          episode_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
+                        })
+                      }
+                      aria-label="Nomor episode"
+                      className="col-span-2 h-8 px-2 text-center text-xs"
+                    />
+                    <Input
+                      value={ep.title || ''}
+                      onChange={(e) =>
+                        handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                          title: e.target.value,
+                        })
+                      }
+                      placeholder={`Episode ${ep.episode_number}`}
+                      className="col-span-4 h-8 px-2 text-xs"
+                    />
+                    <Input
+                      value={ep.video_url}
+                      onChange={(e) =>
+                        handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                          video_url: e.target.value,
+                        })
+                      }
+                      placeholder="URL video episode (.mp4 / .m3u8 / YT)..."
+                      className="col-span-5 h-8 px-2 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveEpisode(ep.season_number, ep.episode_number)}
+                      aria-label={`Hapus episode ${ep.episode_number}`}
+                      className="col-span-1 flex h-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {/* Minimalist Single-Line Trending Checkbox */}
+        <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/4 px-3.5 py-2.5">
+          <span className="text-xs font-semibold text-zinc-200">Trending</span>
           <input
             type="checkbox"
             checked={isTrending}

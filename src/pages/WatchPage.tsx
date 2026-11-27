@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Calendar, Clock, Film, Play, Sparkles, Star, Tv, Users } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { DetailSkeleton } from '@/components/DetailSkeleton';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
@@ -10,9 +10,18 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { VideoPlayer } from '@/components/VideoPlayer';
 import { fetchPostBySlugOrId, fetchPostByTmdb } from '@/lib/api';
-import { fetchMediaDetails } from '@/lib/tmdb';
-import { formatFullDateTime } from '@/lib/utils';
+import { fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
+import { cn, formatFullDateTime } from '@/lib/utils';
 import type { MediaType } from '@/types/media';
+
+interface DisplayEpisode {
+  seasonNumber: number;
+  episodeNumber: number;
+  title: string;
+  videoUrl: string | null;
+  stillUrl: string | null;
+  runtimeMinutes: number | null;
+}
 
 export function WatchPage() {
   const navigate = useNavigate();
@@ -27,6 +36,8 @@ export function WatchPage() {
   const tmdbId = Number.parseInt(rawId || '0', 10);
 
   const [videoSourceMode, setVideoSourceMode] = useState<'cms' | 'trailer'>('cms');
+  const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+  const [activeEpisodeKey, setActiveEpisodeKey] = useState<string | null>(null);
 
   const handleBack = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx;
@@ -60,7 +71,76 @@ export function WatchPage() {
   const detail = detailQuery.data?.detail;
   const cmsPost = cmsPostQuery.data;
 
-  // Render pure skeleton until detail & CMS data resolve
+  // Derive available seasons from CMS episodes + TMDB seasons
+  const availableSeasons = useMemo(() => {
+    const set = new Set<number>();
+    for (const ep of cmsPost?.episodes ?? []) {
+      set.add(ep.season_number);
+    }
+    for (const s of detail?.seasons ?? []) {
+      set.add(s.seasonNumber);
+    }
+    if (set.size === 0 && mediaType === 'tv') {
+      set.add(1);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [cmsPost?.episodes, detail?.seasons, mediaType]);
+
+  const currentSeason =
+    selectedSeason !== null && availableSeasons.includes(selectedSeason)
+      ? selectedSeason
+      : (availableSeasons[0] ?? 1);
+
+  const seasonEpisodesQuery = useQuery({
+    queryKey: ['tmdb-season', tmdbId, currentSeason],
+    queryFn: () => fetchTmdbSeasonEpisodes(tmdbId, currentSeason),
+    enabled: mediaType === 'tv' && Number.isInteger(tmdbId) && tmdbId > 0,
+    staleTime: 60 * 60_000,
+  });
+
+  const displayEpisodes: DisplayEpisode[] = useMemo(() => {
+    if (mediaType !== 'tv') return [];
+    const cmsSeasonEps = (cmsPost?.episodes ?? []).filter(
+      (ep) => ep.season_number === currentSeason
+    );
+    const tmdbSeasonEps = seasonEpisodesQuery.data ?? [];
+    const tmdbByEpNum = new Map(tmdbSeasonEps.map((e) => [e.episodeNumber, e]));
+
+    if (cmsSeasonEps.length > 0) {
+      return cmsSeasonEps.map((ep) => {
+        const meta = tmdbByEpNum.get(ep.episode_number);
+        return {
+          seasonNumber: ep.season_number,
+          episodeNumber: ep.episode_number,
+          title: ep.title || meta?.name || `Episode ${ep.episode_number}`,
+          videoUrl: ep.video_url,
+          stillUrl: meta?.stillUrl ?? null,
+          runtimeMinutes: meta?.runtimeMinutes ?? null,
+        };
+      });
+    }
+
+    return tmdbSeasonEps.map((ep) => ({
+      seasonNumber: currentSeason,
+      episodeNumber: ep.episodeNumber,
+      title: ep.name,
+      videoUrl: null,
+      stillUrl: ep.stillUrl,
+      runtimeMinutes: ep.runtimeMinutes,
+    }));
+  }, [mediaType, cmsPost?.episodes, currentSeason, seasonEpisodesQuery.data]);
+
+  const activeEpisode = useMemo(() => {
+    if (displayEpisodes.length === 0) return null;
+    if (activeEpisodeKey) {
+      const found = displayEpisodes.find(
+        (ep) => `${ep.seasonNumber}:${ep.episodeNumber}` === activeEpisodeKey
+      );
+      if (found) return found;
+    }
+    return displayEpisodes.find((ep) => Boolean(ep.videoUrl)) ?? displayEpisodes[0];
+  }, [displayEpisodes, activeEpisodeKey]);
+
   const isInitialLoading = detailQuery.isLoading || cmsPostQuery.isLoading;
   if (isInitialLoading && !detail && !cmsPost) {
     return (
@@ -75,15 +155,17 @@ export function WatchPage() {
   const displayBackdrop = cmsPost?.backdrop_url || detail?.backdropUrl || displayPoster;
   const displayRating = detail?.voteAverage ?? cmsPost?.vote_average ?? null;
   const displayYear = detail?.releaseYear || cmsPost?.release_year || null;
+  const resolvedSeriesStatus = cmsPost?.series_status ?? detail?.seriesStatus ?? null;
 
-  const hasCmsVideo = Boolean(cmsPost?.video_url);
+  const episodeVideoUrl = mediaType === 'tv' ? activeEpisode?.videoUrl || null : null;
+  const hasCmsVideo = Boolean(episodeVideoUrl || cmsPost?.video_url);
   const hasTrailer = Boolean(detail?.trailerUrl);
   const activeVideoUrl =
     videoSourceMode === 'cms' && hasCmsVideo
-      ? cmsPost!.video_url
+      ? episodeVideoUrl || cmsPost!.video_url
       : hasTrailer
         ? detail!.trailerUrl!
-        : cmsPost?.video_url || '';
+        : episodeVideoUrl || cmsPost?.video_url || '';
 
   return (
     <main className="relative flex-1 pb-12">
@@ -138,7 +220,15 @@ export function WatchPage() {
         {/* 2. Video Player */}
         <section className="mb-6 sm:mb-8">
           {activeVideoUrl ? (
-            <VideoPlayer url={activeVideoUrl} poster={displayBackdrop} title={displayTitle} />
+            <VideoPlayer
+              url={activeVideoUrl}
+              poster={activeEpisode?.stillUrl || displayBackdrop}
+              title={
+                activeEpisode
+                  ? `${displayTitle} - S${activeEpisode.seasonNumber}E${activeEpisode.episodeNumber}`
+                  : displayTitle
+              }
+            />
           ) : (
             <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-white/10 bg-[#12131a] p-6 text-center">
               <Play className="size-10 text-zinc-500" />
@@ -156,6 +246,112 @@ export function WatchPage() {
             </div>
           )}
         </section>
+
+        {/* Netflix-style Season & Episode Selector (TV Shows Only) */}
+        {mediaType === 'tv' && availableSeasons.length > 0 ? (
+          <section className="mb-8 rounded-2xl border border-white/10 bg-[#12131a] p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-base font-bold tracking-tight text-white sm:text-lg">
+                  Episode
+                </h2>
+                {resolvedSeriesStatus ? (
+                  <Badge variant={resolvedSeriesStatus === 'Ongoing' ? 'emerald' : 'accent'}>
+                    {resolvedSeriesStatus}
+                  </Badge>
+                ) : null}
+              </div>
+
+              <select
+                aria-label="Pilih Season"
+                value={currentSeason}
+                onChange={(e) => {
+                  setSelectedSeason(Number.parseInt(e.target.value, 10));
+                  setActiveEpisodeKey(null);
+                }}
+                className="h-9 cursor-pointer rounded-xl border border-white/12 bg-[#0b0d14] px-3 text-xs font-medium text-zinc-100 focus:border-indigo-400/60 focus:outline-none sm:text-sm"
+              >
+                {availableSeasons.map((sNum) => (
+                  <option key={sNum} value={sNum}>
+                    Season {sNum}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {displayEpisodes.length === 0 ? (
+              <p className="py-6 text-center text-xs text-zinc-400">
+                Daftar episode untuk Season {currentSeason} belum tersedia.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {displayEpisodes.map((ep) => {
+                  const key = `${ep.seasonNumber}:${ep.episodeNumber}`;
+                  const isActive =
+                    activeEpisode?.seasonNumber === ep.seasonNumber &&
+                    activeEpisode?.episodeNumber === ep.episodeNumber &&
+                    Boolean(ep.videoUrl);
+
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!ep.videoUrl}
+                      onClick={() => {
+                        setActiveEpisodeKey(key);
+                        setVideoSourceMode('cms');
+                      }}
+                      className={cn(
+                        'group flex items-center gap-3 rounded-xl border p-2.5 text-left transition-colors',
+                        isActive
+                          ? 'border-indigo-400/60 bg-indigo-500/15'
+                          : ep.videoUrl
+                            ? 'cursor-pointer border-white/8 bg-white/3 hover:border-white/20 hover:bg-white/7'
+                            : 'cursor-not-allowed border-white/6 bg-white/2 opacity-55'
+                      )}
+                    >
+                      <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                        <PosterImage src={ep.stillUrl || displayBackdrop} alt={ep.title} compact />
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                          <Play
+                            className={cn(
+                              'size-4 fill-current',
+                              isActive ? 'text-indigo-300' : 'text-white'
+                            )}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-zinc-400">
+                            Ep {ep.episodeNumber}
+                          </span>
+                          {isActive ? (
+                            <span className="rounded bg-indigo-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+                              Sedang Diputar
+                            </span>
+                          ) : ep.runtimeMinutes ? (
+                            <span className="text-[10px] text-zinc-500">
+                              {ep.runtimeMinutes} mnt
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <p className="line-clamp-1 text-xs font-semibold text-white sm:text-sm">
+                          {ep.title}
+                        </p>
+                        {!ep.videoUrl ? (
+                          <p className="text-[10px] text-zinc-500">Belum ada tautan stream</p>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : null}
 
         {/* 3 & 4. Metadata + Synopsis */}
         <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">

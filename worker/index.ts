@@ -10,10 +10,13 @@ import {
 } from './lib/crypto';
 import { checkRateLimit } from './lib/rateLimit';
 import { isS3Configured, uploadImageToS3 } from './lib/s3';
-import { validatePostPayload } from './lib/validation';
-import type { Env, PostRecord } from './types';
+import { type ValidatedEpisodeInput, validatePostPayload } from './lib/validation';
+import type { Env, EpisodeRecord, PostRecord } from './types';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+
+const POST_COLUMNS =
+  'id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average, markdown_content, is_trending, status, published_at, updated_at';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -25,7 +28,7 @@ app.use('*', async (c, next) => {
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
 });
 
-// CORS for API routes (supports both same-origin and decoupled SPA hosting)
+// CORS for API routes
 app.use(
   '/api/*',
   cors({
@@ -82,7 +85,7 @@ async function authenticateRequest(c: Context<{ Bindings: Env }>): Promise<boole
 
 function isAllowedOrigin(c: Context<{ Bindings: Env }>): boolean {
   const origin = c.req.header('Origin');
-  if (!origin) return true; // non-browser / curl / same-origin without Origin header
+  if (!origin) return true;
   const reqOrigin = new URL(c.req.url).origin;
   if (origin === reqOrigin) return true;
   const configured = c.env.ALLOWED_ORIGIN?.split(',').map((s) => s.trim()) ?? [];
@@ -111,6 +114,48 @@ async function ensureUniqueSlug(
   return `${baseSlug}-${Date.now().toString(36)}`;
 }
 
+async function fetchEpisodesForPost(db: D1Database, postId: number): Promise<EpisodeRecord[]> {
+  const res = await db
+    .prepare(
+      `SELECT id, post_id, season_number, episode_number, title, video_url, created_at
+       FROM episodes
+       WHERE post_id = ?
+       ORDER BY season_number ASC, episode_number ASC`
+    )
+    .bind(postId)
+    .all<EpisodeRecord>();
+  return res.results ?? [];
+}
+
+async function syncPostEpisodes(
+  db: D1Database,
+  postId: number,
+  episodes: ValidatedEpisodeInput[] | null,
+  nowIso: string
+): Promise<EpisodeRecord[]> {
+  if (episodes === null) {
+    return fetchEpisodesForPost(db, postId);
+  }
+
+  const statements: D1PreparedStatement[] = [
+    db.prepare('DELETE FROM episodes WHERE post_id = ?').bind(postId),
+  ];
+
+  for (const ep of episodes) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO episodes (post_id, season_number, episode_number, title, video_url, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .bind(postId, ep.season_number, ep.episode_number, ep.title, ep.video_url, nowIso)
+    );
+  }
+
+  await db.batch(statements);
+  return fetchEpisodesForPost(db, postId);
+}
+
 // ---------- Public Health & Capabilities ----------
 
 app.get('/api/health', (c) => {
@@ -130,7 +175,7 @@ app.get('/api/capabilities', (c) => {
   });
 });
 
-// ---------- Public Posts Catalog (Free-Tier Cached & Indexed) ----------
+// ---------- Public Posts Catalog ----------
 
 app.get('/api/posts', async (c) => {
   if (!c.env.DB) {
@@ -166,7 +211,7 @@ app.get('/api/posts', async (c) => {
 
   try {
     const listQuery = c.env.DB.prepare(
-      `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, original_language, vote_average, markdown_content, is_trending, status, published_at, updated_at
+      `SELECT ${POST_COLUMNS}
        FROM posts
        WHERE ${whereClause}
        ORDER BY published_at DESC, id DESC
@@ -212,7 +257,7 @@ app.get('/api/posts/by-tmdb/:mediaType/:tmdbId', async (c) => {
 
   const nowIso = new Date().toISOString();
   const post = await c.env.DB.prepare(
-    `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, original_language, vote_average, markdown_content, is_trending, status, published_at, updated_at
+    `SELECT ${POST_COLUMNS}
      FROM posts
      WHERE tmdb_id = ? AND media_type = ? AND status = 'published' AND published_at <= ?
      ORDER BY published_at DESC
@@ -220,6 +265,10 @@ app.get('/api/posts/by-tmdb/:mediaType/:tmdbId', async (c) => {
   )
     .bind(tmdbId, mediaType, nowIso)
     .first<PostRecord>();
+
+  if (post && post.media_type === 'tv') {
+    post.episodes = await fetchEpisodesForPost(c.env.DB, post.id);
+  }
 
   c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
   return c.json({ post: post ?? null });
@@ -235,7 +284,7 @@ app.get('/api/posts/:slugOrId', async (c) => {
   const isNumeric = /^\d+$/.test(slugOrId);
 
   const post = await c.env.DB.prepare(
-    `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, original_language, vote_average, markdown_content, is_trending, status, published_at, updated_at
+    `SELECT ${POST_COLUMNS}
      FROM posts
      WHERE ${isNumeric ? 'id = ?' : 'slug = ?'} AND status = 'published' AND published_at <= ?
      LIMIT 1`
@@ -245,6 +294,10 @@ app.get('/api/posts/:slugOrId', async (c) => {
 
   if (!post) {
     return c.json({ error: 'Postingan tidak ditemukan.' }, 404);
+  }
+
+  if (post.media_type === 'tv') {
+    post.episodes = await fetchEpisodesForPost(c.env.DB, post.id);
   }
 
   c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
@@ -345,7 +398,7 @@ app.get('/api/admin/posts', async (c) => {
 
   const [listRes, countRes] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, original_language, vote_average, markdown_content, is_trending, status, published_at, updated_at
+      `SELECT ${POST_COLUMNS}
        FROM posts
        ${whereClause}
        ORDER BY updated_at DESC, id DESC
@@ -364,6 +417,20 @@ app.get('/api/admin/posts', async (c) => {
     limit,
     total: Number(countRes?.total ?? 0),
   });
+});
+
+app.get('/api/admin/posts/:id/episodes', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const id = Number.parseInt(c.req.param('id'), 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.json({ error: 'ID postingan tidak valid.' }, 400);
+  }
+
+  const episodes = await fetchEpisodesForPost(c.env.DB, id);
+  return c.json({ episodes });
 });
 
 app.post('/api/admin/posts', async (c) => {
@@ -388,9 +455,9 @@ app.post('/api/admin/posts', async (c) => {
   const result = await c.env.DB.prepare(
     `INSERT INTO posts (
       tmdb_id, media_type, title, slug, video_url, thumbnail_url,
-      backdrop_url, quality_label, release_type, resolution, release_year, original_language, vote_average,
+      backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average,
       markdown_content, is_trending, status, published_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING *`
   )
     .bind(
@@ -404,6 +471,7 @@ app.post('/api/admin/posts', async (c) => {
       data.quality_label,
       data.release_type,
       data.resolution,
+      data.series_status,
       data.release_year,
       data.original_language,
       data.vote_average,
@@ -414,6 +482,10 @@ app.post('/api/admin/posts', async (c) => {
       nowIso
     )
     .first<PostRecord>();
+
+  if (result && data.media_type === 'tv' && data.episodes) {
+    result.episodes = await syncPostEpisodes(c.env.DB, result.id, data.episodes, nowIso);
+  }
 
   return c.json({ post: result }, 201);
 });
@@ -454,6 +526,7 @@ app.put('/api/admin/posts/:id', async (c) => {
       quality_label = ?,
       release_type = ?,
       resolution = ?,
+      series_status = ?,
       release_year = ?,
       original_language = ?,
       vote_average = ?,
@@ -476,6 +549,7 @@ app.put('/api/admin/posts/:id', async (c) => {
       data.quality_label,
       data.release_type,
       data.resolution,
+      data.series_status,
       data.release_year,
       data.original_language,
       data.vote_average,
@@ -492,6 +566,13 @@ app.put('/api/admin/posts/:id', async (c) => {
     return c.json({ error: 'Postingan tidak ditemukan.' }, 404);
   }
 
+  if (data.media_type === 'tv') {
+    updated.episodes = await syncPostEpisodes(c.env.DB, updated.id, data.episodes, nowIso);
+  } else {
+    // Clean up any leftover episodes if converted from tv to movie
+    await c.env.DB.prepare('DELETE FROM episodes WHERE post_id = ?').bind(updated.id).run();
+  }
+
   return c.json({ post: updated });
 });
 
@@ -505,6 +586,7 @@ app.delete('/api/admin/posts/:id', async (c) => {
     return c.json({ error: 'ID postingan tidak valid.' }, 400);
   }
 
+  await c.env.DB.prepare('DELETE FROM episodes WHERE post_id = ?').bind(id).run();
   const res = await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run();
   if (!res.meta.changes) {
     return c.json({ error: 'Postingan tidak ditemukan.' }, 404);
@@ -548,10 +630,8 @@ app.post('/api/upload', async (c) => {
   return c.json({ url: result.url, key: result.key });
 });
 
-// API 404 handler
 app.all('/api/*', (c) => c.json({ error: 'Endpoint API tidak ditemukan.' }, 404));
 
-// Fallback to Cloudflare static assets (SPA)
 app.all('*', async (c) => {
   if (c.env.ASSETS) {
     return c.env.ASSETS.fetch(c.req.raw);

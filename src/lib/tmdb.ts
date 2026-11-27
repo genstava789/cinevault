@@ -1,5 +1,14 @@
 import { FALLBACK_TOP_RATED, FALLBACK_TRENDING, getFallbackDetail } from '@/lib/fallbackData';
-import type { CastMember, MediaCardItem, MediaDetail, MediaType, TmdbVideo } from '@/types/media';
+import type {
+  CastMember,
+  MediaCardItem,
+  MediaDetail,
+  MediaType,
+  SeriesStatus,
+  TmdbSeasonEpisode,
+  TmdbSeasonSummary,
+  TmdbVideo,
+} from '@/types/media';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_BASE = 'https://image.tmdb.org/t/p';
@@ -426,6 +435,35 @@ export async function searchTmdb(
   }
 }
 
+export type ParsedTmdbInput =
+  | { kind: 'url'; mediaType: MediaType; tmdbId: number }
+  | { kind: 'id'; tmdbId: number }
+  | { kind: 'query'; query: string };
+
+export function parseTmdbSmartInput(raw: string): ParsedTmdbInput {
+  const trimmed = raw.trim();
+  const urlMatch = trimmed.match(/(?:themoviedb\.org\/|^\/?)(movie|tv)\/(\d+)/i);
+  if (urlMatch) {
+    return {
+      kind: 'url',
+      mediaType: urlMatch[1].toLowerCase() === 'tv' ? 'tv' : 'movie',
+      tmdbId: Number.parseInt(urlMatch[2], 10),
+    };
+  }
+  if (/^\d+$/.test(trimmed)) {
+    return { kind: 'id', tmdbId: Number.parseInt(trimmed, 10) };
+  }
+  return { kind: 'query', query: trimmed };
+}
+
+export function mapTmdbSeriesStatus(status: string | null | undefined): SeriesStatus {
+  const normalized = (status || '').trim().toLowerCase();
+  if (normalized === 'ended' || normalized === 'canceled' || normalized === 'cancelled') {
+    return 'Complete';
+  }
+  return 'Ongoing';
+}
+
 interface RawTmdbDetailResponse {
   id: number;
   title?: string;
@@ -436,11 +474,17 @@ interface RawTmdbDetailResponse {
   backdrop_path?: string | null;
   release_date?: string;
   first_air_date?: string;
+  original_language?: string;
   runtime?: number | null;
   episode_run_time?: number[];
   vote_average?: number;
   vote_count?: number;
   status?: string;
+  seasons?: {
+    season_number: number;
+    name: string;
+    episode_count: number;
+  }[];
   genres?: { id: number; name: string }[];
   credits?: {
     cast?: {
@@ -488,6 +532,17 @@ export async function fetchMediaDetails(
       profileUrl: c.profile_path ? getTmdbImageUrl(c.profile_path, 'w185') : null,
     }));
 
+    const seasons: TmdbSeasonSummary[] =
+      mediaType === 'tv'
+        ? (res.seasons ?? [])
+            .filter((s) => s.season_number >= 1)
+            .map((s) => ({
+              seasonNumber: s.season_number,
+              name: s.name || `Season ${s.season_number}`,
+              episodeCount: s.episode_count ?? 0,
+            }))
+        : [];
+
     const recommendations = (res.recommendations?.results ?? [])
       .map((item) =>
         mapTmdbItem(
@@ -510,12 +565,15 @@ export async function fetchMediaDetails(
         backdropUrl: res.backdrop_path ? getTmdbImageUrl(res.backdrop_path, 'w1280') : null,
         releaseDate,
         releaseYear,
+        originalLanguage: res.original_language || null,
         runtimeMinutes,
         voteAverage:
           typeof res.vote_average === 'number' ? Math.round(res.vote_average * 10) / 10 : null,
         voteCount: res.vote_count ?? null,
         genres: (res.genres ?? []).map((g) => g.name),
         statusLabel: res.status ?? null,
+        seriesStatus: mediaType === 'tv' ? mapTmdbSeriesStatus(res.status) : null,
+        seasons,
         cast,
         trailerUrl: trailer ? `https://www.youtube.com/watch?v=${trailer.key}` : null,
         recommendations,
@@ -526,5 +584,37 @@ export async function fetchMediaDetails(
       isFallback: true,
       detail: getFallbackDetail(mediaType, tmdbId),
     };
+  }
+}
+
+interface RawTmdbSeasonResponse {
+  episodes?: {
+    episode_number: number;
+    name?: string;
+    overview?: string;
+    runtime?: number | null;
+    still_path?: string | null;
+  }[];
+}
+
+export async function fetchTmdbSeasonEpisodes(
+  tmdbId: number,
+  seasonNumber: number
+): Promise<TmdbSeasonEpisode[]> {
+  try {
+    const res = await tmdbFetch<RawTmdbSeasonResponse>(
+      `/tv/${tmdbId}/season/${seasonNumber}`,
+      {},
+      60 * 60 * 1000
+    );
+    return (res.episodes ?? []).map((ep) => ({
+      episodeNumber: ep.episode_number,
+      name: ep.name || `Episode ${ep.episode_number}`,
+      overview: ep.overview || '',
+      runtimeMinutes: ep.runtime ?? null,
+      stillUrl: ep.still_path ? getTmdbImageUrl(ep.still_path, 'w342') : null,
+    }));
+  } catch {
+    return [];
   }
 }

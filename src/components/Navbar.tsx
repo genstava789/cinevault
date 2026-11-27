@@ -146,12 +146,6 @@ export function Navbar() {
                   className="relative cursor-pointer border-0 bg-transparent p-2 text-neutral-300 transition-all hover:text-white focus:outline-none active:scale-95"
                 >
                   <User className="h-5 w-5" strokeWidth={1.75} />
-                  {isAuthenticated ? (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-1.5 right-1.5 size-2 rounded-full bg-emerald-400 ring-2 ring-[#0b0c10]"
-                    />
-                  ) : null}
                 </button>
               </DropdownMenuPrimitive.Trigger>
 

@@ -6,14 +6,16 @@ import { isS3Configured } from '../worker/lib/s3';
 import { sanitizeMarkdownInput, validatePostPayload } from '../worker/lib/validation';
 import type { Env } from '../worker/types';
 
-describe('CMS Input Validation (2 Required Fields Only)', () => {
-  it('accepts post with only tmdb_id, video_url, and thumbnail_url (null markdown)', () => {
+describe('CMS Input Validation & Strict Enums', () => {
+  it('accepts post with tmdb_id, video_url, thumbnail_url, and valid resolution', () => {
     const res = validatePostPayload({
       tmdb_id: 157336,
       media_type: 'movie',
       title: 'Interstellar',
       video_url: 'https://www.youtube.com/watch?v=zSWdZVtXT7E',
-      thumbnail_url: 'https://image.tmdb.org/t/p/w500/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg',
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg',
+      release_type: 'BluRay',
+      resolution: '2160p',
       markdown_content: null,
     });
 
@@ -22,16 +24,65 @@ describe('CMS Input Validation (2 Required Fields Only)', () => {
       expect(res.data.markdown_content).toBeNull();
       expect(res.data.slug).toBe('interstellar');
       expect(res.data.status).toBe('published');
-      expect(res.data.release_type).toBe('WEB-DL');
-      expect(res.data.resolution).toBe('1080p');
+      expect(res.data.release_type).toBe('BluRay');
+      expect(res.data.resolution).toBe('2160p');
       expect(res.data.is_trending).toBe(0);
+    }
+  });
+
+  it('rejects invalid release_type or missing/invalid resolution', () => {
+    const badRes = validatePostPayload({
+      tmdb_id: 157336,
+      media_type: 'movie',
+      video_url: 'https://cdn.example.com/movie.mp4',
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      release_type: 'WEB-DL',
+      resolution: '4K-Ultra',
+    });
+    expect(badRes.ok).toBe(false);
+
+    const badRelease = validatePostPayload({
+      tmdb_id: 157336,
+      media_type: 'movie',
+      video_url: 'https://cdn.example.com/movie.mp4',
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      release_type: 'TS-Rip',
+      resolution: '1080p',
+    });
+    expect(badRelease.ok).toBe(false);
+  });
+
+  it('validates TV series_status and episode slots cleanly', () => {
+    const tvRes = validatePostPayload({
+      tmdb_id: 94605,
+      media_type: 'tv',
+      title: 'Arcane',
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      release_type: 'WEB-DL',
+      resolution: '1080p',
+      series_status: 'Complete',
+      episodes: [
+        {
+          season_number: 1,
+          episode_number: 1,
+          title: 'Welcome to the Playground',
+          video_url: 'https://cdn.example.com/s1e1.mp4',
+        },
+      ],
+    });
+    expect(tvRes.ok).toBe(true);
+    if (tvRes.ok) {
+      expect(tvRes.data.series_status).toBe('Complete');
+      expect(tvRes.data.video_url).toBe('https://cdn.example.com/s1e1.mp4');
+      expect(tvRes.data.episodes?.length).toBe(1);
     }
   });
 
   it('rejects missing or unsafe javascript: video_url or thumbnail_url', () => {
     const missingVideo = validatePostPayload({
       tmdb_id: 157336,
-      thumbnail_url: 'https://image.tmdb.org/t/p/w500/poster.jpg',
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      resolution: '1080p',
     });
     expect(missingVideo.ok).toBe(false);
 
@@ -39,6 +90,7 @@ describe('CMS Input Validation (2 Required Fields Only)', () => {
       tmdb_id: 157336,
       video_url: 'https://cdn.example.com/stream.mp4',
       thumbnail_url: 'javascript:alert(1)',
+      resolution: '1080p',
     });
     expect(xssThumb.ok).toBe(false);
   });

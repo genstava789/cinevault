@@ -1,4 +1,15 @@
-import type { MediaType, PostStatus } from '../types';
+import type { MediaType, PostStatus, ReleaseType, SeriesStatus, VideoResolution } from '../types';
+
+export const ALLOWED_RELEASE_TYPES: readonly ReleaseType[] = ['WEB-DL', 'BluRay', 'CAM'];
+export const ALLOWED_RESOLUTIONS: readonly VideoResolution[] = ['480p', '720p', '1080p', '2160p'];
+export const ALLOWED_SERIES_STATUSES: readonly SeriesStatus[] = ['Ongoing', 'Complete'];
+
+export interface ValidatedEpisodeInput {
+  season_number: number;
+  episode_number: number;
+  title: string | null;
+  video_url: string;
+}
 
 export interface ValidatedPostPayload {
   tmdb_id: number;
@@ -8,9 +19,10 @@ export interface ValidatedPostPayload {
   video_url: string;
   thumbnail_url: string;
   backdrop_url: string | null;
-  quality_label: string | null;
-  release_type: string;
-  resolution: string;
+  quality_label: string;
+  release_type: ReleaseType;
+  resolution: VideoResolution;
+  series_status: SeriesStatus | null;
   release_year: string | null;
   original_language: string | null;
   vote_average: number | null;
@@ -18,6 +30,7 @@ export interface ValidatedPostPayload {
   is_trending: number;
   status: PostStatus;
   published_at: string;
+  episodes: ValidatedEpisodeInput[] | null;
 }
 
 export function isSafeHttpUrl(raw: unknown): raw is string {
@@ -49,7 +62,6 @@ export function sanitizeMarkdownInput(raw: unknown): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
-  // Strip raw dangerous HTML blocks while preserving standard Markdown syntax
   const stripped = trimmed
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
     .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
@@ -71,15 +83,74 @@ export function parseIsoTimestamp(raw: unknown): string {
 export function validatePostPayload(
   body: Record<string, unknown>
 ): { ok: true; data: ValidatedPostPayload } | { ok: false; error: string } {
-  // 1. Required field: video_url
-  if (!isSafeHttpUrl(body.video_url)) {
+  const rawTmdbId = Number(body.tmdb_id);
+  if (!Number.isInteger(rawTmdbId) || rawTmdbId <= 0) {
+    return { ok: false, error: 'TMDB ID harus berupa angka bulat positif.' };
+  }
+
+  const mediaType: MediaType = body.media_type === 'tv' ? 'tv' : 'movie';
+
+  // Validate optional episodes array for TV Series
+  let validatedEpisodes: ValidatedEpisodeInput[] | null = null;
+  if (mediaType === 'tv' && Array.isArray(body.episodes)) {
+    validatedEpisodes = [];
+    const seenSlots = new Set<string>();
+    for (const rawEp of body.episodes) {
+      if (!rawEp || typeof rawEp !== 'object') continue;
+      const epObj = rawEp as Record<string, unknown>;
+      const seasonNum = Number(epObj.season_number);
+      const episodeNum = Number(epObj.episode_number);
+      if (
+        !Number.isInteger(seasonNum) ||
+        seasonNum <= 0 ||
+        !Number.isInteger(episodeNum) ||
+        episodeNum <= 0
+      ) {
+        return { ok: false, error: 'Nomor season dan episode harus berupa angka bulat positif.' };
+      }
+      if (!isSafeHttpUrl(epObj.video_url)) {
+        return {
+          ok: false,
+          error: `URL Video pada Season ${seasonNum} Episode ${episodeNum} wajib berupa URL http/https yang valid.`,
+        };
+      }
+      const slot = `${seasonNum}:${episodeNum}`;
+      if (seenSlots.has(slot)) {
+        return {
+          ok: false,
+          error: `Duplikat slot Season ${seasonNum} Episode ${episodeNum}.`,
+        };
+      }
+      seenSlots.add(slot);
+      const epTitle =
+        typeof epObj.title === 'string' && epObj.title.trim()
+          ? epObj.title.trim().slice(0, 200)
+          : null;
+      validatedEpisodes.push({
+        season_number: seasonNum,
+        episode_number: episodeNum,
+        title: epTitle,
+        video_url: epObj.video_url.trim(),
+      });
+    }
+  }
+
+  // Required video_url (for TV with episodes, fallback to first episode's video_url if main video_url omitted)
+  const fallbackEpisodeVideo = validatedEpisodes?.[0]?.video_url;
+  const resolvedVideoUrl = isSafeHttpUrl(body.video_url)
+    ? body.video_url.trim()
+    : mediaType === 'tv' && fallbackEpisodeVideo
+      ? fallbackEpisodeVideo
+      : '';
+
+  if (!resolvedVideoUrl) {
     return {
       ok: false,
       error: 'URL Video wajib diisi dan harus berupa URL http/https yang valid.',
     };
   }
 
-  // 2. Required field: thumbnail_url
+  // Required thumbnail_url
   if (!isSafeHttpUrl(body.thumbnail_url)) {
     return {
       ok: false,
@@ -87,13 +158,44 @@ export function validatePostPayload(
     };
   }
 
-  // tmdb_id & media_type
-  const rawTmdbId = Number(body.tmdb_id);
-  if (!Number.isInteger(rawTmdbId) || rawTmdbId <= 0) {
-    return { ok: false, error: 'TMDB ID harus berupa angka bulat positif.' };
+  // Strict Release Type validation (default WEB-DL if omitted, reject invalid strings)
+  const rawRelease =
+    body.release_type === undefined || body.release_type === null || body.release_type === ''
+      ? 'WEB-DL'
+      : String(body.release_type).trim();
+  if (!ALLOWED_RELEASE_TYPES.includes(rawRelease as ReleaseType)) {
+    return {
+      ok: false,
+      error: `Sumber rilisan harus salah satu dari: ${ALLOWED_RELEASE_TYPES.join(', ')}.`,
+    };
   }
+  const releaseType = rawRelease as ReleaseType;
 
-  const mediaType: MediaType = body.media_type === 'tv' ? 'tv' : 'movie';
+  // Strict Required Video Resolution validation (480p, 720p, 1080p, 2160p)
+  const rawResolution = typeof body.resolution === 'string' ? body.resolution.trim() : '';
+  if (!ALLOWED_RESOLUTIONS.includes(rawResolution as VideoResolution)) {
+    return {
+      ok: false,
+      error: `Resolusi video wajib dipilih (${ALLOWED_RESOLUTIONS.join(', ')}).`,
+    };
+  }
+  const resolution = rawResolution as VideoResolution;
+
+  // Series status (only for TV)
+  let seriesStatus: SeriesStatus | null = null;
+  if (mediaType === 'tv') {
+    const rawSeriesStatus =
+      body.series_status === undefined || body.series_status === null || body.series_status === ''
+        ? 'Ongoing'
+        : String(body.series_status).trim();
+    if (!ALLOWED_SERIES_STATUSES.includes(rawSeriesStatus as SeriesStatus)) {
+      return {
+        ok: false,
+        error: `Status serial harus salah satu dari: ${ALLOWED_SERIES_STATUSES.join(', ')}.`,
+      };
+    }
+    seriesStatus = rawSeriesStatus as SeriesStatus;
+  }
 
   const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
   const title = (rawTitle || `TMDB #${rawTmdbId}`).slice(0, 200);
@@ -102,20 +204,7 @@ export function validatePostPayload(
   const slug = slugify(rawSlug);
 
   const backdropUrl = isSafeHttpUrl(body.backdrop_url) ? body.backdrop_url.trim() : null;
-  const releaseType =
-    typeof body.release_type === 'string' && body.release_type.trim()
-      ? body.release_type.trim().slice(0, 24)
-      : 'WEB-DL';
-  const resolution =
-    typeof body.resolution === 'string' && body.resolution.trim()
-      ? body.resolution.trim().slice(0, 24)
-      : typeof body.quality_label === 'string' && body.quality_label.trim()
-        ? body.quality_label.trim().slice(0, 24)
-        : '1080p';
-  const qualityLabel =
-    typeof body.quality_label === 'string' && body.quality_label.trim()
-      ? body.quality_label.trim().slice(0, 32)
-      : `${releaseType} ${resolution}`.slice(0, 32);
+  const qualityLabel = `${releaseType} ${resolution}`;
   const releaseYear =
     typeof body.release_year === 'string' && /^\d{4}$/.test(body.release_year.trim())
       ? body.release_year.trim()
@@ -148,12 +237,13 @@ export function validatePostPayload(
       media_type: mediaType,
       title,
       slug,
-      video_url: body.video_url.trim(),
+      video_url: resolvedVideoUrl,
       thumbnail_url: body.thumbnail_url.trim(),
       backdrop_url: backdropUrl,
       quality_label: qualityLabel,
       release_type: releaseType,
       resolution,
+      series_status: seriesStatus,
       release_year: releaseYear,
       original_language: originalLanguage,
       vote_average: voteAverage,
@@ -161,6 +251,7 @@ export function validatePostPayload(
       is_trending: isTrending,
       status,
       published_at: publishedAt,
+      episodes: validatedEpisodes,
     },
   };
 }

@@ -1,6 +1,19 @@
 export type MediaType = 'movie' | 'tv';
 export type PostStatus = 'draft' | 'published';
 export type HeroSourceTab = 'recent' | 'trending' | 'top_rated';
+export type ReleaseType = 'WEB-DL' | 'BluRay' | 'CAM';
+export type VideoResolution = '480p' | '720p' | '1080p' | '2160p';
+export type SeriesStatus = 'Ongoing' | 'Complete';
+
+export interface EpisodeRecord {
+  id?: number;
+  post_id?: number;
+  season_number: number;
+  episode_number: number;
+  title: string | null;
+  video_url: string;
+  created_at?: string;
+}
 
 export interface PostRecord {
   id: number;
@@ -12,8 +25,9 @@ export interface PostRecord {
   thumbnail_url: string;
   backdrop_url: string | null;
   quality_label: string | null;
-  release_type: string | null;
-  resolution: string | null;
+  release_type: ReleaseType | null;
+  resolution: VideoResolution | null;
+  series_status: SeriesStatus | null;
   release_year: string | null;
   original_language?: string | null;
   vote_average: number | null;
@@ -22,6 +36,7 @@ export interface PostRecord {
   status: PostStatus;
   published_at: string;
   updated_at: string;
+  episodes?: EpisodeRecord[];
 }
 
 export interface MediaCardItem {
@@ -63,6 +78,20 @@ export interface TmdbVideo {
   official: boolean;
 }
 
+export interface TmdbSeasonSummary {
+  seasonNumber: number;
+  name: string;
+  episodeCount: number;
+}
+
+export interface TmdbSeasonEpisode {
+  episodeNumber: number;
+  name: string;
+  overview: string;
+  runtimeMinutes: number | null;
+  stillUrl: string | null;
+}
+
 export interface MediaDetail {
   tmdbId: number;
   mediaType: MediaType;
@@ -73,11 +102,14 @@ export interface MediaDetail {
   backdropUrl: string | null;
   releaseDate: string | null;
   releaseYear: string | null;
+  originalLanguage?: string | null;
   runtimeMinutes: number | null;
   voteAverage: number | null;
   voteCount: number | null;
   genres: string[];
   statusLabel: string | null;
+  seriesStatus: SeriesStatus | null;
+  seasons: TmdbSeasonSummary[];
   cast: CastMember[];
   trailerUrl: string | null;
   recommendations: MediaCardItem[];

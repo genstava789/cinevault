@@ -14,6 +14,19 @@ export interface Env {
 
 export type MediaType = 'movie' | 'tv';
 export type PostStatus = 'draft' | 'published';
+export type ReleaseType = 'WEB-DL' | 'BluRay' | 'CAM';
+export type VideoResolution = '480p' | '720p' | '1080p' | '2160p';
+export type SeriesStatus = 'Ongoing' | 'Complete';
+
+export interface EpisodeRecord {
+  id: number;
+  post_id: number;
+  season_number: number;
+  episode_number: number;
+  title: string | null;
+  video_url: string;
+  created_at: string;
+}
 
 export interface PostRecord {
   id: number;
@@ -25,8 +38,9 @@ export interface PostRecord {
   thumbnail_url: string;
   backdrop_url: string | null;
   quality_label: string | null;
-  release_type: string | null;
-  resolution: string | null;
+  release_type: ReleaseType | null;
+  resolution: VideoResolution | null;
+  series_status: SeriesStatus | null;
   release_year: string | null;
   original_language: string | null;
   vote_average: number | null;
@@ -35,4 +49,5 @@ export interface PostRecord {
   status: PostStatus;
   published_at: string;
   updated_at: string;
+  episodes?: EpisodeRecord[];
 }

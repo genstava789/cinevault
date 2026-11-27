@@ -1,10 +1,14 @@
 import { FALLBACK_SAMPLE_POSTS } from '@/lib/fallbackData';
 import type {
   CapabilitiesResponse,
+  EpisodeRecord,
   MediaCardItem,
   MediaType,
   PostRecord,
   PostStatus,
+  ReleaseType,
+  SeriesStatus,
+  VideoResolution,
 } from '@/types/media';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
@@ -228,8 +232,9 @@ export interface SavePostInput {
   thumbnail_url: string;
   backdrop_url?: string | null;
   quality_label?: string | null;
-  release_type?: string | null;
-  resolution?: string | null;
+  release_type?: ReleaseType;
+  resolution: VideoResolution;
+  series_status?: SeriesStatus | null;
   release_year?: string | null;
   original_language?: string | null;
   vote_average?: number | null;
@@ -237,6 +242,17 @@ export interface SavePostInput {
   is_trending?: boolean | number;
   status: PostStatus;
   published_at: string;
+  episodes?: EpisodeRecord[];
+}
+
+export async function fetchAdminPostEpisodes(postId: number): Promise<EpisodeRecord[]> {
+  const res = await fetch(buildUrl(`/api/admin/posts/${postId}/episodes`), {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => ({}))) as { episodes?: EpisodeRecord[] };
+  return data.episodes ?? [];
 }
 
 export async function createAdminPost(input: SavePostInput): Promise<PostRecord> {
