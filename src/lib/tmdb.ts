@@ -6,6 +6,36 @@ const TMDB_IMG_BASE = 'https://image.tmdb.org/t/p';
 const STORAGE_KEY_OVERRIDE = 'cv_tmdb_api_key';
 const CACHE_PREFIX = 'cv_tmdb_cache_v1:';
 
+const TMDB_GENRE_MAP: Record<number, string> = {
+  28: 'Action',
+  12: 'Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  99: 'Documentary',
+  18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
+  27: 'Horror',
+  10402: 'Music',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Sci-Fi',
+  10770: 'TV Movie',
+  53: 'Thriller',
+  10752: 'War',
+  37: 'Western',
+  10759: 'Action & Adventure',
+  10762: 'Kids',
+  10763: 'News',
+  10764: 'Reality',
+  10765: 'Sci-Fi & Fantasy',
+  10766: 'Soap',
+  10767: 'Talk',
+  10768: 'War & Politics',
+};
+
 export function getTmdbCredential(): string {
   if (typeof window !== 'undefined') {
     const local = window.localStorage.getItem(STORAGE_KEY_OVERRIDE)?.trim();
@@ -22,7 +52,6 @@ export function setTmdbCredentialOverride(key: string): void {
   } else {
     window.localStorage.removeItem(STORAGE_KEY_OVERRIDE);
   }
-  // Clear cached TMDB responses so fresh API calls execute immediately
   for (let i = window.localStorage.length - 1; i >= 0; i--) {
     const k = window.localStorage.key(i);
     if (k?.startsWith(CACHE_PREFIX)) {
@@ -38,11 +67,25 @@ export function isTmdbConfigured(): boolean {
 
 export function getTmdbImageUrl(
   path: string | null | undefined,
-  size: 'w185' | 'w342' | 'w500' | 'w780' | 'original' = 'w500'
+  size: 'w185' | 'w342' | 'w500' | 'w780' | 'w1280' | 'original' = 'w342'
 ): string {
   if (!path) return '';
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
   return `${TMDB_IMG_BASE}/${size}${path.startsWith('/') ? '' : '/'}${path}`;
+}
+
+export function getResponsiveTmdbBackdrop(url: string | null | undefined): {
+  mobile: string | null;
+  desktop: string | null;
+} {
+  if (!url) return { mobile: null, desktop: null };
+  const tmdbPattern = /^(https:\/\/image\.tmdb\.org\/t\/p\/)(?:w\d+|original)(\/.+)$/;
+  const match = url.match(tmdbPattern);
+  if (!match) return { mobile: url, desktop: url };
+  return {
+    mobile: `${match[1]}w780${match[2]}`,
+    desktop: `${match[1]}w1280${match[2]}`,
+  };
 }
 
 interface CacheEnvelope<T> {
@@ -126,6 +169,7 @@ interface RawTmdbListItem {
   vote_average?: number;
   release_date?: string;
   first_air_date?: string;
+  genre_ids?: number[];
   overview?: string;
 }
 
@@ -143,16 +187,20 @@ function mapTmdbItem(item: RawTmdbListItem, forcedType?: MediaType): MediaCardIt
 
   const rawDate = item.release_date || item.first_air_date || '';
   const releaseYear = rawDate.length >= 4 ? rawDate.slice(0, 4) : null;
+  const firstGenreId = item.genre_ids?.[0];
+  const primaryGenre = firstGenreId ? (TMDB_GENRE_MAP[firstGenreId] ?? null) : null;
 
   return {
     id: `tmdb-${mediaType}-${item.id}`,
     tmdbId: item.id,
     mediaType,
     title,
-    posterUrl: getTmdbImageUrl(item.poster_path, 'w500'),
-    backdropUrl: item.backdrop_path ? getTmdbImageUrl(item.backdrop_path, 'original') : null,
+    posterUrl: getTmdbImageUrl(item.poster_path, 'w342'),
+    backdropUrl: item.backdrop_path ? getTmdbImageUrl(item.backdrop_path, 'w1280') : null,
     rating: typeof item.vote_average === 'number' ? Math.round(item.vote_average * 10) / 10 : null,
     releaseYear,
+    primaryGenre,
+    qualityLabel: '1080p',
     overview: item.overview || '',
   };
 }
@@ -172,7 +220,7 @@ export async function fetchTrendingAllDay(): Promise<{
       .filter((x): x is MediaCardItem => x !== null);
     if (items.length > 0) return { items, isFallback: false };
   } catch {
-    // Graceful fallback when TMDB key isn't set or offline
+    // Graceful fallback
   }
   return { items: FALLBACK_TRENDING, isFallback: true };
 }
@@ -193,7 +241,6 @@ export async function fetchTopRatedMerged(): Promise<{
       .map((item) => mapTmdbItem(item, 'tv'))
       .filter((x): x is MediaCardItem => x !== null);
 
-    // Interleave movies and TV shows sorted by rating
     const merged = [...movieCards.slice(0, 10), ...tvCards.slice(0, 10)].sort(
       (a, b) => (b.rating ?? 0) - (a.rating ?? 0)
     );
@@ -236,7 +283,6 @@ export async function searchTmdb(
   const clean = query.trim();
   if (!clean) return { items: [], isFallback: false };
 
-  // Support searching directly by numeric TMDB ID
   if (/^\d+$/.test(clean) && type !== 'multi') {
     try {
       const { detail } = await fetchMediaDetails(type, Number(clean));
@@ -251,6 +297,8 @@ export async function searchTmdb(
             backdropUrl: detail.backdropUrl,
             rating: detail.voteAverage,
             releaseYear: detail.releaseYear,
+            primaryGenre: detail.genres[0] ?? null,
+            qualityLabel: '1080p',
             overview: detail.overview,
           },
         ],
@@ -364,8 +412,8 @@ export async function fetchMediaDetails(
         title: res.title || res.name || `TMDB #${res.id}`,
         tagline: res.tagline || null,
         overview: res.overview || 'Sinopsis belum tersedia.',
-        posterUrl: getTmdbImageUrl(res.poster_path, 'w500'),
-        backdropUrl: res.backdrop_path ? getTmdbImageUrl(res.backdrop_path, 'original') : null,
+        posterUrl: getTmdbImageUrl(res.poster_path, 'w342'),
+        backdropUrl: res.backdrop_path ? getTmdbImageUrl(res.backdrop_path, 'w1280') : null,
         releaseDate,
         releaseYear,
         runtimeMinutes,

@@ -39,7 +39,7 @@ interface PostFormDialogProps {
   onSaved: () => void;
 }
 
-const QUALITY_PRESETS = ['4K Dolby', '4K HDR', 'Bluray', 'WEB-DL', '1080p', 'HD'];
+const QUALITY_PRESETS = ['1080p', '2160p 4K', 'WEB-DL', 'BluRay', 'HD'];
 
 export function PostFormDialog({
   open,
@@ -83,7 +83,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const [videoUrl, setVideoUrl] = useState(editingPost?.video_url ?? '');
   const [thumbnailUrl, setThumbnailUrl] = useState(editingPost?.thumbnail_url ?? '');
   const [backdropUrl, setBackdropUrl] = useState(editingPost?.backdrop_url ?? '');
-  const [qualityLabel, setQualityLabel] = useState(editingPost?.quality_label ?? '4K Dolby');
+  const [qualityLabel, setQualityLabel] = useState(editingPost?.quality_label ?? '1080p');
   const [releaseYear, setReleaseYear] = useState(editingPost?.release_year ?? '');
   const [voteAverage, setVoteAverage] = useState(() =>
     editingPost && editingPost.vote_average !== null ? String(editingPost.vote_average) : ''

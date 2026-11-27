@@ -11,7 +11,7 @@ const buttonVariants = cva(
         default:
           'bg-indigo-500 text-white shadow-lg shadow-indigo-500/25 hover:bg-indigo-400 active:scale-[0.98]',
         glass:
-          'border border-white/15 bg-white/10 text-white backdrop-blur-md hover:border-white/25 hover:bg-white/18',
+          'border border-white/15 bg-white/10 text-white hover:border-white/25 hover:bg-white/18',
         outline:
           'border border-white/12 bg-transparent text-zinc-200 hover:bg-white/8 hover:text-white',
         ghost: 'text-zinc-300 hover:bg-white/8 hover:text-white',

@@ -1,12 +1,12 @@
 import useEmblaCarousel from 'embla-carousel-react';
-import { ChevronLeft, ChevronRight, Info, Play, Star } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, Star } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { getWatchUrl } from '@/components/MovieCard';
-import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { cn, formatRelativeDate } from '@/lib/utils';
+import { getResponsiveTmdbBackdrop } from '@/lib/tmdb';
+import { cn } from '@/lib/utils';
 import type { MediaCardItem } from '@/types/media';
 
 interface HeroBannerProps {
@@ -49,78 +49,86 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
 
   return (
     <section
-      className="relative w-full overflow-hidden"
+      className="relative w-full overflow-hidden pt-14 md:pt-0"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
       <div ref={emblaRef} className="overflow-hidden">
         <div className="flex">
           {slides.map((item, idx) => {
-            const heroBg = item.backdropUrl || item.posterUrl;
+            const rawBg = item.backdropUrl || item.posterUrl;
+            const { mobile, desktop } = getResponsiveTmdbBackdrop(rawBg);
             const watchUrl = getWatchUrl(item);
+            const resolution = item.qualityLabel || '1080p';
+            const genre = item.primaryGenre || (item.mediaType === 'tv' ? 'Serial TV' : 'Film');
 
             return (
               <div
                 key={`${item.id}-${idx}`}
-                className="relative min-h-[74vh] w-full shrink-0 sm:min-h-[84vh]"
+                className="relative h-[54vh] min-h-[370px] w-full shrink-0 sm:h-[66vh] sm:min-h-[460px] md:h-[76vh] md:min-h-[540px]"
               >
-                {/* Full-bleed Backdrop from top edge */}
-                <div className="absolute inset-0">
-                  <PosterImage src={heroBg} alt={item.title} compact />
-                </div>
+                {/* Responsive Landscape Backdrop (w780 mobile / w1280 desktop) */}
+                {mobile ? (
+                  <picture className="absolute inset-0 block size-full">
+                    {desktop ? <source media="(min-width: 768px)" srcSet={desktop} /> : null}
+                    <img
+                      src={mobile}
+                      alt={item.title}
+                      decoding="async"
+                      className="size-full object-cover object-center"
+                    />
+                  </picture>
+                ) : (
+                  <div className="absolute inset-0 bg-linear-to-br from-indigo-950 via-[#0d1018] to-[#06070b]" />
+                )}
 
-                {/* Cinematic Obsidian Gradient Overlays */}
-                <div className="absolute inset-0 bg-linear-to-t from-[#06070b] via-[#06070b]/45 to-black/25" />
-                <div className="absolute inset-0 bg-linear-to-r from-[#06070b] via-[#06070b]/55 to-transparent" />
+                {/* Smooth Bottom & Side Gradient Overlays */}
+                <div className="absolute inset-0 bg-linear-to-t from-[#06070b] via-[#06070b]/55 to-black/20" />
+                <div className="hidden md:absolute md:inset-0 md:block md:bg-linear-to-r md:from-[#06070b]/90 md:via-[#06070b]/45 md:to-transparent" />
 
-                {/* Hero Content */}
-                <div className="relative z-20 mx-auto flex min-h-[74vh] max-w-7xl flex-col justify-end px-4 pt-24 pb-16 sm:min-h-[84vh] sm:px-6 sm:pb-20">
-                  <div className="max-w-2xl space-y-4">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="accent">
-                        {hasCmsRecent ? 'Recently Added' : 'Trending Pilihan'}
-                      </Badge>
-                      <Badge variant="glass">
-                        {item.mediaType === 'tv' ? 'Serial TV' : 'Film'}
-                      </Badge>
-                      {typeof item.rating === 'number' && item.rating > 0 ? (
-                        <Badge variant="amber">
-                          <Star className="size-3 fill-amber-400 text-amber-400" />
-                          {item.rating.toFixed(1)}
-                        </Badge>
-                      ) : null}
-                      {item.releaseYear ? <Badge variant="muted">{item.releaseYear}</Badge> : null}
-                      {item.qualityLabel ? (
-                        <Badge variant="emerald">{item.qualityLabel}</Badge>
-                      ) : null}
-                      {item.publishedAt ? (
-                        <span className="text-xs text-zinc-400">
-                          • {formatRelativeDate(item.publishedAt)}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <h1 className="text-3xl font-bold tracking-tight text-white drop-shadow-sm sm:text-5xl lg:text-6xl">
+                {/* Compact Netflix-style Hero Content */}
+                <div className="relative z-20 mx-auto flex h-full max-w-7xl flex-col justify-end px-4 pb-10 sm:px-6 sm:pb-14">
+                  <div className="max-w-xl space-y-3 text-center sm:text-left">
+                    {/* 1. Title (1-2 lines max) */}
+                    <h1 className="line-clamp-2 text-2xl font-bold tracking-tight text-white md:text-4xl">
                       {item.title}
                     </h1>
 
-                    {item.overview ? (
-                      <p className="line-clamp-3 max-w-xl text-sm leading-relaxed text-zinc-300 sm:text-base">
-                        {item.overview}
-                      </p>
-                    ) : null}
+                    {/* 2. Single-line Compact Metadata */}
+                    <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs font-medium text-zinc-200 sm:justify-start sm:text-sm">
+                      {typeof item.rating === 'number' && item.rating > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-amber-300">
+                          <Star className="size-3.5 fill-amber-400 text-amber-400" />
+                          {item.rating.toFixed(1)}
+                        </span>
+                      ) : null}
+                      {item.releaseYear ? (
+                        <>
+                          <span className="text-zinc-500">•</span>
+                          <span>{item.releaseYear}</span>
+                        </>
+                      ) : null}
+                      <span className="text-zinc-500">•</span>
+                      <span className="text-zinc-300">{genre}</span>
+                      <span className="text-zinc-500">•</span>
+                      <Badge
+                        variant={
+                          resolution.includes('4K') || resolution.includes('2160')
+                            ? 'violet'
+                            : 'sky'
+                        }
+                        className="px-2 py-0.5 text-[10px]"
+                      >
+                        {resolution}
+                      </Badge>
+                    </div>
 
-                    <div className="flex flex-wrap items-center gap-3 pt-2">
-                      <Button asChild size="lg" className="rounded-xl">
+                    {/* 3. Single Primary CTA Button */}
+                    <div className="pt-1">
+                      <Button asChild size="lg" className="w-full rounded-xl px-8 sm:w-auto">
                         <Link to={watchUrl}>
                           <Play className="size-4 fill-current" />
-                          Tonton Sekarang
-                        </Link>
-                      </Button>
-                      <Button asChild variant="glass" size="lg" className="rounded-xl">
-                        <Link to={watchUrl}>
-                          <Info className="size-4" />
-                          Detail
+                          Tonton
                         </Link>
                       </Button>
                     </div>
@@ -132,9 +140,9 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
         </div>
       </div>
 
-      {/* Slide Indicators & Desktop Arrows */}
+      {/* Minimal Pagination Dots + Desktop Arrows */}
       {slides.length > 1 ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 mx-auto flex max-w-7xl items-center justify-between px-4 sm:px-6">
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 mx-auto flex max-w-7xl items-center justify-center px-4 sm:bottom-4 sm:justify-between sm:px-6">
           <div className="pointer-events-auto flex items-center gap-1.5">
             {slides.map((_, i) => (
               <button
@@ -143,8 +151,8 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
                 onClick={() => emblaApi?.scrollTo(i)}
                 aria-label={`Slide ${i + 1}`}
                 className={cn(
-                  'h-1.5 cursor-pointer rounded-full transition-all duration-300',
-                  i === selectedIndex ? 'w-7 bg-indigo-400' : 'w-2 bg-white/30 hover:bg-white/60'
+                  'h-1.5 cursor-pointer rounded-full transition-all duration-200',
+                  i === selectedIndex ? 'w-6 bg-indigo-400' : 'w-1.5 bg-white/35 hover:bg-white/60'
                 )}
               />
             ))}
@@ -153,9 +161,9 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
           <div className="pointer-events-auto hidden items-center gap-2 sm:flex">
             <Button
               type="button"
-              variant="glass"
+              variant="outline"
               size="icon"
-              className="size-9 rounded-full"
+              className="size-8 rounded-full border-white/15 bg-black/65 text-white hover:bg-black/85"
               onClick={() => emblaApi?.scrollPrev()}
               aria-label="Slide sebelumnya"
             >
@@ -163,9 +171,9 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
             </Button>
             <Button
               type="button"
-              variant="glass"
+              variant="outline"
               size="icon"
-              className="size-9 rounded-full"
+              className="size-8 rounded-full border-white/15 bg-black/65 text-white hover:bg-black/85"
               onClick={() => emblaApi?.scrollNext()}
               aria-label="Slide berikutnya"
             >

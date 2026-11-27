@@ -160,10 +160,10 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
         <div className="absolute inset-0 bg-linear-to-t from-black/80 via-black/30 to-black/25 transition-colors group-hover:via-black/20" />
 
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4">
-          <div className="flex size-16 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white shadow-2xl backdrop-blur-xl transition-transform duration-300 group-hover:scale-110 group-hover:bg-indigo-500 sm:size-20">
+          <div className="flex size-16 items-center justify-center rounded-full border border-white/25 bg-black/65 text-white transition-transform duration-300 group-hover:scale-110 group-hover:bg-indigo-500 sm:size-20">
             <Play className="ml-1 size-7 fill-current sm:size-8" />
           </div>
-          <span className="rounded-full px-3.5 py-1 text-xs font-medium text-zinc-100 glass-pill">
+          <span className="rounded-full border border-white/15 bg-black/75 px-3.5 py-1 text-xs font-medium text-zinc-100">
             Putar Video
           </span>
         </div>

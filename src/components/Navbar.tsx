@@ -114,7 +114,7 @@ export function Navbar() {
   return (
     <>
       {/* Top Header Minimalis */}
-      <header className="fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-neutral-950/80 backdrop-blur-xl">
+      <header className="fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-neutral-950/85 backdrop-blur-md">
         <nav className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link to="/" className="flex shrink-0 items-center gap-2.5">
             <div className="flex size-8 items-center justify-center rounded-xl bg-indigo-500/20 ring-1 ring-indigo-400/40">
@@ -208,10 +208,10 @@ export function Navbar() {
       {/* Slide-Over Dark-Glass Sidebar Drawer */}
       <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs transition-opacity" />
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/75 transition-opacity" />
           <DialogPrimitive.Content
             aria-describedby={undefined}
-            className="fixed inset-y-0 right-0 z-50 flex w-80 max-w-[86vw] flex-col border-l border-white/10 bg-neutral-950/90 p-5 text-zinc-100 shadow-2xl backdrop-blur-2xl focus:outline-none"
+            className="fixed inset-y-0 right-0 z-50 flex w-80 max-w-[86vw] flex-col border-l border-white/10 bg-[#0b0d14] p-5 text-zinc-100 focus:outline-none"
           >
             <div className="mb-6 flex items-center justify-between border-b border-white/10 pb-4">
               <DialogPrimitive.Title className="flex items-center gap-2 text-base font-semibold text-white">
@@ -390,7 +390,7 @@ export function Navbar() {
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigasi Mobile"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-neutral-950/88 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-neutral-950/88 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
       >
         <div className="mx-auto grid h-16 max-w-md grid-cols-4 items-center px-2">
           {drawerNavItems.map((item) => {

@@ -30,7 +30,7 @@ export function postRecordToCard(post: PostRecord): MediaCardItem {
     backdropUrl: post.backdrop_url,
     rating: post.vote_average,
     releaseYear: post.release_year,
-    qualityLabel: post.quality_label,
+    qualityLabel: post.quality_label || '1080p',
     publishedAt: post.published_at,
     slug: post.slug,
     hasCmsPost: true,

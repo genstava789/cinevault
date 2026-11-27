@@ -101,7 +101,7 @@ export function validatePostPayload(
   const qualityLabel =
     typeof body.quality_label === 'string' && body.quality_label.trim()
       ? body.quality_label.trim().slice(0, 32)
-      : 'HD';
+      : '1080p';
   const releaseYear =
     typeof body.release_year === 'string' && /^\d{4}$/.test(body.release_year.trim())
       ? body.release_year.trim()

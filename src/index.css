@@ -50,6 +50,10 @@
   }
 }
 
+@utility contain-content {
+  contain: content;
+}
+
 @layer base {
   html {
     background-color: #06070b;

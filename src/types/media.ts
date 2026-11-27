@@ -29,6 +29,7 @@ export interface MediaCardItem {
   backdropUrl: string | null;
   rating: number | null;
   releaseYear: string | null;
+  primaryGenre?: string | null;
   qualityLabel?: string | null;
   publishedAt?: string | null;
   overview?: string;
