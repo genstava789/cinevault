@@ -36,6 +36,7 @@ export function postRecordToCard(post: PostRecord): MediaCardItem {
     publishedAt: post.published_at,
     slug: post.slug,
     hasCmsPost: true,
+    isTrending: Boolean(post.is_trending),
     videoUrl: post.video_url,
   };
 }
@@ -63,6 +64,7 @@ export async function fetchPublicPosts(params?: {
   page?: number;
   limit?: number;
   mediaType?: MediaType | 'all';
+  trending?: boolean;
   q?: string;
 }): Promise<PublicPostsResponse> {
   const url = new URL(
@@ -74,6 +76,7 @@ export async function fetchPublicPosts(params?: {
   if (params?.mediaType && params.mediaType !== 'all') {
     url.searchParams.set('media_type', params.mediaType);
   }
+  if (params?.trending) url.searchParams.set('trending', '1');
   if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
 
   try {
@@ -83,6 +86,9 @@ export async function fetchPublicPosts(params?: {
   } catch {
     // Decoupled graceful fallback: filter curated sample posts locally
     let items = [...FALLBACK_SAMPLE_POSTS];
+    if (params?.trending) {
+      items = items.filter((p) => Boolean(p.is_trending));
+    }
     if (params?.mediaType && params.mediaType !== 'all') {
       items = items.filter((p) => p.media_type === params.mediaType);
     }
@@ -226,6 +232,7 @@ export interface SavePostInput {
   release_year?: string | null;
   vote_average?: number | null;
   markdown_content?: string | null;
+  is_trending?: boolean | number;
   status: PostStatus;
   published_at: string;
 }

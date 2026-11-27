@@ -93,6 +93,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     editingPost && editingPost.vote_average !== null ? String(editingPost.vote_average) : ''
   );
   const [markdownContent, setMarkdownContent] = useState(editingPost?.markdown_content ?? '');
+  const [isTrending, setIsTrending] = useState(() => Boolean(editingPost?.is_trending));
   const [status, setStatus] = useState<PostStatus>(editingPost?.status ?? 'published');
   const [publishedAtLocal, setPublishedAtLocal] = useState(() =>
     toLocalDateTimeInputValue(editingPost?.published_at)
@@ -189,6 +190,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
       release_year: releaseYear.trim() || null,
       vote_average: voteAverage ? Number(voteAverage) : null,
       markdown_content: markdownContent.trim() || null,
+      is_trending: isTrending,
       status,
       published_at: isoPublished,
     };
@@ -461,6 +463,21 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             />
           </div>
         </div>
+
+        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/4 px-3.5 py-2.5">
+          <div>
+            <p className="text-xs font-medium text-zinc-200">Tampilkan di Trending Beranda</p>
+            <p className="text-[11px] text-zinc-500">
+              Kurasi postingan ini agar muncul pada baris Trending Hari Ini di halaman utama.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={isTrending}
+            onChange={(e) => setIsTrending(e.target.checked)}
+            className="size-4 accent-indigo-500"
+          />
+        </label>
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">

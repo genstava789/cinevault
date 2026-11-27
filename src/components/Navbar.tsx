@@ -16,7 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link, useLocation } from 'react-router';
+import { SearchModal } from '@/components/SearchModal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,11 +27,9 @@ import { cn } from '@/lib/utils';
 
 export function Navbar() {
   const location = useLocation();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Inline admin login inside Sidebar Drawer
@@ -55,14 +54,6 @@ export function Navbar() {
   const isAuthenticated = authQuery.data === true;
   const dbReady = Boolean(capabilitiesQuery.data?.dbConfigured);
   const tmdbReady = isTmdbConfigured();
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    setSearchOpen(false);
-    navigate(`/browse?q=${encodeURIComponent(trimmed)}`);
-  };
 
   const handleDrawerLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,13 +86,6 @@ export function Navbar() {
     { to: '/browse?type=tv', label: 'Serial TV', icon: Tv },
   ];
 
-  const drawerNavItems = [
-    { to: '/', label: 'Beranda', icon: LayoutGrid },
-    { to: '/browse?type=movie', label: 'Film', icon: Film },
-    { to: '/browse?type=tv', label: 'Serial TV', icon: Tv },
-    { to: '/browse', label: 'Pencarian Katalog', icon: Search },
-  ];
-
   const isNavActive = (to: string) => {
     const current = location.pathname + location.search;
     if (to === '/') return location.pathname === '/';
@@ -113,7 +97,7 @@ export function Navbar() {
 
   return (
     <>
-      {/* Top Header Minimalis */}
+      {/* Clean Top Header: Logo left, Search + Hamburger/CMS right */}
       <header className="fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-neutral-950/85 backdrop-blur-md">
         <nav className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link to="/" className="flex shrink-0 items-center gap-2.5">
@@ -147,40 +131,18 @@ export function Navbar() {
             })}
           </div>
 
-          {/* Right Actions */}
+          {/* Right Actions: Search trigger + Mobile Hamburger / Desktop CMS */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {searchOpen ? (
-              <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Cari judul..."
-                  className="h-8 w-36 rounded-lg text-xs sm:w-56 sm:text-sm"
-                  autoFocus
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-8"
-                  onClick={() => setSearchOpen(false)}
-                  aria-label="Tutup pencarian"
-                >
-                  <X className="size-4" />
-                </Button>
-              </form>
-            ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-9 rounded-xl text-zinc-300"
-                onClick={() => setSearchOpen(true)}
-                aria-label="Cari film atau serial"
-              >
-                <Search className="size-4" />
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-9 rounded-xl text-zinc-300"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Cari film atau serial"
+            >
+              <Search className="size-4.5" />
+            </Button>
 
             {/* Desktop CMS Quick Link */}
             <Button asChild variant="glass" size="sm" className="hidden rounded-xl md:inline-flex">
@@ -190,7 +152,7 @@ export function Navbar() {
               </Link>
             </Button>
 
-            {/* Mobile Hamburger Button (replaces CMS badge on < 768px) */}
+            {/* Mobile Hamburger Button */}
             <Button
               type="button"
               variant="glass"
@@ -204,6 +166,9 @@ export function Navbar() {
           </div>
         </nav>
       </header>
+
+      {/* Command Search Modal */}
+      <SearchModal open={searchOpen} onOpenChange={setSearchOpen} />
 
       {/* Slide-Over Dark-Glass Sidebar Drawer */}
       <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
@@ -339,7 +304,7 @@ export function Navbar() {
                   <p className="px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
                     Navigasi
                   </p>
-                  {drawerNavItems.map((item) => {
+                  {desktopNavItems.map((item) => {
                     const Icon = item.icon;
                     const active = isNavActive(item.to);
                     return (
@@ -364,6 +329,21 @@ export function Navbar() {
                       </Link>
                     );
                   })}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      setSearchOpen(true);
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Search className="size-4 text-zinc-400" />
+                      Pencarian Katalog
+                    </span>
+                    <ChevronRight className="size-4 text-zinc-500" />
+                  </button>
                 </section>
               </div>
 
@@ -393,7 +373,7 @@ export function Navbar() {
         className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-neutral-950/88 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
       >
         <div className="mx-auto grid h-16 max-w-md grid-cols-4 items-center px-2">
-          {drawerNavItems.map((item) => {
+          {desktopNavItems.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.to);
             return (
@@ -409,10 +389,29 @@ export function Navbar() {
                   <span className="absolute top-0 h-0.5 w-8 rounded-full bg-indigo-400" />
                 ) : null}
                 <Icon className={cn('size-4.5', active ? 'text-indigo-400' : 'text-zinc-400')} />
-                <span>{item.label === 'Pencarian Katalog' ? 'Cari' : item.label}</span>
+                <span>{item.label}</span>
               </Link>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className={cn(
+              'relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
+              searchOpen || location.pathname === '/browse'
+                ? 'text-white'
+                : 'text-zinc-400 hover:text-zinc-200'
+            )}
+          >
+            <Search
+              className={cn(
+                'size-4.5',
+                searchOpen || location.pathname === '/browse' ? 'text-indigo-400' : 'text-zinc-400'
+              )}
+            />
+            <span>Cari</span>
+          </button>
         </div>
       </nav>
     </>

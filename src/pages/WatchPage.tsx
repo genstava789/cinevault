@@ -13,6 +13,55 @@ import { fetchMediaDetails } from '@/lib/tmdb';
 import { formatFullDateTime } from '@/lib/utils';
 import type { MediaType } from '@/types/media';
 
+function DetailSkeleton() {
+  return (
+    <div className="mx-auto max-w-7xl px-4 pt-20 sm:px-6">
+      {/* Back button skeleton */}
+      <div className="mb-4 h-8 w-24 animate-pulse rounded-xl bg-white/8" />
+
+      {/* Video Player skeleton */}
+      <div className="mb-6 aspect-video w-full animate-pulse rounded-xl bg-white/6 sm:mb-8" />
+
+      {/* Details Grid skeleton */}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        <div className="hidden lg:col-span-3 lg:block">
+          <div className="aspect-[2/3] w-full animate-pulse rounded-2xl bg-white/6" />
+        </div>
+
+        <div className="space-y-5 lg:col-span-9">
+          <div className="flex items-start gap-3.5 lg:block">
+            <div className="aspect-[2/3] w-20 shrink-0 animate-pulse rounded-xl bg-white/6 lg:hidden" />
+            <div className="min-w-0 flex-1 space-y-3">
+              <div className="h-8 w-3/4 animate-pulse rounded-lg bg-white/8 sm:h-10" />
+              <div className="flex flex-wrap gap-2">
+                <div className="h-6 w-16 animate-pulse rounded-full bg-white/6" />
+                <div className="h-6 w-20 animate-pulse rounded-full bg-white/6" />
+                <div className="h-6 w-14 animate-pulse rounded-full bg-white/6" />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex gap-2">
+            <div className="h-7 w-16 animate-pulse rounded-lg bg-white/6" />
+            <div className="h-7 w-20 animate-pulse rounded-lg bg-white/6" />
+            <div className="h-7 w-18 animate-pulse rounded-lg bg-white/6" />
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#12131a] p-5 sm:p-6">
+            <div className="mb-3 h-4 w-28 animate-pulse rounded bg-white/8" />
+            <div className="space-y-2.5">
+              <div className="h-4 w-full animate-pulse rounded bg-white/6" />
+              <div className="h-4 w-11/12 animate-pulse rounded bg-white/6" />
+              <div className="h-4 w-10/12 animate-pulse rounded bg-white/6" />
+              <div className="h-4 w-2/3 animate-pulse rounded bg-white/6" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function WatchPage() {
   const { mediaType: rawType, tmdbId: rawId } = useParams<{
     mediaType: string;
@@ -49,7 +98,17 @@ export function WatchPage() {
   const detail = detailQuery.data?.detail;
   const cmsPost = cmsPostQuery.data;
 
-  const displayTitle = cmsPost?.title || detail?.title || 'Memuat...';
+  // Render pure skeleton until detail & CMS data resolve
+  const isInitialLoading = detailQuery.isLoading || cmsPostQuery.isLoading;
+  if (isInitialLoading && !detail && !cmsPost) {
+    return (
+      <main className="relative flex-1 pb-12">
+        <DetailSkeleton />
+      </main>
+    );
+  }
+
+  const displayTitle = cmsPost?.title || detail?.title || `TMDB #${tmdbId}`;
   const displayPoster = cmsPost?.thumbnail_url || detail?.posterUrl || '';
   const displayBackdrop = cmsPost?.backdrop_url || detail?.backdropUrl || displayPoster;
   const displayRating = detail?.voteAverage ?? cmsPost?.vote_average ?? null;
@@ -89,7 +148,7 @@ export function WatchPage() {
           </Button>
 
           {hasCmsVideo && hasTrailer ? (
-            <div className="inline-flex items-center gap-1 rounded-full p-1 glass-pill">
+            <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#12131a] p-1">
               <button
                 type="button"
                 onClick={() => setVideoSourceMode('cms')}
@@ -118,12 +177,10 @@ export function WatchPage() {
 
         {/* 2. Video Player */}
         <section className="mb-6 sm:mb-8">
-          {detailQuery.isLoading && !activeVideoUrl ? (
-            <div className="aspect-video w-full animate-pulse rounded-xl bg-white/6" />
-          ) : activeVideoUrl ? (
+          {activeVideoUrl ? (
             <VideoPlayer url={activeVideoUrl} poster={displayBackdrop} title={displayTitle} />
           ) : (
-            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl p-6 text-center glass-panel">
+            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-white/10 bg-[#12131a] p-6 text-center">
               <Play className="size-10 text-zinc-500" />
               <div className="space-y-1">
                 <p className="text-base font-medium text-white">
@@ -140,11 +197,11 @@ export function WatchPage() {
           )}
         </section>
 
-        {/* 3 & 4. Metadata + Synopsis (Mobile compact header with mini thumbnail; Desktop 3/9 grid) */}
+        {/* 3 & 4. Metadata + Synopsis */}
         <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
           {/* Desktop Full Poster Column */}
           <div className="hidden lg:col-span-3 lg:block">
-            <div className="aspect-[2/3] overflow-hidden rounded-2xl border border-white/10 bg-zinc-900 shadow-2xl">
+            <div className="aspect-[2/3] overflow-hidden rounded-2xl border border-white/10 bg-zinc-900">
               <PosterImage src={displayPoster} alt={displayTitle} />
             </div>
           </div>
@@ -224,18 +281,20 @@ export function WatchPage() {
             ) : null}
 
             {/* TMDB Overview */}
-            <div className="rounded-2xl p-5 glass-panel sm:p-6">
-              <h2 className="mb-2 text-xs font-semibold tracking-wide text-zinc-400 uppercase sm:text-sm">
-                Sinopsis (TMDB)
-              </h2>
-              <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
-                {detail?.overview || 'Memuat sinopsis dari TMDB...'}
-              </p>
-            </div>
+            {detail?.overview ? (
+              <div className="rounded-2xl border border-white/10 bg-[#12131a] p-5 sm:p-6">
+                <h2 className="mb-2 text-xs font-semibold tracking-wide text-zinc-400 uppercase sm:text-sm">
+                  Sinopsis (TMDB)
+                </h2>
+                <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
+                  {detail.overview}
+                </p>
+              </div>
+            ) : null}
 
             {/* Optional CMS Markdown Article */}
             {cmsPost?.markdown_content ? (
-              <div className="rounded-2xl border-indigo-500/25 p-5 glass-panel sm:p-6">
+              <div className="rounded-2xl border border-indigo-500/25 bg-[#12131a] p-5 sm:p-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                   <div className="flex items-center gap-2 text-sm font-semibold text-indigo-300">
                     <Sparkles className="size-4" />
@@ -260,7 +319,7 @@ export function WatchPage() {
                   {detail.cast.map((actor) => (
                     <div
                       key={actor.id}
-                      className="w-26 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-white/4 sm:w-28"
+                      className="w-26 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#12131a] sm:w-28"
                     >
                       <div className="aspect-[3/4] w-full overflow-hidden bg-zinc-900">
                         <PosterImage src={actor.profileUrl} alt={actor.name} compact />
@@ -280,7 +339,7 @@ export function WatchPage() {
         {/* 5. Recommendations */}
         {detail?.recommendations.length ? (
           <section className="mt-12">
-            <MediaCarousel title="Rekomendasi Serupa" items={detail.recommendations} />
+            <MediaCarousel title="Rekomendasi Serupa" items={detail.recommendations.slice(0, 20)} />
           </section>
         ) : null}
       </div>

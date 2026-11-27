@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import type * as React from 'react';
 import { useRef } from 'react';
 import { MovieCard } from '@/components/MovieCard';
 import { SectionHeader } from '@/components/SectionHeader';
@@ -9,11 +10,19 @@ interface MediaCarouselProps {
   title: string;
   items: MediaCardItem[];
   viewAllTo?: string;
+  headerExtra?: React.ReactNode;
   loading?: boolean;
 }
 
-export function MediaCarousel({ title, items, viewAllTo, loading }: MediaCarouselProps) {
+export function MediaCarousel({
+  title,
+  items,
+  viewAllTo,
+  headerExtra,
+  loading,
+}: MediaCarouselProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const cappedItems = items.slice(0, 20);
 
   const scrollByAmount = (direction: -1 | 1) => {
     const el = scrollerRef.current;
@@ -22,34 +31,37 @@ export function MediaCarousel({ title, items, viewAllTo, loading }: MediaCarouse
     el.scrollBy({ left: direction * distance, behavior: 'smooth' });
   };
 
-  const arrows = (
-    <div className="hidden items-center gap-1.5 md:flex">
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        className="size-8 rounded-full border-white/12 bg-[#12131a] text-zinc-200 hover:bg-white/10"
-        onClick={() => scrollByAmount(-1)}
-        aria-label={`Geser ${title} ke kiri`}
-      >
-        <ChevronLeft className="size-4" />
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        className="size-8 rounded-full border-white/12 bg-[#12131a] text-zinc-200 hover:bg-white/10"
-        onClick={() => scrollByAmount(1)}
-        aria-label={`Geser ${title} ke kanan`}
-      >
-        <ChevronRight className="size-4" />
-      </Button>
+  const rightSlot = (
+    <div className="flex items-center gap-2">
+      {headerExtra}
+      <div className="hidden items-center gap-1.5 md:flex">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="size-8 rounded-full border-white/12 bg-[#12131a] text-zinc-200 hover:bg-white/10"
+          onClick={() => scrollByAmount(-1)}
+          aria-label={`Geser ${title} ke kiri`}
+        >
+          <ChevronLeft className="size-4" />
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="size-8 rounded-full border-white/12 bg-[#12131a] text-zinc-200 hover:bg-white/10"
+          onClick={() => scrollByAmount(1)}
+          aria-label={`Geser ${title} ke kanan`}
+        >
+          <ChevronRight className="size-4" />
+        </Button>
+      </div>
     </div>
   );
 
   return (
     <section>
-      <SectionHeader title={title} actionHref={viewAllTo} rightSlot={arrows} />
+      <SectionHeader title={title} actionHref={viewAllTo} rightSlot={rightSlot} />
 
       {loading ? (
         <div className="flex gap-3 overflow-hidden">
@@ -60,7 +72,7 @@ export function MediaCarousel({ title, items, viewAllTo, loading }: MediaCarouse
             />
           ))}
         </div>
-      ) : items.length === 0 ? (
+      ) : cappedItems.length === 0 ? (
         <div className="rounded-xl border border-white/10 bg-[#12131a] p-6 text-center text-sm text-zinc-400">
           Belum ada konten untuk kategori ini.
         </div>
@@ -69,7 +81,7 @@ export function MediaCarousel({ title, items, viewAllTo, loading }: MediaCarouse
           ref={scrollerRef}
           className="scrollbar-none flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth pb-1"
         >
-          {items.map((item) => (
+          {cappedItems.map((item) => (
             <div key={item.id} className="w-36 shrink-0 snap-start contain-content sm:w-42 md:w-46">
               <MovieCard item={item} />
             </div>

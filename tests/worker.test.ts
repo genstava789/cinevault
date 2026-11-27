@@ -24,6 +24,7 @@ describe('CMS Input Validation (2 Required Fields Only)', () => {
       expect(res.data.status).toBe('published');
       expect(res.data.release_type).toBe('WEB-DL');
       expect(res.data.resolution).toBe('1080p');
+      expect(res.data.is_trending).toBe(0);
     }
   });
 

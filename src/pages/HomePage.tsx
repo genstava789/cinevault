@@ -1,18 +1,29 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { HeroBanner } from '@/components/HeroBanner';
 import { MediaCarousel } from '@/components/MediaCarousel';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
 import { fetchCatalogByType, fetchTopRatedMerged, fetchTrendingAllDay } from '@/lib/tmdb';
+import { cn } from '@/lib/utils';
+
+type TrendingFilter = 'all' | 'movie' | 'tv';
 
 export function HomePage() {
+  const [trendingFilter, setTrendingFilter] = useState<TrendingFilter>('all');
+
   const recentQuery = useQuery({
     queryKey: ['public-posts', 'recent'],
-    queryFn: () => fetchPublicPosts({ page: 1, limit: 18 }),
+    queryFn: () => fetchPublicPosts({ page: 1, limit: 20 }),
     staleTime: 60_000,
   });
 
-  const trendingQuery = useQuery({
+  const cmsTrendingQuery = useQuery({
+    queryKey: ['public-posts', 'trending'],
+    queryFn: () => fetchPublicPosts({ page: 1, limit: 20, trending: true }),
+    staleTime: 60_000,
+  });
+
+  const tmdbTrendingQuery = useQuery({
     queryKey: ['tmdb', 'trending-day'],
     queryFn: fetchTrendingAllDay,
     staleTime: 15 * 60_000,
@@ -37,16 +48,82 @@ export function HomePage() {
   });
 
   const recentCards = useMemo(
-    () => (recentQuery.data?.items ?? []).map(postRecordToCard),
+    () => (recentQuery.data?.items ?? []).map(postRecordToCard).slice(0, 20),
     [recentQuery.data]
   );
 
-  const trendingItems = trendingQuery.data?.items ?? [];
-  const topRatedItems = topRatedQuery.data?.items ?? [];
+  // Use CMS-curated trending posts when available, falling back cleanly to TMDB Trending
+  const trendingSourceItems = useMemo(() => {
+    const cmsCurated = (cmsTrendingQuery.data?.items ?? []).map(postRecordToCard);
+    if (cmsCurated.length > 0) return cmsCurated.slice(0, 20);
+    return (tmdbTrendingQuery.data?.items ?? []).slice(0, 20);
+  }, [cmsTrendingQuery.data, tmdbTrendingQuery.data]);
+
+  // Smart Conditional Filter: only display when Trending contains BOTH movie and tv items
+  const hasMixedTrendingTypes = useMemo(() => {
+    let hasMovie = false;
+    let hasTv = false;
+    for (const item of trendingSourceItems) {
+      if (item.mediaType === 'movie') hasMovie = true;
+      if (item.mediaType === 'tv') hasTv = true;
+      if (hasMovie && hasTv) return true;
+    }
+    return false;
+  }, [trendingSourceItems]);
+
+  const effectiveFilter: TrendingFilter = hasMixedTrendingTypes ? trendingFilter : 'all';
+
+  const visibleTrendingItems = useMemo(() => {
+    if (effectiveFilter === 'all') return trendingSourceItems;
+    return trendingSourceItems.filter((item) => item.mediaType === effectiveFilter);
+  }, [trendingSourceItems, effectiveFilter]);
+
+  const topRatedItems = useMemo(
+    () => (topRatedQuery.data?.items ?? []).slice(0, 20),
+    [topRatedQuery.data]
+  );
+  const popularMovies = useMemo(
+    () => (popularMoviesQuery.data?.items ?? []).slice(0, 20),
+    [popularMoviesQuery.data]
+  );
+  const popularTv = useMemo(
+    () => (popularTvQuery.data?.items ?? []).slice(0, 20),
+    [popularTvQuery.data]
+  );
+
+  const trendingFilterPills = hasMixedTrendingTypes ? (
+    <div
+      role="group"
+      aria-label="Filter tipe Trending"
+      className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#12131a] p-0.5"
+    >
+      {(
+        [
+          { key: 'all', label: 'Semua' },
+          { key: 'movie', label: 'Film' },
+          { key: 'tv', label: 'Serial TV' },
+        ] as const
+      ).map((opt) => (
+        <button
+          key={opt.key}
+          type="button"
+          onClick={() => setTrendingFilter(opt.key)}
+          className={cn(
+            'cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+            effectiveFilter === opt.key
+              ? 'bg-indigo-500 text-white'
+              : 'text-zinc-400 hover:text-zinc-200'
+          )}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  ) : null;
 
   return (
     <main className="flex-1 pb-10">
-      <HeroBanner recentItems={recentCards} trendingItems={trendingItems} />
+      <HeroBanner recentItems={recentCards} trendingItems={trendingSourceItems} />
 
       <div className="mx-auto mt-8 max-w-7xl space-y-10 px-4 sm:px-6">
         <MediaCarousel
@@ -58,22 +135,23 @@ export function HomePage() {
 
         <MediaCarousel
           title="Trending Hari Ini"
-          items={trendingItems}
-          loading={trendingQuery.isLoading}
+          items={visibleTrendingItems}
+          headerExtra={trendingFilterPills}
+          loading={cmsTrendingQuery.isLoading && tmdbTrendingQuery.isLoading}
         />
 
         <MediaCarousel title="Top Rating" items={topRatedItems} loading={topRatedQuery.isLoading} />
 
         <MediaCarousel
           title="Film Populer"
-          items={popularMoviesQuery.data?.items ?? []}
+          items={popularMovies}
           viewAllTo="/browse?type=movie"
           loading={popularMoviesQuery.isLoading}
         />
 
         <MediaCarousel
           title="Serial TV Populer"
-          items={popularTvQuery.data?.items ?? []}
+          items={popularTv}
           viewAllTo="/browse?type=tv"
           loading={popularTvQuery.isLoading}
         />

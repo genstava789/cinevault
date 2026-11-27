@@ -14,6 +14,7 @@ export interface ValidatedPostPayload {
   release_year: string | null;
   vote_average: number | null;
   markdown_content: string | null;
+  is_trending: number;
   status: PostStatus;
   published_at: string;
 }
@@ -129,6 +130,8 @@ export function validatePostPayload(
       : null;
 
   const markdownContent = sanitizeMarkdownInput(body.markdown_content);
+  const isTrending =
+    body.is_trending === true || body.is_trending === 1 || body.is_trending === '1' ? 1 : 0;
   const status: PostStatus = body.status === 'draft' ? 'draft' : 'published';
   const publishedAt = parseIsoTimestamp(body.published_at);
 
@@ -148,6 +151,7 @@ export function validatePostPayload(
       release_year: releaseYear,
       vote_average: voteAverage,
       markdown_content: markdownContent,
+      is_trending: isTrending,
       status,
       published_at: publishedAt,
     },

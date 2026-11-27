@@ -17,6 +17,7 @@ export interface PostRecord {
   release_year: string | null;
   vote_average: number | null;
   markdown_content: string | null;
+  is_trending?: number;
   status: PostStatus;
   published_at: string;
   updated_at: string;
@@ -39,6 +40,7 @@ export interface MediaCardItem {
   overview?: string;
   slug?: string;
   hasCmsPost?: boolean;
+  isTrending?: boolean;
   videoUrl?: string;
 }
 

@@ -141,6 +141,7 @@ app.get('/api/posts', async (c) => {
   const limit = Math.min(50, Math.max(1, Number.parseInt(c.req.query('limit') || '20', 10) || 20));
   const offset = (page - 1) * limit;
   const mediaType = c.req.query('media_type');
+  const trendingOnly = c.req.query('trending') === '1';
   const search = c.req.query('q')?.trim();
   const nowIso = new Date().toISOString();
 
@@ -152,6 +153,10 @@ app.get('/api/posts', async (c) => {
     params.push(mediaType);
   }
 
+  if (trendingOnly) {
+    conditions.push('is_trending = 1');
+  }
+
   if (search) {
     conditions.push('title LIKE ?');
     params.push(`%${search}%`);
@@ -161,7 +166,7 @@ app.get('/api/posts', async (c) => {
 
   try {
     const listQuery = c.env.DB.prepare(
-      `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, vote_average, markdown_content, status, published_at, updated_at
+      `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, vote_average, markdown_content, is_trending, status, published_at, updated_at
        FROM posts
        WHERE ${whereClause}
        ORDER BY published_at DESC, id DESC
@@ -207,7 +212,7 @@ app.get('/api/posts/by-tmdb/:mediaType/:tmdbId', async (c) => {
 
   const nowIso = new Date().toISOString();
   const post = await c.env.DB.prepare(
-    `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, vote_average, markdown_content, status, published_at, updated_at
+    `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, vote_average, markdown_content, is_trending, status, published_at, updated_at
      FROM posts
      WHERE tmdb_id = ? AND media_type = ? AND status = 'published' AND published_at <= ?
      ORDER BY published_at DESC
@@ -230,7 +235,7 @@ app.get('/api/posts/:slugOrId', async (c) => {
   const isNumeric = /^\d+$/.test(slugOrId);
 
   const post = await c.env.DB.prepare(
-    `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, vote_average, markdown_content, status, published_at, updated_at
+    `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, vote_average, markdown_content, is_trending, status, published_at, updated_at
      FROM posts
      WHERE ${isNumeric ? 'id = ?' : 'slug = ?'} AND status = 'published' AND published_at <= ?
      LIMIT 1`
@@ -340,7 +345,7 @@ app.get('/api/admin/posts', async (c) => {
 
   const [listRes, countRes] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, vote_average, markdown_content, status, published_at, updated_at
+      `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, release_year, vote_average, markdown_content, is_trending, status, published_at, updated_at
        FROM posts
        ${whereClause}
        ORDER BY updated_at DESC, id DESC
@@ -384,8 +389,8 @@ app.post('/api/admin/posts', async (c) => {
     `INSERT INTO posts (
       tmdb_id, media_type, title, slug, video_url, thumbnail_url,
       backdrop_url, quality_label, release_type, resolution, release_year, vote_average,
-      markdown_content, status, published_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      markdown_content, is_trending, status, published_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING *`
   )
     .bind(
@@ -402,6 +407,7 @@ app.post('/api/admin/posts', async (c) => {
       data.release_year,
       data.vote_average,
       data.markdown_content,
+      data.is_trending,
       data.status,
       data.published_at,
       nowIso
@@ -450,6 +456,7 @@ app.put('/api/admin/posts/:id', async (c) => {
       release_year = ?,
       vote_average = ?,
       markdown_content = ?,
+      is_trending = ?,
       status = ?,
       published_at = ?,
       updated_at = ?
@@ -470,6 +477,7 @@ app.put('/api/admin/posts/:id', async (c) => {
       data.release_year,
       data.vote_average,
       data.markdown_content,
+      data.is_trending,
       data.status,
       data.published_at,
       nowIso,
