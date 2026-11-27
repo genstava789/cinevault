@@ -200,6 +200,8 @@ function mapTmdbItem(item: RawTmdbListItem, forcedType?: MediaType): MediaCardIt
     rating: typeof item.vote_average === 'number' ? Math.round(item.vote_average * 10) / 10 : null,
     releaseYear,
     primaryGenre,
+    releaseType: 'WEB-DL',
+    resolution: '1080p',
     qualityLabel: '1080p',
     overview: item.overview || '',
   };
@@ -298,6 +300,8 @@ export async function searchTmdb(
             rating: detail.voteAverage,
             releaseYear: detail.releaseYear,
             primaryGenre: detail.genres[0] ?? null,
+            releaseType: 'WEB-DL',
+            resolution: '1080p',
             qualityLabel: '1080p',
             overview: detail.overview,
           },

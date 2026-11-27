@@ -30,6 +30,8 @@ export function postRecordToCard(post: PostRecord): MediaCardItem {
     backdropUrl: post.backdrop_url,
     rating: post.vote_average,
     releaseYear: post.release_year,
+    releaseType: post.release_type || 'WEB-DL',
+    resolution: post.resolution || post.quality_label || '1080p',
     qualityLabel: post.quality_label || '1080p',
     publishedAt: post.published_at,
     slug: post.slug,
@@ -219,6 +221,8 @@ export interface SavePostInput {
   thumbnail_url: string;
   backdrop_url?: string | null;
   quality_label?: string | null;
+  release_type?: string | null;
+  resolution?: string | null;
   release_year?: string | null;
   vote_average?: number | null;
   markdown_content?: string | null;

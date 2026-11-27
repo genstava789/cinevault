@@ -12,6 +12,8 @@ export interface PostRecord {
   thumbnail_url: string;
   backdrop_url: string | null;
   quality_label: string | null;
+  release_type: string | null;
+  resolution: string | null;
   release_year: string | null;
   vote_average: number | null;
   markdown_content: string | null;
@@ -30,6 +32,8 @@ export interface MediaCardItem {
   rating: number | null;
   releaseYear: string | null;
   primaryGenre?: string | null;
+  releaseType?: string | null;
+  resolution?: string | null;
   qualityLabel?: string | null;
   publishedAt?: string | null;
   overview?: string;

@@ -59,7 +59,7 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
             const rawBg = item.backdropUrl || item.posterUrl;
             const { mobile, desktop } = getResponsiveTmdbBackdrop(rawBg);
             const watchUrl = getWatchUrl(item);
-            const resolution = item.qualityLabel || '1080p';
+            const releaseType = item.releaseType || 'WEB-DL';
             const genre = item.primaryGenre || (item.mediaType === 'tv' ? 'Serial TV' : 'Film');
 
             return (
@@ -94,7 +94,7 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
                       {item.title}
                     </h1>
 
-                    {/* 2. Single-line Compact Metadata */}
+                    {/* 2. Single-line Compact Metadata with Release Source Badge */}
                     <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs font-medium text-zinc-200 sm:justify-start sm:text-sm">
                       {typeof item.rating === 'number' && item.rating > 0 ? (
                         <span className="inline-flex items-center gap-1 text-amber-300">
@@ -112,14 +112,10 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
                       <span className="text-zinc-300">{genre}</span>
                       <span className="text-zinc-500">•</span>
                       <Badge
-                        variant={
-                          resolution.includes('4K') || resolution.includes('2160')
-                            ? 'violet'
-                            : 'sky'
-                        }
+                        variant={releaseType.toUpperCase().includes('BLURAY') ? 'violet' : 'sky'}
                         className="px-2 py-0.5 text-[10px]"
                       >
-                        {resolution}
+                        {releaseType}
                       </Badge>
                     </div>
 

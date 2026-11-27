@@ -45,7 +45,7 @@ export function HomePage() {
   const topRatedItems = topRatedQuery.data?.items ?? [];
 
   return (
-    <main className="min-h-screen pb-10">
+    <main className="flex-1 pb-10">
       <HeroBanner recentItems={recentCards} trendingItems={trendingItems} />
 
       <div className="mx-auto mt-8 max-w-7xl space-y-10 px-4 sm:px-6">

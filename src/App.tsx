@@ -22,7 +22,7 @@ const queryClient = new QueryClient({
 
 function PageLoader() {
   return (
-    <div className="flex min-h-[60vh] items-center justify-center pt-24">
+    <div className="flex flex-1 items-center justify-center pt-24 pb-12">
       <div className="rounded-2xl px-5 py-3 text-sm text-zinc-400 glass-panel">
         Memuat halaman...
       </div>
@@ -34,9 +34,9 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <div className="flex min-h-screen flex-col bg-[#06070b] text-zinc-100">
+        <div className="flex min-h-dvh flex-col bg-[#06070b] text-zinc-100">
           <Navbar />
-          <div className="flex-1">
+          <div className="flex flex-1 flex-col">
             <Suspense fallback={<PageLoader />}>
               <Routes>
                 <Route path="/" element={<HomePage />} />

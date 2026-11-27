@@ -65,7 +65,7 @@ export function WatchPage() {
         : cmsPost?.video_url || '';
 
   return (
-    <main className="relative min-h-screen pb-12">
+    <main className="relative flex-1 pb-12">
       {/* Ambient Backdrop */}
       {displayBackdrop ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 h-[460px] overflow-hidden opacity-30">
@@ -174,8 +174,12 @@ export function WatchPage() {
                     )}
                   </Badge>
 
-                  {cmsPost?.quality_label ? (
-                    <Badge variant="emerald">{cmsPost.quality_label}</Badge>
+                  {cmsPost?.release_type ? (
+                    <Badge variant="sky">{cmsPost.release_type}</Badge>
+                  ) : null}
+
+                  {cmsPost?.resolution || cmsPost?.quality_label ? (
+                    <Badge variant="emerald">{cmsPost.resolution || cmsPost.quality_label}</Badge>
                   ) : null}
 
                   {typeof displayRating === 'number' && displayRating > 0 ? (

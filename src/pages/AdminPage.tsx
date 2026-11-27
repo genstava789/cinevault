@@ -51,6 +51,7 @@ export function AdminPage() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tmdbKeyInput, setTmdbKeyInput] = useState(getTmdbCredential());
+  const [nowIso] = useState(() => new Date().toISOString());
 
   const authQuery = useQuery({
     queryKey: ['admin-auth'],
@@ -109,7 +110,7 @@ export function AdminPage() {
 
   if (authQuery.isLoading) {
     return (
-      <main className="flex min-h-screen items-center justify-center px-4 pt-24">
+      <main className="flex flex-1 items-center justify-center px-4 pt-24">
         <div className="rounded-2xl px-6 py-4 text-sm text-zinc-300 glass-panel">
           Memeriksa sesi admin...
         </div>
@@ -119,7 +120,7 @@ export function AdminPage() {
 
   if (!authQuery.data) {
     return (
-      <main className="flex min-h-screen items-center justify-center px-4 pt-24 pb-12">
+      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12">
         <div className="w-full max-w-md rounded-3xl p-7 glass-panel">
           <div className="mb-6 flex items-center gap-3">
             <div className="flex size-11 items-center justify-center rounded-2xl bg-indigo-500/20 ring-1 ring-indigo-400/35">
@@ -171,10 +172,9 @@ export function AdminPage() {
 
   const posts = postsQuery.data?.items ?? [];
   const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled);
-  const [nowIso] = useState(() => new Date().toISOString());
 
   return (
-    <main className="mx-auto min-h-screen max-w-7xl px-4 pt-20 pb-16 sm:px-6">
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-16 sm:px-6">
       {!isTmdbConfigured() ? (
         <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border-amber-500/25 p-4 glass-panel sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">

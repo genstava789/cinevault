@@ -73,7 +73,7 @@ export function BrowsePage() {
   const isLoading = cmsQuery.isFetching || tmdbQuery.isFetching;
 
   return (
-    <main className="mx-auto min-h-screen max-w-7xl px-4 pt-20 pb-12 sm:px-6">
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-12 sm:px-6">
       <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">

@@ -25,6 +25,8 @@ export interface PostRecord {
   thumbnail_url: string;
   backdrop_url: string | null;
   quality_label: string | null;
+  release_type: string | null;
+  resolution: string | null;
   release_year: string | null;
   vote_average: number | null;
   markdown_content: string | null;

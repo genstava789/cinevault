@@ -39,7 +39,8 @@ interface PostFormDialogProps {
   onSaved: () => void;
 }
 
-const QUALITY_PRESETS = ['1080p', '2160p 4K', 'WEB-DL', 'BluRay', 'HD'];
+const RELEASE_TYPE_PRESETS = ['WEB-DL', 'BluRay', 'HDRip', 'IMAX', 'HDTV'];
+const RESOLUTION_PRESETS = ['1080p', '2160p 4K', '720p', '480p'];
 
 export function PostFormDialog({
   open,
@@ -83,7 +84,10 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const [videoUrl, setVideoUrl] = useState(editingPost?.video_url ?? '');
   const [thumbnailUrl, setThumbnailUrl] = useState(editingPost?.thumbnail_url ?? '');
   const [backdropUrl, setBackdropUrl] = useState(editingPost?.backdrop_url ?? '');
-  const [qualityLabel, setQualityLabel] = useState(editingPost?.quality_label ?? '1080p');
+  const [releaseType, setReleaseType] = useState(editingPost?.release_type ?? 'WEB-DL');
+  const [resolution, setResolution] = useState(
+    editingPost?.resolution ?? editingPost?.quality_label ?? '1080p'
+  );
   const [releaseYear, setReleaseYear] = useState(editingPost?.release_year ?? '');
   const [voteAverage, setVoteAverage] = useState(() =>
     editingPost && editingPost.vote_average !== null ? String(editingPost.vote_average) : ''
@@ -179,7 +183,9 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
       video_url: videoUrl.trim(),
       thumbnail_url: thumbnailUrl.trim(),
       backdrop_url: backdropUrl.trim() || null,
-      quality_label: qualityLabel.trim() || 'HD',
+      release_type: releaseType.trim() || 'WEB-DL',
+      resolution: resolution.trim() || '1080p',
+      quality_label: resolution.trim() || '1080p',
       release_year: releaseYear.trim() || null,
       vote_average: voteAverage ? Number(voteAverage) : null,
       markdown_content: markdownContent.trim() || null,
@@ -400,17 +406,32 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-300">Label Rilis</label>
+            <label className="mb-1 block text-xs font-medium text-zinc-300">Sumber Rilisan</label>
             <Input
-              value={qualityLabel}
-              onChange={(e) => setQualityLabel(e.target.value)}
-              list="quality-presets"
-              placeholder="4K Dolby / Bluray / WEB-DL"
+              value={releaseType}
+              onChange={(e) => setReleaseType(e.target.value)}
+              list="release-type-presets"
+              placeholder="WEB-DL / BluRay"
             />
-            <datalist id="quality-presets">
-              {QUALITY_PRESETS.map((q) => (
+            <datalist id="release-type-presets">
+              {RELEASE_TYPE_PRESETS.map((r) => (
+                <option key={r} value={r} />
+              ))}
+            </datalist>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-300">Resolusi Video</label>
+            <Input
+              value={resolution}
+              onChange={(e) => setResolution(e.target.value)}
+              list="resolution-presets"
+              placeholder="1080p / 2160p 4K"
+            />
+            <datalist id="resolution-presets">
+              {RESOLUTION_PRESETS.map((q) => (
                 <option key={q} value={q} />
               ))}
             </datalist>
@@ -431,7 +452,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           <div>
             <label className="mb-1 flex items-center gap-1 text-xs font-medium text-zinc-300">
               <Calendar className="size-3 text-zinc-400" />
-              Waktu Publikasi (Jadwal)
+              Waktu Publikasi
             </label>
             <Input
               type="datetime-local"

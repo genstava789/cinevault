@@ -9,6 +9,8 @@ export interface ValidatedPostPayload {
   thumbnail_url: string;
   backdrop_url: string | null;
   quality_label: string | null;
+  release_type: string;
+  resolution: string;
   release_year: string | null;
   vote_average: number | null;
   markdown_content: string | null;
@@ -98,10 +100,20 @@ export function validatePostPayload(
   const slug = slugify(rawSlug);
 
   const backdropUrl = isSafeHttpUrl(body.backdrop_url) ? body.backdrop_url.trim() : null;
+  const releaseType =
+    typeof body.release_type === 'string' && body.release_type.trim()
+      ? body.release_type.trim().slice(0, 24)
+      : 'WEB-DL';
+  const resolution =
+    typeof body.resolution === 'string' && body.resolution.trim()
+      ? body.resolution.trim().slice(0, 24)
+      : typeof body.quality_label === 'string' && body.quality_label.trim()
+        ? body.quality_label.trim().slice(0, 24)
+        : '1080p';
   const qualityLabel =
     typeof body.quality_label === 'string' && body.quality_label.trim()
       ? body.quality_label.trim().slice(0, 32)
-      : '1080p';
+      : `${releaseType} ${resolution}`.slice(0, 32);
   const releaseYear =
     typeof body.release_year === 'string' && /^\d{4}$/.test(body.release_year.trim())
       ? body.release_year.trim()
@@ -131,6 +143,8 @@ export function validatePostPayload(
       thumbnail_url: body.thumbnail_url.trim(),
       backdrop_url: backdropUrl,
       quality_label: qualityLabel,
+      release_type: releaseType,
+      resolution,
       release_year: releaseYear,
       vote_average: voteAverage,
       markdown_content: markdownContent,
