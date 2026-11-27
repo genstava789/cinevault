@@ -82,17 +82,13 @@ export function Navbar() {
 
   const desktopNavItems = [
     { to: '/', label: 'Beranda', icon: LayoutGrid },
-    { to: '/browse?type=movie', label: 'Film', icon: Film },
-    { to: '/browse?type=tv', label: 'Serial TV', icon: Tv },
+    { to: '/movies', label: 'Film', icon: Film },
+    { to: '/tv', label: 'Serial TV', icon: Tv },
   ];
 
   const isNavActive = (to: string) => {
-    const current = location.pathname + location.search;
     if (to === '/') return location.pathname === '/';
-    if (to === '/browse') {
-      return location.pathname === '/browse' && !location.search.includes('type=');
-    }
-    return current === to;
+    return location.pathname === to;
   };
 
   return (

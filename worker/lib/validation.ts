@@ -12,6 +12,7 @@ export interface ValidatedPostPayload {
   release_type: string;
   resolution: string;
   release_year: string | null;
+  original_language: string | null;
   vote_average: number | null;
   markdown_content: string | null;
   is_trending: number;
@@ -119,6 +120,11 @@ export function validatePostPayload(
     typeof body.release_year === 'string' && /^\d{4}$/.test(body.release_year.trim())
       ? body.release_year.trim()
       : null;
+  const originalLanguage =
+    typeof body.original_language === 'string' &&
+    /^[a-z]{2,5}$/i.test(body.original_language.trim())
+      ? body.original_language.trim().toLowerCase()
+      : null;
 
   const rawVote =
     body.vote_average !== null && body.vote_average !== undefined
@@ -149,6 +155,7 @@ export function validatePostPayload(
       release_type: releaseType,
       resolution,
       release_year: releaseYear,
+      original_language: originalLanguage,
       vote_average: voteAverage,
       markdown_content: markdownContent,
       is_trending: isTrending,

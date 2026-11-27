@@ -135,9 +135,11 @@ async function tmdbFetch<T>(
 
   const isBearer = cred.startsWith('eyJ') || cred.length > 40;
   const url = new URL(`${TMDB_BASE}${path}`);
-  url.searchParams.set('language', 'en-US');
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, String(v));
+  }
+  if (!url.searchParams.has('language') && !url.searchParams.has('include_image_language')) {
+    url.searchParams.set('language', 'en-US');
   }
   if (!isBearer) {
     url.searchParams.set('api_key', cred);
@@ -169,6 +171,7 @@ interface RawTmdbListItem {
   vote_average?: number;
   release_date?: string;
   first_air_date?: string;
+  original_language?: string;
   genre_ids?: number[];
   overview?: string;
 }
@@ -199,12 +202,50 @@ function mapTmdbItem(item: RawTmdbListItem, forcedType?: MediaType): MediaCardIt
     backdropUrl: item.backdrop_path ? getTmdbImageUrl(item.backdrop_path, 'w1280') : null,
     rating: typeof item.vote_average === 'number' ? Math.round(item.vote_average * 10) / 10 : null,
     releaseYear,
+    originalLanguage: item.original_language || null,
     primaryGenre,
     releaseType: 'WEB-DL',
     resolution: '1080p',
     qualityLabel: '1080p',
     overview: item.overview || '',
   };
+}
+
+interface RawTmdbImagesResponse {
+  logos?: {
+    file_path: string;
+    iso_639_1: string | null;
+    width: number;
+    vote_average?: number;
+  }[];
+}
+
+export async function fetchMediaLogoUrl(
+  mediaType: MediaType,
+  tmdbId: number
+): Promise<string | null> {
+  try {
+    const res = await tmdbFetch<RawTmdbImagesResponse>(
+      `/${mediaType}/${tmdbId}/images`,
+      { include_image_language: 'en,id,null' },
+      24 * 60 * 60 * 1000
+    );
+    const logos = res.logos ?? [];
+    if (logos.length === 0) return null;
+
+    // Prefer transparent PNGs (avoid SVG if incompatible), prioritizing English -> Indonesian -> neutral
+    const pngLogos = logos.filter((l) => !l.file_path.toLowerCase().endsWith('.svg'));
+    const pool = pngLogos.length > 0 ? pngLogos : logos;
+    const preferred =
+      pool.find((l) => l.iso_639_1 === 'en') ||
+      pool.find((l) => l.iso_639_1 === 'id') ||
+      pool.find((l) => l.iso_639_1 === null) ||
+      pool[0];
+
+    return preferred?.file_path ? getTmdbImageUrl(preferred.file_path, 'w500') : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchTrendingAllDay(): Promise<{
@@ -276,6 +317,55 @@ export async function fetchCatalogByType(
     items: source.filter((item) => item.mediaType === mediaType),
     isFallback: true,
   };
+}
+
+export type CatalogSortOption = 'latest' | 'rating' | 'year';
+
+export async function fetchDiscoverByType(
+  mediaType: MediaType,
+  options: { sort?: CatalogSortOption; language?: string; page?: number } = {}
+): Promise<{ items: MediaCardItem[]; isFallback: boolean }> {
+  const { sort = 'latest', language = 'all', page = 1 } = options;
+  const dateField = mediaType === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc';
+  const sortBy =
+    sort === 'rating' ? 'vote_average.desc' : sort === 'year' ? dateField : 'popularity.desc';
+
+  const params: Record<string, string | number> = {
+    page,
+    sort_by: sortBy,
+    include_adult: 'false',
+    'vote_count.gte': sort === 'rating' ? 150 : 20,
+  };
+  if (language && language !== 'all') {
+    params.with_original_language = language;
+  }
+
+  try {
+    const res = await tmdbFetch<RawTmdbListResponse>(
+      `/discover/${mediaType}`,
+      params,
+      15 * 60 * 1000
+    );
+    const items = res.results
+      .map((item) => mapTmdbItem(item, mediaType))
+      .filter((x): x is MediaCardItem => x !== null);
+    if (items.length > 0) return { items, isFallback: false };
+  } catch {
+    // Graceful fallback
+  }
+
+  let fallback = FALLBACK_TRENDING.filter((item) => item.mediaType === mediaType);
+  if (language && language !== 'all') {
+    fallback = fallback.filter((item) => item.originalLanguage === language);
+  }
+  if (sort === 'rating') {
+    fallback = [...fallback].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+  } else if (sort === 'year') {
+    fallback = [...fallback].sort(
+      (a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0)
+    );
+  }
+  return { items: fallback, isFallback: true };
 }
 
 export async function searchTmdb(

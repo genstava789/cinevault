@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import useEmblaCarousel from 'embla-carousel-react';
 import { ChevronLeft, ChevronRight, Play, Star } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -5,13 +6,44 @@ import { Link } from 'react-router';
 import { getWatchUrl } from '@/components/MovieCard';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { getResponsiveTmdbBackdrop } from '@/lib/tmdb';
+import { fetchMediaLogoUrl, getResponsiveTmdbBackdrop } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 import type { MediaCardItem } from '@/types/media';
 
 interface HeroBannerProps {
   recentItems: MediaCardItem[];
   trendingItems: MediaCardItem[];
+}
+
+function HeroSlideLogo({ item }: { item: MediaCardItem }) {
+  const [logoError, setLogoError] = useState(false);
+
+  const logoQuery = useQuery({
+    queryKey: ['tmdb-logo', item.mediaType, item.tmdbId],
+    queryFn: () => fetchMediaLogoUrl(item.mediaType, item.tmdbId),
+    enabled: !item.logoUrl,
+    staleTime: 24 * 60 * 60_000,
+  });
+
+  const resolvedLogo = item.logoUrl || logoQuery.data || null;
+
+  if (resolvedLogo && !logoError) {
+    return (
+      <img
+        src={resolvedLogo}
+        alt={item.title}
+        decoding="async"
+        onError={() => setLogoError(true)}
+        className="max-h-14 w-auto max-w-[78vw] object-contain object-left drop-shadow-md sm:max-h-20 sm:max-w-md"
+      />
+    );
+  }
+
+  return (
+    <h1 className="line-clamp-2 text-2xl font-bold tracking-tight text-white md:text-4xl">
+      {item.title}
+    </h1>
+  );
 }
 
 export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
@@ -60,14 +92,14 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
             const { mobile, desktop } = getResponsiveTmdbBackdrop(rawBg);
             const watchUrl = getWatchUrl(item);
             const releaseType = item.releaseType || 'WEB-DL';
-            const genre = item.primaryGenre || (item.mediaType === 'tv' ? 'Serial TV' : 'Film');
+            const mediaLabel = item.mediaType === 'tv' ? 'Serial TV' : 'Film';
 
             return (
               <div
                 key={`${item.id}-${idx}`}
-                className="relative h-[54vh] min-h-[370px] w-full shrink-0 sm:h-[66vh] sm:min-h-[460px] md:h-[76vh] md:min-h-[540px]"
+                className="relative aspect-[16/10] w-full shrink-0 sm:aspect-[16/9] md:aspect-[21/9]"
               >
-                {/* Responsive Landscape Backdrop (w780 mobile / w1280 desktop) */}
+                {/* Anti-Crop Landscape Backdrop (object-top preserves characters/faces) */}
                 {mobile ? (
                   <picture className="absolute inset-0 block size-full">
                     {desktop ? <source media="(min-width: 768px)" srcSet={desktop} /> : null}
@@ -75,27 +107,25 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
                       src={mobile}
                       alt={item.title}
                       decoding="async"
-                      className="size-full object-cover object-center"
+                      className="size-full object-cover object-top"
                     />
                   </picture>
                 ) : (
-                  <div className="absolute inset-0 bg-linear-to-br from-indigo-950 via-[#0d1018] to-[#06070b]" />
+                  <div className="absolute inset-0 bg-linear-to-br from-indigo-950 via-[#0d1018] to-[#0b0c10]" />
                 )}
 
-                {/* Smooth Bottom & Side Gradient Overlays */}
-                <div className="absolute inset-0 bg-linear-to-t from-[#06070b] via-[#06070b]/55 to-black/20" />
-                <div className="hidden md:absolute md:inset-0 md:block md:bg-linear-to-r md:from-[#06070b]/90 md:via-[#06070b]/45 md:to-transparent" />
+                {/* Soft Bottom-to-Top Dark Gradient + Subtle Left Scrim */}
+                <div className="absolute inset-0 bg-linear-to-t from-[#0b0c10] via-[#0b0c10]/60 to-transparent" />
+                <div className="hidden md:absolute md:inset-0 md:block md:bg-linear-to-r md:from-[#0b0c10]/80 md:via-[#0b0c10]/30 md:to-transparent" />
 
-                {/* Compact Netflix-style Hero Content */}
-                <div className="relative z-20 mx-auto flex h-full max-w-7xl flex-col justify-end px-4 pb-10 sm:px-6 sm:pb-14">
-                  <div className="max-w-xl space-y-3 text-center sm:text-left">
-                    {/* 1. Title (1-2 lines max) */}
-                    <h1 className="line-clamp-2 text-2xl font-bold tracking-tight text-white md:text-4xl">
-                      {item.title}
-                    </h1>
+                {/* Bottom-Left Aligned Hero Content */}
+                <div className="relative z-20 mx-auto flex h-full max-w-7xl flex-col items-start justify-end px-4 pb-8 text-left sm:px-6 sm:pb-12">
+                  <div className="flex w-full max-w-xl flex-col items-start space-y-2.5 sm:space-y-3">
+                    {/* 1. Official TMDB PNG Title Logo (or fallback text title) */}
+                    <HeroSlideLogo item={item} />
 
-                    {/* 2. Single-line Compact Metadata with Release Source Badge */}
-                    <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs font-medium text-zinc-200 sm:justify-start sm:text-sm">
+                    {/* 2. Single-line Compact Metadata */}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-zinc-200 sm:text-sm">
                       {typeof item.rating === 'number' && item.rating > 0 ? (
                         <span className="inline-flex items-center gap-1 text-amber-300">
                           <Star className="size-3.5 fill-amber-400 text-amber-400" />
@@ -109,7 +139,7 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
                         </>
                       ) : null}
                       <span className="text-zinc-500">•</span>
-                      <span className="text-zinc-300">{genre}</span>
+                      <span className="text-zinc-300">{mediaLabel}</span>
                       <span className="text-zinc-500">•</span>
                       <Badge
                         variant={releaseType.toUpperCase().includes('BLURAY') ? 'violet' : 'sky'}
@@ -119,8 +149,8 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
                       </Badge>
                     </div>
 
-                    {/* 3. Single Primary CTA Button */}
-                    <div className="pt-1">
+                    {/* 3. Primary CTA Button */}
+                    <div className="w-full pt-1 sm:w-auto">
                       <Button asChild size="lg" className="w-full rounded-xl px-8 sm:w-auto">
                         <Link to={watchUrl}>
                           <Play className="size-4 fill-current" />
@@ -138,7 +168,7 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
 
       {/* Minimal Pagination Dots + Desktop Arrows */}
       {slides.length > 1 ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 mx-auto flex max-w-7xl items-center justify-center px-4 sm:bottom-4 sm:justify-between sm:px-6">
+        <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-30 mx-auto flex max-w-7xl items-center justify-between px-4 sm:bottom-4 sm:px-6">
           <div className="pointer-events-auto flex items-center gap-1.5">
             {slides.map((_, i) => (
               <button

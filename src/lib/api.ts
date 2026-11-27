@@ -30,6 +30,7 @@ export function postRecordToCard(post: PostRecord): MediaCardItem {
     backdropUrl: post.backdrop_url,
     rating: post.vote_average,
     releaseYear: post.release_year,
+    originalLanguage: post.original_language ?? null,
     releaseType: post.release_type || 'WEB-DL',
     resolution: post.resolution || post.quality_label || '1080p',
     qualityLabel: post.quality_label || '1080p',
@@ -230,6 +231,7 @@ export interface SavePostInput {
   release_type?: string | null;
   resolution?: string | null;
   release_year?: string | null;
+  original_language?: string | null;
   vote_average?: number | null;
   markdown_content?: string | null;
   is_trending?: boolean | number;

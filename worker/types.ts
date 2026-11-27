@@ -28,6 +28,7 @@ export interface PostRecord {
   release_type: string | null;
   resolution: string | null;
   release_year: string | null;
+  original_language: string | null;
   vote_average: number | null;
   markdown_content: string | null;
   is_trending: number;

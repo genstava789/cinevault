@@ -145,14 +145,14 @@ export function HomePage() {
         <MediaCarousel
           title="Film Populer"
           items={popularMovies}
-          viewAllTo="/browse?type=movie"
+          viewAllTo="/movies"
           loading={popularMoviesQuery.isLoading}
         />
 
         <MediaCarousel
           title="Serial TV Populer"
           items={popularTv}
-          viewAllTo="/browse?type=tv"
+          viewAllTo="/tv"
           loading={popularTvQuery.isLoading}
         />
       </div>

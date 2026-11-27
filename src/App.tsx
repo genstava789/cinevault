@@ -6,6 +6,9 @@ import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { HomePage } from '@/pages/HomePage';
 
+const CatalogPage = lazy(() =>
+  import('@/pages/CatalogPage').then((m) => ({ default: m.CatalogPage }))
+);
 const BrowsePage = lazy(() =>
   import('@/pages/BrowsePage').then((m) => ({ default: m.BrowsePage }))
 );
@@ -30,6 +33,22 @@ export function App() {
           <div className="flex flex-1 flex-col">
             <Routes>
               <Route path="/" element={<HomePage />} />
+              <Route
+                path="/movies"
+                element={
+                  <Suspense fallback={<GridSkeleton />}>
+                    <CatalogPage mediaType="movie" />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/tv"
+                element={
+                  <Suspense fallback={<GridSkeleton />}>
+                    <CatalogPage mediaType="tv" />
+                  </Suspense>
+                }
+              />
               <Route
                 path="/browse"
                 element={

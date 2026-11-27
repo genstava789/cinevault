@@ -89,6 +89,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     editingPost?.resolution ?? editingPost?.quality_label ?? '1080p'
   );
   const [releaseYear, setReleaseYear] = useState(editingPost?.release_year ?? '');
+  const [originalLanguage, setOriginalLanguage] = useState(editingPost?.original_language ?? '');
   const [voteAverage, setVoteAverage] = useState(() =>
     editingPost && editingPost.vote_average !== null ? String(editingPost.vote_average) : ''
   );
@@ -124,6 +125,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     setThumbnailUrl(item.posterUrl);
     setBackdropUrl(item.backdropUrl || '');
     setReleaseYear(item.releaseYear || '');
+    setOriginalLanguage(item.originalLanguage || '');
     setVoteAverage(item.rating !== null ? String(item.rating) : '');
     setTmdbResults([]);
 
@@ -188,6 +190,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
       resolution: resolution.trim() || '1080p',
       quality_label: resolution.trim() || '1080p',
       release_year: releaseYear.trim() || null,
+      original_language: originalLanguage.trim() || null,
       vote_average: voteAverage ? Number(voteAverage) : null,
       markdown_content: markdownContent.trim() || null,
       is_trending: isTrending,
