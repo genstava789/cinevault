@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Clock, Flame, Info, Play, Sparkles, Star } f
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { getWatchUrl } from '@/components/MovieCard';
+import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -62,21 +63,21 @@ export function HeroBanner({ recentItems, trendingItems, topRatedItems }: HeroBa
   }, [emblaApi, paused, slides.length]);
 
   const categoryLabel: Record<HeroSourceTab, string> = {
-    recent: recentItems.length > 0 ? 'Baru Ditambahkan (CMS)' : 'Trending Fallback',
+    recent: recentItems.length > 0 ? 'Baru Ditambahkan (CMS)' : 'Pilihan Editor',
     trending: 'Sedang Tren Hari Ini',
     top_rated: 'Rating Tertinggi TMDB',
   };
 
   return (
     <section
-      className="relative min-h-[76vh] w-full overflow-hidden sm:min-h-[84vh]"
+      className="relative w-full overflow-hidden"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      {/* Floating Glass Category Tab Switcher */}
-      <div className="pointer-events-none absolute inset-x-0 top-24 z-30 mx-auto flex max-w-7xl justify-center px-4 sm:top-22 md:justify-start md:px-6">
+      {/* Safe-spaced Glass Category Tab Switcher inside Hero flow */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 mx-auto flex max-w-7xl justify-center px-4 pt-18 md:justify-start md:px-6 md:pt-20">
         <Tabs value={activeTab} onValueChange={handleTabChange} className="pointer-events-auto">
-          <TabsList aria-label="Sumber konten Hero">
+          <TabsList aria-label="Sumber konten Hero" className="max-w-full overflow-x-auto">
             <TabsTrigger value="recent">
               <Clock className="size-3.5 text-indigo-300" />
               Recently Added
@@ -94,8 +95,8 @@ export function HeroBanner({ recentItems, trendingItems, topRatedItems }: HeroBa
       </div>
 
       {/* Embla Carousel Slides */}
-      <div ref={emblaRef} className="h-full overflow-hidden">
-        <div className="flex h-full">
+      <div ref={emblaRef} className="overflow-hidden">
+        <div className="flex">
           {slides.map((item, idx) => {
             const heroBg = item.backdropUrl || item.posterUrl;
             const watchUrl = getWatchUrl(item);
@@ -103,25 +104,19 @@ export function HeroBanner({ recentItems, trendingItems, topRatedItems }: HeroBa
             return (
               <div
                 key={`${activeTab}-${item.id}-${idx}`}
-                className="relative min-h-[76vh] w-full shrink-0 sm:min-h-[84vh]"
+                className="relative min-h-[76vh] w-full shrink-0 sm:min-h-[82vh]"
               >
                 {/* Backdrop */}
-                {heroBg ? (
-                  <img
-                    src={heroBg}
-                    alt={item.title}
-                    className="absolute inset-0 size-full object-cover object-center"
-                  />
-                ) : (
-                  <div className="absolute inset-0 bg-linear-to-br from-indigo-950 via-[#06070b] to-black" />
-                )}
+                <div className="absolute inset-0">
+                  <PosterImage src={heroBg} alt={item.title} compact />
+                </div>
 
                 {/* Cinematic Obsidian Gradient Overlays */}
-                <div className="absolute inset-0 bg-linear-to-t from-[#06070b] via-[#06070b]/55 to-[#06070b]/40" />
+                <div className="absolute inset-0 bg-linear-to-t from-[#06070b] via-[#06070b]/60 to-[#06070b]/45" />
                 <div className="absolute inset-0 bg-linear-to-r from-[#06070b] via-[#06070b]/65 to-transparent" />
 
-                {/* Hero Content */}
-                <div className="relative z-20 mx-auto flex min-h-[76vh] max-w-7xl flex-col justify-end px-4 pt-36 pb-16 sm:min-h-[84vh] sm:px-6 sm:pb-20">
+                {/* Hero Content with ample top padding so tabs never overlap */}
+                <div className="relative z-20 mx-auto flex min-h-[76vh] max-w-7xl flex-col justify-end px-4 pt-36 pb-16 sm:min-h-[82vh] sm:px-6 sm:pt-40 sm:pb-20">
                   <div className="max-w-2xl space-y-4">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="accent">{categoryLabel[activeTab]}</Badge>
@@ -179,7 +174,7 @@ export function HeroBanner({ recentItems, trendingItems, topRatedItems }: HeroBa
 
       {/* Desktop Controls & Slide Indicators */}
       {slides.length > 1 ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-6 z-30 mx-auto flex max-w-7xl items-center justify-between px-4 sm:px-6">
+        <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 mx-auto flex max-w-7xl items-center justify-between px-4 sm:px-6">
           <div className="pointer-events-auto flex items-center gap-1.5">
             {slides.map((_, i) => (
               <button

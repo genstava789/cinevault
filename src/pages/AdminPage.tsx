@@ -174,7 +174,31 @@ export function AdminPage() {
   const [nowIso] = useState(() => new Date().toISOString());
 
   return (
-    <main className="mx-auto min-h-screen max-w-7xl px-4 pt-28 pb-16 sm:px-6">
+    <main className="mx-auto min-h-screen max-w-7xl px-4 pt-20 pb-16 sm:px-6">
+      {!isTmdbConfigured() ? (
+        <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border-amber-500/25 p-4 glass-panel sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 rounded-xl bg-amber-500/15 p-2 text-amber-300">
+              <KeyRound className="size-4" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-white">
+                Mode Katalog Fallback Aktif (TMDB API Key belum diatur)
+              </p>
+              <p className="text-xs text-zinc-400">
+                Setel <code className="text-zinc-200">VITE_TMDB_API_KEY</code> di{' '}
+                <code className="text-zinc-200">.env</code> atau atur melalui tombol di samping
+                untuk mengaktifkan pencarian & metadata TMDB Auto-Fill secara langsung.
+              </p>
+            </div>
+          </div>
+          <Button type="button" variant="glass" size="sm" onClick={() => setSettingsOpen(true)}>
+            <KeyRound className="size-3.5 text-amber-300" />
+            Atur TMDB Key
+          </Button>
+        </div>
+      ) : null}
+
       {/* Header */}
       <div className="mb-8 flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
         <div>

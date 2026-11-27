@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MediaCarousel } from '@/components/MediaCarousel';
+import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { VideoPlayer } from '@/components/VideoPlayer';
@@ -64,25 +65,26 @@ export function WatchPage() {
         : cmsPost?.video_url || '';
 
   return (
-    <main className="relative min-h-screen pb-16">
+    <main className="relative min-h-screen pb-12">
       {/* Ambient Backdrop */}
       {displayBackdrop ? (
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-[520px] overflow-hidden opacity-35">
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-[460px] overflow-hidden opacity-30">
           <img
             src={displayBackdrop}
             alt=""
             className="size-full object-cover object-center blur-xs"
           />
-          <div className="absolute inset-0 bg-linear-to-b from-[#06070b]/40 via-[#06070b]/80 to-[#06070b]" />
+          <div className="absolute inset-0 bg-linear-to-b from-[#06070b]/40 via-[#06070b]/85 to-[#06070b]" />
         </div>
       ) : null}
 
-      <div className="relative z-10 mx-auto max-w-7xl px-4 pt-28 sm:px-6 sm:pt-28">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="relative z-10 mx-auto max-w-7xl px-4 pt-20 sm:px-6">
+        {/* 1. Back button + Video source toggle */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <Button asChild variant="glass" size="sm">
             <Link to="/">
               <ArrowLeft className="size-4" />
-              Kembali ke Beranda
+              Kembali
             </Link>
           </Button>
 
@@ -114,14 +116,14 @@ export function WatchPage() {
           ) : null}
         </div>
 
-        {/* Video Player */}
-        <section className="mb-8">
+        {/* 2. Video Player */}
+        <section className="mb-6 sm:mb-8">
           {detailQuery.isLoading && !activeVideoUrl ? (
-            <div className="aspect-video w-full animate-pulse rounded-2xl bg-white/6" />
+            <div className="aspect-video w-full animate-pulse rounded-xl bg-white/6" />
           ) : activeVideoUrl ? (
             <VideoPlayer url={activeVideoUrl} poster={displayBackdrop} title={displayTitle} />
           ) : (
-            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-2xl p-6 text-center glass-panel">
+            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl p-6 text-center glass-panel">
               <Play className="size-10 text-zinc-500" />
               <div className="space-y-1">
                 <p className="text-base font-medium text-white">
@@ -138,92 +140,88 @@ export function WatchPage() {
           )}
         </section>
 
-        {/* Details Grid */}
+        {/* 3 & 4. Metadata + Synopsis (Mobile compact header with mini thumbnail; Desktop 3/9 grid) */}
         <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-          {/* Poster Column */}
-          <div className="lg:col-span-3">
-            <div className="overflow-hidden rounded-2xl border border-white/10 bg-zinc-900 shadow-2xl">
-              {displayPoster ? (
-                <img
-                  src={displayPoster}
-                  alt={displayTitle}
-                  className="aspect-[2/3] w-full object-cover"
-                />
-              ) : (
-                <div className="flex aspect-[2/3] items-center justify-center text-sm text-zinc-500">
-                  No Poster
-                </div>
-              )}
+          {/* Desktop Full Poster Column */}
+          <div className="hidden lg:col-span-3 lg:block">
+            <div className="aspect-[2/3] overflow-hidden rounded-2xl border border-white/10 bg-zinc-900 shadow-2xl">
+              <PosterImage src={displayPoster} alt={displayTitle} />
             </div>
           </div>
 
-          {/* Metadata & Optional CMS Markdown Column */}
-          <div className="space-y-6 lg:col-span-9">
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="accent">
-                  {mediaType === 'tv' ? (
-                    <>
-                      <Tv className="size-3" /> Serial TV
-                    </>
-                  ) : (
-                    <>
-                      <Film className="size-3" /> Film
-                    </>
-                  )}
-                </Badge>
-
-                {cmsPost?.quality_label ? (
-                  <Badge variant="emerald">{cmsPost.quality_label}</Badge>
-                ) : null}
-
-                {typeof displayRating === 'number' && displayRating > 0 ? (
-                  <Badge variant="amber">
-                    <Star className="size-3 fill-amber-400 text-amber-400" />
-                    {displayRating.toFixed(1)} TMDB
-                  </Badge>
-                ) : null}
-
-                {displayYear ? (
-                  <Badge variant="muted">
-                    <Calendar className="size-3" />
-                    {displayYear}
-                  </Badge>
-                ) : null}
-
-                {detail?.runtimeMinutes ? (
-                  <Badge variant="muted">
-                    <Clock className="size-3" />
-                    {detail.runtimeMinutes} mnt
-                  </Badge>
-                ) : null}
+          <div className="space-y-5 lg:col-span-9">
+            {/* Compact Mobile Header (Mini Poster + Title + Metadata Badges) */}
+            <div className="flex items-start gap-3.5 lg:block">
+              <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-xl border border-white/12 bg-zinc-900 lg:hidden">
+                <PosterImage src={displayPoster} alt={displayTitle} compact />
               </div>
 
-              <h1 className="text-2xl font-bold tracking-tight text-white sm:text-4xl">
-                {displayTitle}
-              </h1>
+              <div className="min-w-0 flex-1 space-y-2.5">
+                <h1 className="text-xl font-bold tracking-tight text-white sm:text-3xl lg:text-4xl">
+                  {displayTitle}
+                </h1>
 
-              {detail?.tagline ? (
-                <p className="text-sm text-indigo-300/90 italic">“{detail.tagline}”</p>
-              ) : null}
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <Badge variant="accent">
+                    {mediaType === 'tv' ? (
+                      <>
+                        <Tv className="size-3" /> Serial TV
+                      </>
+                    ) : (
+                      <>
+                        <Film className="size-3" /> Film
+                      </>
+                    )}
+                  </Badge>
 
-              {detail?.genres.length ? (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {detail.genres.map((genre) => (
-                    <span
-                      key={genre}
-                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300"
-                    >
-                      {genre}
-                    </span>
-                  ))}
+                  {cmsPost?.quality_label ? (
+                    <Badge variant="emerald">{cmsPost.quality_label}</Badge>
+                  ) : null}
+
+                  {typeof displayRating === 'number' && displayRating > 0 ? (
+                    <Badge variant="amber">
+                      <Star className="size-3 fill-amber-400 text-amber-400" />
+                      {displayRating.toFixed(1)} TMDB
+                    </Badge>
+                  ) : null}
+
+                  {displayYear ? (
+                    <Badge variant="muted">
+                      <Calendar className="size-3" />
+                      {displayYear}
+                    </Badge>
+                  ) : null}
+
+                  {detail?.runtimeMinutes ? (
+                    <Badge variant="muted">
+                      <Clock className="size-3" />
+                      {detail.runtimeMinutes} mnt
+                    </Badge>
+                  ) : null}
                 </div>
-              ) : null}
+
+                {detail?.tagline ? (
+                  <p className="text-xs text-indigo-300/90 italic sm:text-sm">“{detail.tagline}”</p>
+                ) : null}
+              </div>
             </div>
+
+            {detail?.genres.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {detail.genres.map((genre) => (
+                  <span
+                    key={genre}
+                    className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300"
+                  >
+                    {genre}
+                  </span>
+                ))}
+              </div>
+            ) : null}
 
             {/* TMDB Overview */}
             <div className="rounded-2xl p-5 glass-panel sm:p-6">
-              <h2 className="mb-2 text-sm font-semibold tracking-wide text-zinc-300 uppercase">
+              <h2 className="mb-2 text-xs font-semibold tracking-wide text-zinc-400 uppercase sm:text-sm">
                 Sinopsis (TMDB)
               </h2>
               <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
@@ -231,7 +229,7 @@ export function WatchPage() {
               </p>
             </div>
 
-            {/* Optional CMS Markdown Article / Notes */}
+            {/* Optional CMS Markdown Article */}
             {cmsPost?.markdown_content ? (
               <div className="rounded-2xl border-indigo-500/25 p-5 glass-panel sm:p-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
@@ -258,20 +256,11 @@ export function WatchPage() {
                   {detail.cast.map((actor) => (
                     <div
                       key={actor.id}
-                      className="w-28 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-white/4"
+                      className="w-26 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-white/4 sm:w-28"
                     >
-                      {actor.profileUrl ? (
-                        <img
-                          src={actor.profileUrl}
-                          alt={actor.name}
-                          loading="lazy"
-                          className="aspect-[3/4] w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex aspect-[3/4] items-center justify-center bg-zinc-900 text-xs text-zinc-600">
-                          N/A
-                        </div>
-                      )}
+                      <div className="aspect-[3/4] w-full overflow-hidden bg-zinc-900">
+                        <PosterImage src={actor.profileUrl} alt={actor.name} compact />
+                      </div>
                       <div className="p-2">
                         <p className="line-clamp-1 text-xs font-medium text-white">{actor.name}</p>
                         <p className="line-clamp-1 text-[11px] text-zinc-400">{actor.character}</p>
@@ -284,9 +273,9 @@ export function WatchPage() {
           </div>
         </section>
 
-        {/* Recommendations */}
+        {/* 5. Recommendations */}
         {detail?.recommendations.length ? (
-          <section className="mt-14">
+          <section className="mt-12">
             <MediaCarousel
               title="Rekomendasi Serupa"
               subtitle="Berdasarkan judul yang sedang Anda lihat"

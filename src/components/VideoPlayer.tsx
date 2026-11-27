@@ -1,8 +1,9 @@
 import Hls from 'hls.js';
-import { AlertCircle, ExternalLink } from 'lucide-react';
-import { Plyr, type PlyrSource } from 'plyr-react';
+import { AlertCircle, ExternalLink, Play } from 'lucide-react';
+import { Plyr, type PlyrOptions, type PlyrSource } from 'plyr-react';
 import 'plyr-react/plyr.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { PosterImage } from '@/components/PosterImage';
 
 interface VideoPlayerProps {
   url: string;
@@ -53,8 +54,13 @@ function isDirectVideoUrl(url: string): boolean {
 }
 
 export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
+  return <VideoPlayerInner key={url} url={url} poster={poster} title={title} />;
+}
+
+function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
   const hlsVideoRef = useRef<HTMLVideoElement | null>(null);
   const [hlsError, setHlsError] = useState<string | null>(null);
+  const [activated, setActivated] = useState(false);
 
   const kind = useMemo(() => {
     const yt = extractYouTubeId(url);
@@ -66,8 +72,16 @@ export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
     return { type: 'iframe' as const };
   }, [url]);
 
+  const previewPoster = useMemo(() => {
+    if (poster) return poster;
+    if (kind.type === 'youtube') {
+      return `https://i.ytimg.com/vi/${kind.id}/hqdefault.jpg`;
+    }
+    return null;
+  }, [poster, kind]);
+
   useEffect(() => {
-    if (kind.type !== 'hls' || !hlsVideoRef.current) return;
+    if (!activated || kind.type !== 'hls' || !hlsVideoRef.current) return;
     const video = hlsVideoRef.current;
 
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -79,7 +93,10 @@ export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
       const hls = new Hls({ enableWorker: true });
       hls.loadSource(url);
       hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => setHlsError(null));
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        setHlsError(null);
+        void video.play().catch(() => undefined);
+      });
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (data.fatal) {
           setHlsError('Stream HLS tidak dapat dimuat (periksa CORS atau tautan sumber).');
@@ -89,7 +106,7 @@ export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
     }
 
     queueMicrotask(() => setHlsError('Browser ini tidak mendukung pemutaran HLS.'));
-  }, [kind.type, url]);
+  }, [activated, kind.type, url]);
 
   const plyrSource: PlyrSource | null = useMemo(() => {
     if (kind.type === 'youtube') {
@@ -101,21 +118,78 @@ export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
     if (kind.type === 'html5') {
       return {
         type: 'video',
-        poster: poster || undefined,
+        poster: previewPoster || undefined,
         sources: [{ src: url, type: 'video/mp4' }],
       };
     }
     return null;
-  }, [kind, poster, url]);
+  }, [kind, previewPoster, url]);
+
+  const plyrOptions: PlyrOptions = useMemo(
+    () => ({
+      autoplay: true,
+      ratio: '16:9',
+      playsinline: true,
+      controls: [
+        'play-large',
+        'play',
+        'progress',
+        'current-time',
+        'mute',
+        'volume',
+        'captions',
+        'settings',
+        'pip',
+        'fullscreen',
+      ],
+      youtube: {
+        noCookie: true,
+        rel: 0,
+        showinfo: 0,
+        iv_load_policy: 3,
+        modestbranding: 1,
+      },
+    }),
+    []
+  );
+
+  // Lite Facade Preview before mounting YouTube/Vimeo/Stream player
+  if (!activated) {
+    return (
+      <button
+        type="button"
+        onClick={() => setActivated(true)}
+        aria-label={`Putar ${title || 'video'}`}
+        className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-[#080a10] text-left shadow-2xl"
+      >
+        <PosterImage
+          src={previewPoster}
+          alt={title || 'Pratinjau Video'}
+          className="transition-transform duration-500 group-hover:scale-103"
+        />
+        <div className="absolute inset-0 bg-linear-to-t from-black/80 via-black/30 to-black/25 transition-colors group-hover:via-black/20" />
+
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4">
+          <div className="flex size-16 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white shadow-2xl backdrop-blur-xl transition-transform duration-300 group-hover:scale-110 group-hover:bg-indigo-500 sm:size-20">
+            <Play className="ml-1 size-7 fill-current sm:size-8" />
+          </div>
+          <span className="rounded-full px-3.5 py-1 text-xs font-medium text-zinc-100 glass-pill">
+            Putar Video
+          </span>
+        </div>
+      </button>
+    );
+  }
 
   if (kind.type === 'hls') {
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black">
         <video
           ref={hlsVideoRef}
           controls
           playsInline
-          poster={poster || undefined}
+          autoPlay
+          poster={previewPoster || undefined}
           className="size-full object-contain"
         />
         {hlsError ? (
@@ -130,7 +204,7 @@ export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
 
   if (kind.type === 'iframe') {
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black">
         <iframe
           src={url}
           title={title || 'Video Player'}
@@ -153,25 +227,8 @@ export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
   }
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
-      <Plyr
-        source={plyrSource}
-        options={{
-          ratio: '16:9',
-          controls: [
-            'play-large',
-            'play',
-            'progress',
-            'current-time',
-            'mute',
-            'volume',
-            'captions',
-            'settings',
-            'pip',
-            'fullscreen',
-          ],
-        }}
-      />
+    <div className="aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+      <Plyr source={plyrSource} options={plyrOptions} />
     </div>
   );
 }

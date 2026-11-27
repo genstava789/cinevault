@@ -34,8 +34,8 @@ export const FALLBACK_TRENDING: MediaCardItem[] = [
     tmdbId: 94605,
     mediaType: 'tv',
     title: 'Arcane',
-    posterUrl: 'https://image.tmdb.org/t/p/w500/fqldf2t8ztc93wn3kMx integer',
-    backdropUrl: 'https://image.tmdb.org/t/p/original/q8eejfqfwl87t2J61fM27K36X2h.jpg',
+    posterUrl: 'https://image.tmdb.org/t/p/w500/fqldf2t8ztc9aiwn3k6mlX3tvRT.jpg',
+    backdropUrl: 'https://image.tmdb.org/t/p/original/rkB4LyZHo1NHXFEDHl9vSD9r1lI.jpg',
     rating: 8.8,
     releaseYear: '2021',
     qualityLabel: 'WEB-DL',
@@ -82,9 +82,6 @@ export const FALLBACK_TRENDING: MediaCardItem[] = [
       'Keserakahan dan diskriminasi kelas mengancam hubungan simbiosis yang baru terbentuk antara keluarga kaya Park dan keluarga miskin Kim.',
   },
 ];
-
-// Fix Arcane poster URL to a known valid TMDB poster path
-FALLBACK_TRENDING[2].posterUrl = 'https://image.tmdb.org/t/p/w500/fqldf2t8ztc93wn3kMx8X3cE2hI.jpg';
 
 export const FALLBACK_TOP_RATED: MediaCardItem[] = [
   FALLBACK_TRENDING[4],
