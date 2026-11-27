@@ -1,0 +1,300 @@
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft, Calendar, Clock, Film, Play, Sparkles, Star, Tv, Users } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
+import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+import { MediaCarousel } from '@/components/MediaCarousel';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { VideoPlayer } from '@/components/VideoPlayer';
+import { fetchPostBySlugOrId, fetchPostByTmdb } from '@/lib/api';
+import { fetchMediaDetails } from '@/lib/tmdb';
+import { formatFullDateTime } from '@/lib/utils';
+import type { MediaType } from '@/types/media';
+
+export function WatchPage() {
+  const { mediaType: rawType, tmdbId: rawId } = useParams<{
+    mediaType: string;
+    tmdbId: string;
+  }>();
+  const [searchParams] = useSearchParams();
+  const postSlug = searchParams.get('post');
+
+  const mediaType: MediaType = rawType === 'tv' ? 'tv' : 'movie';
+  const tmdbId = Number.parseInt(rawId || '0', 10);
+
+  const [videoSourceMode, setVideoSourceMode] = useState<'cms' | 'trailer'>('cms');
+
+  const detailQuery = useQuery({
+    queryKey: ['tmdb-detail', mediaType, tmdbId],
+    queryFn: () => fetchMediaDetails(mediaType, tmdbId),
+    enabled: Number.isInteger(tmdbId) && tmdbId > 0,
+    staleTime: 30 * 60_000,
+  });
+
+  const cmsPostQuery = useQuery({
+    queryKey: ['cms-post', postSlug || `${mediaType}-${tmdbId}`],
+    queryFn: async () => {
+      if (postSlug) {
+        const bySlug = await fetchPostBySlugOrId(postSlug);
+        if (bySlug) return bySlug;
+      }
+      return fetchPostByTmdb(mediaType, tmdbId);
+    },
+    enabled: Number.isInteger(tmdbId) && tmdbId > 0,
+    staleTime: 60_000,
+  });
+
+  const detail = detailQuery.data?.detail;
+  const cmsPost = cmsPostQuery.data;
+
+  const displayTitle = cmsPost?.title || detail?.title || 'Memuat...';
+  const displayPoster = cmsPost?.thumbnail_url || detail?.posterUrl || '';
+  const displayBackdrop = cmsPost?.backdrop_url || detail?.backdropUrl || displayPoster;
+  const displayRating = detail?.voteAverage ?? cmsPost?.vote_average ?? null;
+  const displayYear = detail?.releaseYear || cmsPost?.release_year || null;
+
+  const hasCmsVideo = Boolean(cmsPost?.video_url);
+  const hasTrailer = Boolean(detail?.trailerUrl);
+  const activeVideoUrl =
+    videoSourceMode === 'cms' && hasCmsVideo
+      ? cmsPost!.video_url
+      : hasTrailer
+        ? detail!.trailerUrl!
+        : cmsPost?.video_url || '';
+
+  return (
+    <main className="relative min-h-screen pb-16">
+      {/* Ambient Backdrop */}
+      {displayBackdrop ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-[520px] overflow-hidden opacity-35">
+          <img
+            src={displayBackdrop}
+            alt=""
+            className="size-full object-cover object-center blur-xs"
+          />
+          <div className="absolute inset-0 bg-linear-to-b from-[#06070b]/40 via-[#06070b]/80 to-[#06070b]" />
+        </div>
+      ) : null}
+
+      <div className="relative z-10 mx-auto max-w-7xl px-4 pt-28 sm:px-6 sm:pt-28">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <Button asChild variant="glass" size="sm">
+            <Link to="/">
+              <ArrowLeft className="size-4" />
+              Kembali ke Beranda
+            </Link>
+          </Button>
+
+          {hasCmsVideo && hasTrailer ? (
+            <div className="inline-flex items-center gap-1 rounded-full p-1 glass-pill">
+              <button
+                type="button"
+                onClick={() => setVideoSourceMode('cms')}
+                className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  videoSourceMode === 'cms'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                Stream Utama
+              </button>
+              <button
+                type="button"
+                onClick={() => setVideoSourceMode('trailer')}
+                className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  videoSourceMode === 'trailer'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                Trailer Resmi
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Video Player */}
+        <section className="mb-8">
+          {detailQuery.isLoading && !activeVideoUrl ? (
+            <div className="aspect-video w-full animate-pulse rounded-2xl bg-white/6" />
+          ) : activeVideoUrl ? (
+            <VideoPlayer url={activeVideoUrl} poster={displayBackdrop} title={displayTitle} />
+          ) : (
+            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-2xl p-6 text-center glass-panel">
+              <Play className="size-10 text-zinc-500" />
+              <div className="space-y-1">
+                <p className="text-base font-medium text-white">
+                  Tautan video belum tersedia untuk judul ini
+                </p>
+                <p className="text-xs text-zinc-400">
+                  Admin dapat menambahkan tautan video (.mp4 / .m3u8 / YouTube) melalui CMS Studio.
+                </p>
+              </div>
+              <Button asChild variant="glass" size="sm">
+                <Link to="/admin">Tambahkan di CMS</Link>
+              </Button>
+            </div>
+          )}
+        </section>
+
+        {/* Details Grid */}
+        <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          {/* Poster Column */}
+          <div className="lg:col-span-3">
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-zinc-900 shadow-2xl">
+              {displayPoster ? (
+                <img
+                  src={displayPoster}
+                  alt={displayTitle}
+                  className="aspect-[2/3] w-full object-cover"
+                />
+              ) : (
+                <div className="flex aspect-[2/3] items-center justify-center text-sm text-zinc-500">
+                  No Poster
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Metadata & Optional CMS Markdown Column */}
+          <div className="space-y-6 lg:col-span-9">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="accent">
+                  {mediaType === 'tv' ? (
+                    <>
+                      <Tv className="size-3" /> Serial TV
+                    </>
+                  ) : (
+                    <>
+                      <Film className="size-3" /> Film
+                    </>
+                  )}
+                </Badge>
+
+                {cmsPost?.quality_label ? (
+                  <Badge variant="emerald">{cmsPost.quality_label}</Badge>
+                ) : null}
+
+                {typeof displayRating === 'number' && displayRating > 0 ? (
+                  <Badge variant="amber">
+                    <Star className="size-3 fill-amber-400 text-amber-400" />
+                    {displayRating.toFixed(1)} TMDB
+                  </Badge>
+                ) : null}
+
+                {displayYear ? (
+                  <Badge variant="muted">
+                    <Calendar className="size-3" />
+                    {displayYear}
+                  </Badge>
+                ) : null}
+
+                {detail?.runtimeMinutes ? (
+                  <Badge variant="muted">
+                    <Clock className="size-3" />
+                    {detail.runtimeMinutes} mnt
+                  </Badge>
+                ) : null}
+              </div>
+
+              <h1 className="text-2xl font-bold tracking-tight text-white sm:text-4xl">
+                {displayTitle}
+              </h1>
+
+              {detail?.tagline ? (
+                <p className="text-sm text-indigo-300/90 italic">“{detail.tagline}”</p>
+              ) : null}
+
+              {detail?.genres.length ? (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {detail.genres.map((genre) => (
+                    <span
+                      key={genre}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300"
+                    >
+                      {genre}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {/* TMDB Overview */}
+            <div className="rounded-2xl p-5 glass-panel sm:p-6">
+              <h2 className="mb-2 text-sm font-semibold tracking-wide text-zinc-300 uppercase">
+                Sinopsis (TMDB)
+              </h2>
+              <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
+                {detail?.overview || 'Memuat sinopsis dari TMDB...'}
+              </p>
+            </div>
+
+            {/* Optional CMS Markdown Article / Notes */}
+            {cmsPost?.markdown_content ? (
+              <div className="rounded-2xl border-indigo-500/25 p-5 glass-panel sm:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-indigo-300">
+                    <Sparkles className="size-4" />
+                    Catatan Kurator & Ulasan
+                  </div>
+                  <span className="text-xs text-zinc-400">
+                    Dipublikasikan: {formatFullDateTime(cmsPost.published_at)}
+                  </span>
+                </div>
+                <MarkdownRenderer content={cmsPost.markdown_content} />
+              </div>
+            ) : null}
+
+            {/* Cast Strip */}
+            {detail?.cast.length ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-zinc-200">
+                  <Users className="size-4 text-indigo-400" />
+                  Pemeran Utama
+                </div>
+                <div className="scrollbar-none flex gap-3 overflow-x-auto pb-2">
+                  {detail.cast.map((actor) => (
+                    <div
+                      key={actor.id}
+                      className="w-28 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-white/4"
+                    >
+                      {actor.profileUrl ? (
+                        <img
+                          src={actor.profileUrl}
+                          alt={actor.name}
+                          loading="lazy"
+                          className="aspect-[3/4] w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex aspect-[3/4] items-center justify-center bg-zinc-900 text-xs text-zinc-600">
+                          N/A
+                        </div>
+                      )}
+                      <div className="p-2">
+                        <p className="line-clamp-1 text-xs font-medium text-white">{actor.name}</p>
+                        <p className="line-clamp-1 text-[11px] text-zinc-400">{actor.character}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        {/* Recommendations */}
+        {detail?.recommendations.length ? (
+          <section className="mt-14">
+            <MediaCarousel
+              title="Rekomendasi Serupa"
+              subtitle="Berdasarkan judul yang sedang Anda lihat"
+              items={detail.recommendations}
+            />
+          </section>
+        ) : null}
+      </div>
+    </main>
+  );
+}

@@ -1,0 +1,545 @@
+import { Hono, type Context } from 'hono';
+import { cors } from 'hono/cors';
+import {
+  buildClearSessionCookie,
+  buildSessionCookie,
+  parseCookies,
+  signJwt,
+  verifyAdminPassword,
+  verifyJwt,
+} from './lib/crypto';
+import { checkRateLimit } from './lib/rateLimit';
+import { isS3Configured, uploadImageToS3 } from './lib/s3';
+import { validatePostPayload } from './lib/validation';
+import type { Env, PostRecord } from './types';
+
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+
+const app = new Hono<{ Bindings: Env }>();
+
+// Security headers on all responses
+app.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('X-Frame-Options', 'SAMEORIGIN');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+});
+
+// CORS for API routes (supports both same-origin and decoupled SPA hosting)
+app.use(
+  '/api/*',
+  cors({
+    origin: (origin, c) => {
+      const allowed = c.env.ALLOWED_ORIGIN?.trim();
+      if (!allowed) return origin || '*';
+      const list = allowed.split(',').map((s: string) => s.trim());
+      return list.includes(origin) ? origin : '';
+    },
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+    maxAge: 86400,
+  })
+);
+
+function getJwtSecret(env: Env): string {
+  return (env.JWT_SECRET || env.ADMIN_PASSWORD || '').trim();
+}
+
+function getClientIp(c: Context<{ Bindings: Env }>): string {
+  return (
+    c.req.header('CF-Connecting-IP') ||
+    c.req.header('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'local'
+  );
+}
+
+function isRequestHttps(c: Context<{ Bindings: Env }>): boolean {
+  const url = new URL(c.req.url);
+  return url.protocol === 'https:' || c.req.header('X-Forwarded-Proto') === 'https';
+}
+
+async function authenticateRequest(c: Context<{ Bindings: Env }>): Promise<boolean> {
+  const secret = getJwtSecret(c.env);
+  if (!secret) return false;
+
+  const authHeader = c.req.header('Authorization');
+  if (authHeader?.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    const payload = await verifyJwt(token, secret);
+    if (payload) return true;
+  }
+
+  const cookies = parseCookies(c.req.header('Cookie'));
+  const cookieToken = cookies.cv_admin_session;
+  if (cookieToken) {
+    const payload = await verifyJwt(cookieToken, secret);
+    if (payload) return true;
+  }
+
+  return false;
+}
+
+function isAllowedOrigin(c: Context<{ Bindings: Env }>): boolean {
+  const origin = c.req.header('Origin');
+  if (!origin) return true; // non-browser / curl / same-origin without Origin header
+  const reqOrigin = new URL(c.req.url).origin;
+  if (origin === reqOrigin) return true;
+  const configured = c.env.ALLOWED_ORIGIN?.split(',').map((s) => s.trim()) ?? [];
+  return configured.includes(origin);
+}
+
+async function ensureUniqueSlug(
+  db: D1Database,
+  baseSlug: string,
+  excludeId?: number
+): Promise<string> {
+  let candidate = baseSlug;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const existing = excludeId
+      ? await db
+          .prepare('SELECT id FROM posts WHERE slug = ? AND id != ? LIMIT 1')
+          .bind(candidate, excludeId)
+          .first<{ id: number }>()
+      : await db
+          .prepare('SELECT id FROM posts WHERE slug = ? LIMIT 1')
+          .bind(candidate)
+          .first<{ id: number }>();
+    if (!existing) return candidate;
+    candidate = `${baseSlug}-${crypto.randomUUID().slice(0, 4)}`;
+  }
+  return `${baseSlug}-${Date.now().toString(36)}`;
+}
+
+// ---------- Public Health & Capabilities ----------
+
+app.get('/api/health', (c) => {
+  return c.json({
+    ok: true,
+    dbConfigured: Boolean(c.env.DB),
+    s3Enabled: isS3Configured(c.env),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/capabilities', (c) => {
+  c.header('Cache-Control', 'public, max-age=60');
+  return c.json({
+    s3Enabled: isS3Configured(c.env),
+    dbConfigured: Boolean(c.env.DB),
+  });
+});
+
+// ---------- Public Posts Catalog (Free-Tier Cached & Indexed) ----------
+
+app.get('/api/posts', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const page = Math.max(1, Number.parseInt(c.req.query('page') || '1', 10) || 1);
+  const limit = Math.min(50, Math.max(1, Number.parseInt(c.req.query('limit') || '20', 10) || 20));
+  const offset = (page - 1) * limit;
+  const mediaType = c.req.query('media_type');
+  const search = c.req.query('q')?.trim();
+  const nowIso = new Date().toISOString();
+
+  const conditions: string[] = ["status = 'published'", 'published_at <= ?'];
+  const params: unknown[] = [nowIso];
+
+  if (mediaType === 'movie' || mediaType === 'tv') {
+    conditions.push('media_type = ?');
+    params.push(mediaType);
+  }
+
+  if (search) {
+    conditions.push('title LIKE ?');
+    params.push(`%${search}%`);
+  }
+
+  const whereClause = conditions.join(' AND ');
+
+  try {
+    const listQuery = c.env.DB.prepare(
+      `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_year, vote_average, markdown_content, status, published_at, updated_at
+       FROM posts
+       WHERE ${whereClause}
+       ORDER BY published_at DESC, id DESC
+       LIMIT ? OFFSET ?`
+    ).bind(...params, limit, offset);
+
+    const countQuery = c.env.DB.prepare(
+      `SELECT COUNT(*) AS total FROM posts WHERE ${whereClause}`
+    ).bind(...params);
+
+    const [listRes, countRes] = await Promise.all([
+      listQuery.all<PostRecord>(),
+      countQuery.first<{ total: number }>(),
+    ]);
+
+    const total = Number(countRes?.total ?? 0);
+    const items = listRes.results ?? [];
+
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return c.json({
+      items,
+      page,
+      limit,
+      total,
+      hasMore: offset + items.length < total,
+    });
+  } catch (err) {
+    console.error('GET /api/posts error:', err);
+    return c.json({ error: 'Gagal memuat daftar postingan dari D1.' }, 500);
+  }
+});
+
+app.get('/api/posts/by-tmdb/:mediaType/:tmdbId', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ post: null }, 200);
+  }
+
+  const mediaType = c.req.param('mediaType') === 'tv' ? 'tv' : 'movie';
+  const tmdbId = Number.parseInt(c.req.param('tmdbId'), 10);
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+    return c.json({ error: 'TMDB ID tidak valid.' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const post = await c.env.DB.prepare(
+    `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_year, vote_average, markdown_content, status, published_at, updated_at
+     FROM posts
+     WHERE tmdb_id = ? AND media_type = ? AND status = 'published' AND published_at <= ?
+     ORDER BY published_at DESC
+     LIMIT 1`
+  )
+    .bind(tmdbId, mediaType, nowIso)
+    .first<PostRecord>();
+
+  c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  return c.json({ post: post ?? null });
+});
+
+app.get('/api/posts/:slugOrId', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const slugOrId = c.req.param('slugOrId').trim();
+  const nowIso = new Date().toISOString();
+  const isNumeric = /^\d+$/.test(slugOrId);
+
+  const post = await c.env.DB.prepare(
+    `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_year, vote_average, markdown_content, status, published_at, updated_at
+     FROM posts
+     WHERE ${isNumeric ? 'id = ?' : 'slug = ?'} AND status = 'published' AND published_at <= ?
+     LIMIT 1`
+  )
+    .bind(isNumeric ? Number(slugOrId) : slugOrId, nowIso)
+    .first<PostRecord>();
+
+  if (!post) {
+    return c.json({ error: 'Postingan tidak ditemukan.' }, 404);
+  }
+
+  c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  return c.json({ post });
+});
+
+// ---------- Auth Endpoints ----------
+
+app.post('/api/auth/login', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+
+  const ip = getClientIp(c);
+  const limit = checkRateLimit(`login:${ip}`, 10, 5 * 60 * 1000);
+  if (!limit.allowed) {
+    c.header('Retry-After', String(limit.retryAfterSeconds));
+    return c.json(
+      {
+        error: `Terlalu banyak percobaan login. Coba lagi dalam ${limit.retryAfterSeconds} detik.`,
+      },
+      429
+    );
+  }
+
+  const configuredPassword = c.env.ADMIN_PASSWORD?.trim();
+  const jwtSecret = getJwtSecret(c.env);
+  if (!configuredPassword || !jwtSecret) {
+    return c.json(
+      { error: 'ADMIN_PASSWORD belum dikonfigurasi pada environment Cloudflare Workers.' },
+      503
+    );
+  }
+
+  const body = await c.req.json<{ password?: string }>().catch(() => null);
+  const password = typeof body?.password === 'string' ? body.password : '';
+  const valid = await verifyAdminPassword(password, configuredPassword);
+  if (!valid) {
+    return c.json({ error: 'Password admin salah.' }, 401);
+  }
+
+  const { token, exp } = await signJwt('admin', jwtSecret, SESSION_TTL_SECONDS);
+  c.header('Set-Cookie', buildSessionCookie(token, isRequestHttps(c), SESSION_TTL_SECONDS));
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true, token, expiresAt: new Date(exp * 1000).toISOString() });
+});
+
+app.post('/api/auth/logout', (c) => {
+  c.header('Set-Cookie', buildClearSessionCookie(isRequestHttps(c)));
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true });
+});
+
+app.get('/api/auth/me', async (c) => {
+  const authenticated = await authenticateRequest(c);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ authenticated });
+});
+
+// ---------- Protected Admin CMS Endpoints ----------
+
+app.use('/api/admin/*', async (c, next) => {
+  if (c.req.method !== 'GET' && !isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const ok = await authenticateRequest(c);
+  if (!ok) {
+    return c.json({ error: 'Unauthorized. Silakan login sebagai admin.' }, 401);
+  }
+  c.header('Cache-Control', 'no-store');
+  await next();
+});
+
+app.get('/api/admin/posts', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const page = Math.max(1, Number.parseInt(c.req.query('page') || '1', 10) || 1);
+  const limit = Math.min(50, Math.max(1, Number.parseInt(c.req.query('limit') || '25', 10) || 25));
+  const offset = (page - 1) * limit;
+  const statusFilter = c.req.query('status');
+  const search = c.req.query('q')?.trim();
+
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  if (statusFilter === 'draft' || statusFilter === 'published') {
+    conditions.push('status = ?');
+    params.push(statusFilter);
+  }
+  if (search) {
+    conditions.push('title LIKE ?');
+    params.push(`%${search}%`);
+  }
+
+  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const [listRes, countRes] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_year, vote_average, markdown_content, status, published_at, updated_at
+       FROM posts
+       ${whereClause}
+       ORDER BY updated_at DESC, id DESC
+       LIMIT ? OFFSET ?`
+    )
+      .bind(...params, limit, offset)
+      .all<PostRecord>(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS total FROM posts ${whereClause}`)
+      .bind(...params)
+      .first<{ total: number }>(),
+  ]);
+
+  return c.json({
+    items: listRes.results ?? [],
+    page,
+    limit,
+    total: Number(countRes?.total ?? 0),
+  });
+});
+
+app.post('/api/admin/posts', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawBody) {
+    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
+  }
+
+  const validated = validatePostPayload(rawBody);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+
+  const data = validated.data;
+  const uniqueSlug = await ensureUniqueSlug(c.env.DB, data.slug);
+  const nowIso = new Date().toISOString();
+
+  const result = await c.env.DB.prepare(
+    `INSERT INTO posts (
+      tmdb_id, media_type, title, slug, video_url, thumbnail_url,
+      backdrop_url, quality_label, release_year, vote_average,
+      markdown_content, status, published_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    RETURNING *`
+  )
+    .bind(
+      data.tmdb_id,
+      data.media_type,
+      data.title,
+      uniqueSlug,
+      data.video_url,
+      data.thumbnail_url,
+      data.backdrop_url,
+      data.quality_label,
+      data.release_year,
+      data.vote_average,
+      data.markdown_content,
+      data.status,
+      data.published_at,
+      nowIso
+    )
+    .first<PostRecord>();
+
+  return c.json({ post: result }, 201);
+});
+
+app.put('/api/admin/posts/:id', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const id = Number.parseInt(c.req.param('id'), 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.json({ error: 'ID postingan tidak valid.' }, 400);
+  }
+
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawBody) {
+    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
+  }
+
+  const validated = validatePostPayload(rawBody);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+
+  const data = validated.data;
+  const uniqueSlug = await ensureUniqueSlug(c.env.DB, data.slug, id);
+  const nowIso = new Date().toISOString();
+
+  const updated = await c.env.DB.prepare(
+    `UPDATE posts SET
+      tmdb_id = ?,
+      media_type = ?,
+      title = ?,
+      slug = ?,
+      video_url = ?,
+      thumbnail_url = ?,
+      backdrop_url = ?,
+      quality_label = ?,
+      release_year = ?,
+      vote_average = ?,
+      markdown_content = ?,
+      status = ?,
+      published_at = ?,
+      updated_at = ?
+    WHERE id = ?
+    RETURNING *`
+  )
+    .bind(
+      data.tmdb_id,
+      data.media_type,
+      data.title,
+      uniqueSlug,
+      data.video_url,
+      data.thumbnail_url,
+      data.backdrop_url,
+      data.quality_label,
+      data.release_year,
+      data.vote_average,
+      data.markdown_content,
+      data.status,
+      data.published_at,
+      nowIso,
+      id
+    )
+    .first<PostRecord>();
+
+  if (!updated) {
+    return c.json({ error: 'Postingan tidak ditemukan.' }, 404);
+  }
+
+  return c.json({ post: updated });
+});
+
+app.delete('/api/admin/posts/:id', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const id = Number.parseInt(c.req.param('id'), 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.json({ error: 'ID postingan tidak valid.' }, 400);
+  }
+
+  const res = await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run();
+  if (!res.meta.changes) {
+    return c.json({ error: 'Postingan tidak ditemukan.' }, 404);
+  }
+
+  return c.json({ ok: true });
+});
+
+// ---------- Optional S3-Compatible Image Upload Endpoint ----------
+
+app.post('/api/upload', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const ok = await authenticateRequest(c);
+  if (!ok) {
+    return c.json({ error: 'Unauthorized. Silakan login sebagai admin.' }, 401);
+  }
+
+  if (!isS3Configured(c.env)) {
+    return c.json(
+      {
+        error:
+          'S3 Object Storage belum dikonfigurasi. Gunakan URL TMDB CDN atau masukkan URL gambar eksternal.',
+      },
+      501
+    );
+  }
+
+  const formData = await c.req.formData().catch(() => null);
+  const file = formData?.get('file');
+  if (!(file instanceof File)) {
+    return c.json({ error: 'Field file wajib disertakan.' }, 400);
+  }
+
+  const result = await uploadImageToS3(c.env, file);
+  if (!result.ok) {
+    return c.json({ error: result.error }, result.status as 400 | 501 | 502);
+  }
+
+  return c.json({ url: result.url, key: result.key });
+});
+
+// API 404 handler
+app.all('/api/*', (c) => c.json({ error: 'Endpoint API tidak ditemukan.' }, 404));
+
+// Fallback to Cloudflare static assets (SPA)
+app.all('*', async (c) => {
+  if (c.env.ASSETS) {
+    return c.env.ASSETS.fetch(c.req.raw);
+  }
+  return c.text('Not Found', 404);
+});
+
+export default app;

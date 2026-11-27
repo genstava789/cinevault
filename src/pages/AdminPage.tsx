@@ -1,0 +1,381 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CalendarClock,
+  Edit3,
+  ExternalLink,
+  KeyRound,
+  Lock,
+  LogOut,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { PostFormDialog } from '@/components/cms/PostFormDialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import {
+  checkAdminSession,
+  deleteAdminPost,
+  fetchAdminPosts,
+  fetchCapabilities,
+  loginAdmin,
+  logoutAdmin,
+} from '@/lib/api';
+import { getTmdbCredential, isTmdbConfigured, setTmdbCredentialOverride } from '@/lib/tmdb';
+import { formatFullDateTime } from '@/lib/utils';
+import type { PostRecord, PostStatus } from '@/types/media';
+
+export function AdminPage() {
+  const queryClient = useQueryClient();
+
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  const [statusFilter, setStatusFilter] = useState<PostStatus | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingPost, setEditingPost] = useState<PostRecord | null>(null);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tmdbKeyInput, setTmdbKeyInput] = useState(getTmdbCredential());
+
+  const authQuery = useQuery({
+    queryKey: ['admin-auth'],
+    queryFn: checkAdminSession,
+    retry: false,
+  });
+
+  const capabilitiesQuery = useQuery({
+    queryKey: ['capabilities'],
+    queryFn: fetchCapabilities,
+  });
+
+  const postsQuery = useQuery({
+    queryKey: ['admin-posts', statusFilter, searchQuery],
+    queryFn: () => fetchAdminPosts({ page: 1, limit: 40, status: statusFilter, q: searchQuery }),
+    enabled: authQuery.data === true,
+  });
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setLoggingIn(true);
+    try {
+      const res = await loginAdmin(password);
+      if (!res.ok) {
+        setLoginError(res.error || 'Password salah.');
+        return;
+      }
+      setPassword('');
+      await queryClient.invalidateQueries({ queryKey: ['admin-auth'] });
+    } catch {
+      setLoginError('Gagal menghubungi server Workers API.');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await logoutAdmin();
+    await queryClient.invalidateQueries({ queryKey: ['admin-auth'] });
+  };
+
+  const handleDelete = async (post: PostRecord) => {
+    if (!window.confirm(`Hapus postingan "${post.title}" secara permanen?`)) return;
+    await deleteAdminPost(post.id);
+    await queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
+    await queryClient.invalidateQueries({ queryKey: ['public-posts'] });
+  };
+
+  const handleSaveTmdbKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    setTmdbCredentialOverride(tmdbKeyInput);
+    setSettingsOpen(false);
+    void queryClient.invalidateQueries({ queryKey: ['tmdb'] });
+  };
+
+  if (authQuery.isLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-4 pt-24">
+        <div className="rounded-2xl px-6 py-4 text-sm text-zinc-300 glass-panel">
+          Memeriksa sesi admin...
+        </div>
+      </main>
+    );
+  }
+
+  if (!authQuery.data) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-4 pt-24 pb-12">
+        <div className="w-full max-w-md rounded-3xl p-7 glass-panel">
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex size-11 items-center justify-center rounded-2xl bg-indigo-500/20 ring-1 ring-indigo-400/35">
+              <Lock className="size-5 text-indigo-300" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold text-white">CineVault CMS Studio</h1>
+              <p className="text-xs text-zinc-400">Autentikasi Admin Cloudflare Workers</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            {loginError ? (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
+                {loginError}
+              </div>
+            ) : null}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                Password Admin
+              </label>
+              <Input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Masukkan ADMIN_PASSWORD..."
+                required
+                autoFocus
+              />
+            </div>
+
+            <Button type="submit" className="w-full" disabled={loggingIn}>
+              <ShieldCheck className="size-4" />
+              {loggingIn ? 'Memverifikasi...' : 'Masuk ke Dashboard CMS'}
+            </Button>
+          </form>
+
+          <div className="mt-5 border-t border-white/10 pt-4 text-xs text-zinc-500">
+            Atur <code className="text-zinc-300">ADMIN_PASSWORD</code> dan{' '}
+            <code className="text-zinc-300">JWT_SECRET</code> pada{' '}
+            <code className="text-zinc-300">.dev.vars</code> (lokal) atau{' '}
+            <code className="text-zinc-300">wrangler secret put</code> (produksi).
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const posts = postsQuery.data?.items ?? [];
+  const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled);
+  const [nowIso] = useState(() => new Date().toISOString());
+
+  return (
+    <main className="mx-auto min-h-screen max-w-7xl px-4 pt-28 pb-16 sm:px-6">
+      {/* Header */}
+      <div className="mb-8 flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">CMS Studio</h1>
+            <Badge variant="emerald">D1 Serverless</Badge>
+            <Badge variant={s3Enabled ? 'accent' : 'muted'}>
+              {s3Enabled ? 'S3 Upload Aktif' : 'Free-Tier URL Mode'}
+            </Badge>
+          </div>
+          <p className="mt-1 text-sm text-zinc-400">
+            Kelola postingan film/serial dengan TMDB Auto-Fill, jadwal publikasi, dan Markdown
+            opsional.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="glass" size="sm" onClick={() => setSettingsOpen(true)}>
+            <KeyRound className="size-4 text-amber-300" />
+            {isTmdbConfigured() ? 'TMDB Key' : 'Set TMDB Key'}
+          </Button>
+          <Button
+            type="button"
+            onClick={() => {
+              setEditingPost(null);
+              setEditorOpen(true);
+            }}
+          >
+            <Plus className="size-4" />
+            Tambah Konten
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={handleLogout}>
+            <LogOut className="size-4" />
+            Keluar
+          </Button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div className="inline-flex w-fit items-center gap-1 rounded-full p-1 glass-pill">
+          {(['all', 'published', 'draft'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setStatusFilter(s)}
+              className={`cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium capitalize transition-colors ${
+                statusFilter === s ? 'bg-white/16 text-white' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {s === 'all' ? 'Semua' : s}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter judul..."
+            className="pl-9"
+          />
+        </div>
+      </div>
+
+      {/* Posts Table / List */}
+      {postsQuery.isLoading ? (
+        <div className="space-y-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-20 animate-pulse rounded-2xl bg-white/6" />
+          ))}
+        </div>
+      ) : posts.length === 0 ? (
+        <div className="rounded-2xl p-12 text-center glass-panel">
+          <p className="text-base font-medium text-white">Belum ada postingan di database D1</p>
+          <p className="mt-1 text-sm text-zinc-400">
+            Klik &ldquo;Tambah Konten&rdquo; untuk menarik metadata film/serial dari TMDB dan
+            menambahkan tautan video.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {posts.map((post) => {
+            const isScheduled = post.status === 'published' && post.published_at > nowIso;
+            return (
+              <div
+                key={post.id}
+                className="flex flex-col justify-between gap-4 rounded-2xl p-4 glass-panel sm:flex-row sm:items-center"
+              >
+                <div className="flex items-center gap-3.5">
+                  <img
+                    src={post.thumbnail_url}
+                    alt={post.title}
+                    className="h-18 w-12 shrink-0 rounded-xl border border-white/10 object-cover"
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="truncate text-base font-semibold text-white">{post.title}</h3>
+                      <Badge variant="muted" className="uppercase">
+                        {post.media_type}
+                      </Badge>
+                      {post.quality_label ? (
+                        <Badge variant="accent">{post.quality_label}</Badge>
+                      ) : null}
+                      {post.status === 'draft' ? (
+                        <Badge variant="amber">Draft</Badge>
+                      ) : isScheduled ? (
+                        <Badge variant="accent">
+                          <CalendarClock className="size-3" />
+                          Terjadwal
+                        </Badge>
+                      ) : (
+                        <Badge variant="emerald">Published</Badge>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-400">
+                      <span>TMDB #{post.tmdb_id}</span>
+                      <span>Publish: {formatFullDateTime(post.published_at)}</span>
+                      <span>
+                        Artikel Markdown: {post.markdown_content ? 'Ada Kustom' : 'Default TMDB'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button asChild variant="ghost" size="sm">
+                    <Link
+                      to={`/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`}
+                    >
+                      <ExternalLink className="size-3.5" />
+                      Lihat
+                    </Link>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="glass"
+                    size="sm"
+                    onClick={() => {
+                      setEditingPost(post);
+                      setEditorOpen(true);
+                    }}
+                  >
+                    <Edit3 className="size-3.5" />
+                    Edit
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="icon"
+                    onClick={() => void handleDelete(post)}
+                    aria-label={`Hapus ${post.title}`}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Post Editor Modal */}
+      <PostFormDialog
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        editingPost={editingPost}
+        s3Enabled={s3Enabled}
+        onSaved={() => {
+          void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
+          void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
+        }}
+      />
+
+      {/* TMDB Key Runtime Override Modal */}
+      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Konfigurasi TMDB API Key</DialogTitle>
+            <DialogDescription>
+              Mendukung TMDB API Key v3 maupun Read Access Token v4. Disimpan lokal di browser Anda
+              (atau atur permanen lewat <code className="text-zinc-200">VITE_TMDB_API_KEY</code>).
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveTmdbKey} className="space-y-4">
+            <Input
+              value={tmdbKeyInput}
+              onChange={(e) => setTmdbKeyInput(e.target.value)}
+              placeholder="Masukkan API Key v3 atau Bearer Token v4..."
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setSettingsOpen(false)}>
+                Batal
+              </Button>
+              <Button type="submit">Simpan</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </main>
+  );
+}
