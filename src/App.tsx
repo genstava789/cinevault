@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router';
+import { DetailSkeleton, GridSkeleton } from '@/components/DetailSkeleton';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { HomePage } from '@/pages/HomePage';
@@ -20,16 +21,6 @@ const queryClient = new QueryClient({
   },
 });
 
-function PageLoader() {
-  return (
-    <div className="flex flex-1 items-center justify-center pt-24 pb-12">
-      <div className="rounded-2xl px-5 py-3 text-sm text-zinc-400 glass-panel">
-        Memuat halaman...
-      </div>
-    </div>
-  );
-}
-
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -37,15 +28,34 @@ export function App() {
         <div className="flex min-h-dvh flex-col bg-[#06070b] text-zinc-100">
           <Navbar />
           <div className="flex flex-1 flex-col">
-            <Suspense fallback={<PageLoader />}>
-              <Routes>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/browse" element={<BrowsePage />} />
-                <Route path="/watch/:mediaType/:tmdbId" element={<WatchPage />} />
-                <Route path="/admin" element={<AdminPage />} />
-                <Route path="*" element={<HomePage />} />
-              </Routes>
-            </Suspense>
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route
+                path="/browse"
+                element={
+                  <Suspense fallback={<GridSkeleton />}>
+                    <BrowsePage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/watch/:mediaType/:tmdbId"
+                element={
+                  <Suspense fallback={<DetailSkeleton />}>
+                    <WatchPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <Suspense fallback={<GridSkeleton />}>
+                    <AdminPage />
+                  </Suspense>
+                }
+              />
+              <Route path="*" element={<HomePage />} />
+            </Routes>
           </div>
           <Footer />
         </div>

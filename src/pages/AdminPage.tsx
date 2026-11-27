@@ -302,9 +302,7 @@ export function AdminPage() {
                         {post.media_type}
                       </Badge>
                       {post.is_trending ? <Badge variant="violet">Trending</Badge> : null}
-                      {post.is_trending ? (
-                        <Badge variant="violet">Trending</Badge>
-                      ) : null}
+                      {post.is_trending ? <Badge variant="violet">Trending</Badge> : null}
                       {post.quality_label ? (
                         <Badge variant="accent">{post.quality_label}</Badge>
                       ) : null}
