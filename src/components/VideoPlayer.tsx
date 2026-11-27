@@ -109,9 +109,6 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
   }, [activated, kind.type, url]);
 
   const plyrSource: PlyrSource | null = useMemo(() => {
-    if (kind.type === 'youtube') {
-      return { type: 'video', sources: [{ src: kind.id, provider: 'youtube' }] };
-    }
     if (kind.type === 'vimeo') {
       return { type: 'video', sources: [{ src: kind.id, provider: 'vimeo' }] };
     }
@@ -142,18 +139,11 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
         'pip',
         'fullscreen',
       ],
-      youtube: {
-        noCookie: true,
-        rel: 0,
-        showinfo: 0,
-        iv_load_policy: 3,
-        modestbranding: 1,
-      },
     }),
     []
   );
 
-  // Lite Facade Preview before mounting YouTube/Vimeo/Stream player
+  // Lite Facade Preview before mounting video player / YouTube iframe
   if (!activated) {
     return (
       <button
@@ -181,9 +171,26 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
     );
   }
 
+  // Clean YouTube nocookie embed without overlapping Plyr controls
+  if (kind.type === 'youtube') {
+    const embedSrc = `https://www.youtube-nocookie.com/embed/${kind.id}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+    return (
+      <div className="aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+        <iframe
+          src={embedSrc}
+          title={title || 'YouTube Video Player'}
+          className="size-full border-0"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+          allowFullScreen
+          referrerPolicy="strict-origin-when-cross-origin"
+        />
+      </div>
+    );
+  }
+
   if (kind.type === 'hls') {
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
         <video
           ref={hlsVideoRef}
           controls
@@ -204,7 +211,7 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
 
   if (kind.type === 'iframe') {
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
         <iframe
           src={url}
           title={title || 'Video Player'}

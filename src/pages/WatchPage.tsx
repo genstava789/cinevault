@@ -276,11 +276,7 @@ export function WatchPage() {
         {/* 5. Recommendations */}
         {detail?.recommendations.length ? (
           <section className="mt-12">
-            <MediaCarousel
-              title="Rekomendasi Serupa"
-              subtitle="Berdasarkan judul yang sedang Anda lihat"
-              items={detail.recommendations}
-            />
+            <MediaCarousel title="Rekomendasi Serupa" items={detail.recommendations} />
           </section>
         ) : null}
       </div>

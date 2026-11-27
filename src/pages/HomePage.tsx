@@ -46,16 +46,11 @@ export function HomePage() {
 
   return (
     <main className="min-h-screen pb-10">
-      <HeroBanner
-        recentItems={recentCards}
-        trendingItems={trendingItems}
-        topRatedItems={topRatedItems}
-      />
+      <HeroBanner recentItems={recentCards} trendingItems={trendingItems} />
 
-      <div className="mx-auto mt-8 max-w-7xl space-y-12 px-4 sm:px-6">
+      <div className="mx-auto mt-8 max-w-7xl space-y-10 px-4 sm:px-6">
         <MediaCarousel
           title="Recently Added"
-          subtitle="Rilisan terbaru dari koleksi CMS berdasarkan waktu publikasi"
           items={recentCards}
           viewAllTo="/browse?type=cms"
           loading={recentQuery.isLoading}
@@ -63,21 +58,14 @@ export function HomePage() {
 
         <MediaCarousel
           title="Trending Hari Ini"
-          subtitle="Film & serial TV yang paling banyak dibicarakan di TMDB"
           items={trendingItems}
           loading={trendingQuery.isLoading}
         />
 
-        <MediaCarousel
-          title="Top Rating"
-          subtitle="Daftar film & serial dengan skor ulasan tertinggi"
-          items={topRatedItems}
-          loading={topRatedQuery.isLoading}
-        />
+        <MediaCarousel title="Top Rating" items={topRatedItems} loading={topRatedQuery.isLoading} />
 
         <MediaCarousel
           title="Film Populer"
-          subtitle="Katalog layar lebar pilihan dari TMDB"
           items={popularMoviesQuery.data?.items ?? []}
           viewAllTo="/browse?type=movie"
           loading={popularMoviesQuery.isLoading}
@@ -85,7 +73,6 @@ export function HomePage() {
 
         <MediaCarousel
           title="Serial TV Populer"
-          subtitle="Serial episodik favorit sepanjang minggu"
           items={popularTvQuery.data?.items ?? []}
           viewAllTo="/browse?type=tv"
           loading={popularTvQuery.isLoading}

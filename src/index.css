@@ -58,7 +58,7 @@
     scroll-behavior: smooth;
   }
 
-  /* Custom Plyr Dark Obsidian Theme & YouTube Embed Isolation */
+  /* Custom Plyr Dark Obsidian Theme */
   .plyr {
     --plyr-color-main: #6366f1;
     --plyr-video-background: #06070b;
@@ -68,13 +68,5 @@
     height: 100%;
     border-radius: 0.75rem;
     overflow: hidden;
-  }
-
-  .plyr--youtube .plyr__video-embed iframe {
-    pointer-events: none;
-  }
-
-  .plyr--youtube.plyr--paused .plyr__video-embed iframe {
-    pointer-events: auto;
   }
 }
