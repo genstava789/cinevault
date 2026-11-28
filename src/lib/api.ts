@@ -1,5 +1,6 @@
 import { FALLBACK_SAMPLE_POSTS } from '@/lib/fallbackData';
 import type {
+  AppConfigResponse,
   CapabilitiesResponse,
   EpisodeRecord,
   MediaCardItem,
@@ -55,6 +56,47 @@ export async function fetchCapabilities(): Promise<CapabilitiesResponse> {
   } catch {
     return { s3Enabled: false, dbConfigured: false };
   }
+}
+
+export async function fetchPublicConfig(options?: {
+  bypassCache?: boolean;
+}): Promise<AppConfigResponse> {
+  try {
+    const res = await fetch(buildUrl('/api/config'), {
+      credentials: 'include',
+      cache: options?.bypassCache ? 'no-store' : 'default',
+    });
+    if (!res.ok) throw new Error('HTTP error');
+    const data = (await res.json()) as { tmdb_api_key?: string };
+    return { tmdb_api_key: (data.tmdb_api_key || '').trim() };
+  } catch {
+    return { tmdb_api_key: '' };
+  }
+}
+
+export async function saveTmdbApiKeySetting(tmdbApiKey: string): Promise<{
+  tmdb_api_key: string;
+  updated_at: string;
+}> {
+  const res = await fetch(buildUrl('/api/settings'), {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({ tmdb_api_key: tmdbApiKey.trim() }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    tmdb_api_key?: string;
+    updated_at?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal menyimpan TMDB API Key ke database D1.');
+  }
+  return {
+    tmdb_api_key: (data.tmdb_api_key || '').trim(),
+    updated_at: data.updated_at || new Date().toISOString(),
+  };
 }
 
 export interface PublicPostsResponse {

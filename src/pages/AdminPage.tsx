@@ -31,8 +31,14 @@ import {
   fetchCapabilities,
   loginAdmin,
   logoutAdmin,
+  saveTmdbApiKeySetting,
 } from '@/lib/api';
-import { getTmdbCredential, isTmdbConfigured, setTmdbCredentialOverride } from '@/lib/tmdb';
+import {
+  getTmdbCredential,
+  hydrateRemoteTmdbConfig,
+  isTmdbConfigured,
+  setTmdbCredentialOverride,
+} from '@/lib/tmdb';
 import { formatFullDateTime } from '@/lib/utils';
 import type { PostRecord, PostStatus } from '@/types/media';
 
@@ -51,6 +57,8 @@ export function AdminPage() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tmdbKeyInput, setTmdbKeyInput] = useState(getTmdbCredential());
+  const [savingTmdbKey, setSavingTmdbKey] = useState(false);
+  const [tmdbKeyError, setTmdbKeyError] = useState<string | null>(null);
   const [nowIso] = useState(() => new Date().toISOString());
 
   const authQuery = useQuery({
@@ -62,6 +70,12 @@ export function AdminPage() {
   const capabilitiesQuery = useQuery({
     queryKey: ['capabilities'],
     queryFn: fetchCapabilities,
+  });
+
+  const configQuery = useQuery({
+    queryKey: ['app-config'],
+    queryFn: () => hydrateRemoteTmdbConfig(true),
+    staleTime: 60_000,
   });
 
   const postsQuery = useQuery({
@@ -101,11 +115,37 @@ export function AdminPage() {
     await queryClient.invalidateQueries({ queryKey: ['public-posts'] });
   };
 
-  const handleSaveTmdbKey = (e: React.FormEvent) => {
+  const openSettingsModal = () => {
+    setTmdbKeyError(null);
+    setTmdbKeyInput(configQuery.data || getTmdbCredential());
+    setSettingsOpen(true);
+  };
+
+  const handleSaveTmdbKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    setTmdbCredentialOverride(tmdbKeyInput);
-    setSettingsOpen(false);
-    void queryClient.invalidateQueries({ queryKey: ['tmdb'] });
+    setTmdbKeyError(null);
+    setSavingTmdbKey(true);
+    try {
+      const saved = await saveTmdbApiKeySetting(tmdbKeyInput);
+      setTmdbCredentialOverride(saved.tmdb_api_key);
+      setSettingsOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['app-config'] }),
+        queryClient.invalidateQueries({ queryKey: ['tmdb'] }),
+        queryClient.invalidateQueries({ queryKey: ['tmdb-detail'] }),
+        queryClient.invalidateQueries({ queryKey: ['tmdb-logo'] }),
+        queryClient.invalidateQueries({ queryKey: ['tmdb-season'] }),
+        queryClient.invalidateQueries({ queryKey: ['catalog-discover'] }),
+        queryClient.invalidateQueries({ queryKey: ['browse-tmdb'] }),
+        queryClient.invalidateQueries({ queryKey: ['search-modal-trending'] }),
+      ]);
+    } catch (err) {
+      setTmdbKeyError(
+        err instanceof Error ? err.message : 'Gagal menyimpan TMDB API Key ke database D1.'
+      );
+    } finally {
+      setSavingTmdbKey(false);
+    }
   };
 
   if (authQuery.isLoading) {
@@ -172,10 +212,11 @@ export function AdminPage() {
 
   const posts = postsQuery.data?.items ?? [];
   const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled);
+  const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
 
   return (
     <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-16 sm:px-6">
-      {!isTmdbConfigured() ? (
+      {!tmdbConfigured ? (
         <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border-amber-500/25 p-4 glass-panel sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
             <div className="mt-0.5 rounded-xl bg-amber-500/15 p-2 text-amber-300">
@@ -186,13 +227,12 @@ export function AdminPage() {
                 Mode Katalog Fallback Aktif (TMDB API Key belum diatur)
               </p>
               <p className="text-xs text-zinc-400">
-                Setel <code className="text-zinc-200">VITE_TMDB_API_KEY</code> di{' '}
-                <code className="text-zinc-200">.env</code> atau atur melalui tombol di samping
-                untuk mengaktifkan pencarian & metadata TMDB Auto-Fill secara langsung.
+                Atur TMDB API Key melalui tombol di samping untuk menyimpannya secara global di
+                database Cloudflare D1 agar aktif di semua perangkat dan browser pengunjung.
               </p>
             </div>
           </div>
-          <Button type="button" variant="glass" size="sm" onClick={() => setSettingsOpen(true)}>
+          <Button type="button" variant="glass" size="sm" onClick={openSettingsModal}>
             <KeyRound className="size-3.5 text-amber-300" />
             Atur TMDB Key
           </Button>
@@ -216,9 +256,9 @@ export function AdminPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="glass" size="sm" onClick={() => setSettingsOpen(true)}>
+          <Button type="button" variant="glass" size="sm" onClick={openSettingsModal}>
             <KeyRound className="size-4 text-amber-300" />
-            {isTmdbConfigured() ? 'TMDB Key' : 'Set TMDB Key'}
+            {tmdbConfigured ? 'TMDB Key' : 'Set TMDB Key'}
           </Button>
           <Button
             type="button"
@@ -377,27 +417,39 @@ export function AdminPage() {
         }}
       />
 
-      {/* TMDB Key Runtime Override Modal */}
+      {/* TMDB Key Global D1 Settings Modal */}
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Konfigurasi TMDB API Key</DialogTitle>
             <DialogDescription>
-              Mendukung TMDB API Key v3 maupun Read Access Token v4. Disimpan lokal di browser Anda
-              (atau atur permanen lewat <code className="text-zinc-200">VITE_TMDB_API_KEY</code>).
+              Mendukung TMDB API Key v3 maupun Read Access Token v4. Disimpan terpusat di database
+              Cloudflare D1 agar langsung aktif di semua perangkat dan browser pengunjung.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveTmdbKey} className="space-y-4">
+            {tmdbKeyError ? (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200">
+                {tmdbKeyError}
+              </div>
+            ) : null}
             <Input
               value={tmdbKeyInput}
               onChange={(e) => setTmdbKeyInput(e.target.value)}
               placeholder="Masukkan API Key v3 atau Bearer Token v4..."
             />
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setSettingsOpen(false)}>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={savingTmdbKey}
+                onClick={() => setSettingsOpen(false)}
+              >
                 Batal
               </Button>
-              <Button type="submit">Simpan</Button>
+              <Button type="submit" disabled={savingTmdbKey}>
+                {savingTmdbKey ? 'Menyimpan...' : 'Simpan'}
+              </Button>
             </div>
           </form>
         </DialogContent>

@@ -121,3 +121,7 @@ export interface CapabilitiesResponse {
   s3Enabled: boolean;
   dbConfigured: boolean;
 }
+
+export interface AppConfigResponse {
+  tmdb_api_key: string;
+}

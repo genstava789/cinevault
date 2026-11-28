@@ -189,4 +189,101 @@ describe('Hono Worker API Integration', () => {
     );
     expect(uploadRes.status).toBe(501);
   });
+
+  it('returns fallback TMDB_API_KEY from /api/config and /api/settings/tmdb with cache headers', async () => {
+    const envWithFallback: Env = {
+      ...baseEnv,
+      TMDB_API_KEY: 'env-fallback-tmdb-key',
+    };
+
+    const configRes = await app.request('/api/config', {}, envWithFallback);
+    expect(configRes.status).toBe(200);
+    expect(configRes.headers.get('Cache-Control')).toContain('public');
+    expect(await configRes.json()).toEqual({ tmdb_api_key: 'env-fallback-tmdb-key' });
+
+    const aliasRes = await app.request('/api/settings/tmdb', {}, envWithFallback);
+    expect(aliasRes.status).toBe(200);
+    expect(await aliasRes.json()).toEqual({ tmdb_api_key: 'env-fallback-tmdb-key' });
+  });
+
+  it('blocks unauthenticated PUT /api/settings and persists tmdb_api_key in D1 when authenticated', async () => {
+    const settingsStore = new Map<string, { value: string; updated_at: string }>();
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async first<T>() {
+            if (sql.includes("key = 'tmdb_api_key'")) {
+              const row = settingsStore.get('tmdb_api_key');
+              return (row ? { value: row.value } : null) as T | null;
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes('INSERT INTO settings')) {
+              settingsStore.set('tmdb_api_key', {
+                value: String(bound[0] ?? ''),
+                updated_at: String(bound[1] ?? ''),
+              });
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const dbEnv: Env = {
+      ...baseEnv,
+      DB: mockDb,
+      TMDB_API_KEY: 'env-fallback-tmdb-key',
+    };
+
+    const unauthPut = await app.request(
+      '/api/settings',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tmdb_api_key: 'unauthorized-key' }),
+      },
+      dbEnv
+    );
+    expect(unauthPut.status).toBe(401);
+
+    const loginRes = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'demo-admin-password' }),
+      },
+      dbEnv
+    );
+    const { token } = (await loginRes.json()) as { token: string };
+
+    const putRes = await app.request(
+      '/api/settings',
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ tmdb_api_key: 'd1-synced-tmdb-key' }),
+      },
+      dbEnv
+    );
+    expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as { ok: boolean; tmdb_api_key: string };
+    expect(putJson.ok).toBe(true);
+    expect(putJson.tmdb_api_key).toBe('d1-synced-tmdb-key');
+
+    const configAfterSave = await app.request('/api/config', {}, dbEnv);
+    expect(configAfterSave.status).toBe(200);
+    expect(await configAfterSave.json()).toEqual({ tmdb_api_key: 'd1-synced-tmdb-key' });
+  });
 });

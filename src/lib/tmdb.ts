@@ -1,3 +1,4 @@
+import { fetchPublicConfig } from '@/lib/api';
 import { FALLBACK_TOP_RATED, FALLBACK_TRENDING, getFallbackDetail } from '@/lib/fallbackData';
 import type {
   CastMember,
@@ -45,7 +46,46 @@ const TMDB_GENRE_MAP: Record<number, string> = {
   10768: 'War & Politics',
 };
 
+let remoteTmdbKey: string | null = null;
+let inFlightConfigPromise: Promise<string> | null = null;
+
+function clearTmdbResponseCache(): void {
+  if (typeof window === 'undefined') return;
+  for (let i = window.localStorage.length - 1; i >= 0; i--) {
+    const k = window.localStorage.key(i);
+    if (k?.startsWith(CACHE_PREFIX)) {
+      window.localStorage.removeItem(k);
+    }
+  }
+}
+
+export async function hydrateRemoteTmdbConfig(forceRefresh = false): Promise<string> {
+  if (!forceRefresh && remoteTmdbKey !== null) {
+    return remoteTmdbKey;
+  }
+  if (!forceRefresh && inFlightConfigPromise) {
+    return inFlightConfigPromise;
+  }
+
+  inFlightConfigPromise = (async () => {
+    const config = await fetchPublicConfig({ bypassCache: forceRefresh });
+    const nextKey = config.tmdb_api_key.trim();
+    if (remoteTmdbKey !== null && remoteTmdbKey !== nextKey) {
+      clearTmdbResponseCache();
+    }
+    remoteTmdbKey = nextKey;
+    return nextKey;
+  })().finally(() => {
+    inFlightConfigPromise = null;
+  });
+
+  return inFlightConfigPromise;
+}
+
 export function getTmdbCredential(): string {
+  if (remoteTmdbKey) {
+    return remoteTmdbKey;
+  }
   if (typeof window !== 'undefined') {
     const local = window.localStorage.getItem(STORAGE_KEY_OVERRIDE)?.trim();
     if (local) return local;
@@ -54,19 +94,15 @@ export function getTmdbCredential(): string {
 }
 
 export function setTmdbCredentialOverride(key: string): void {
-  if (typeof window === 'undefined') return;
   const trimmed = key.trim();
+  remoteTmdbKey = trimmed;
+  if (typeof window === 'undefined') return;
   if (trimmed) {
     window.localStorage.setItem(STORAGE_KEY_OVERRIDE, trimmed);
   } else {
     window.localStorage.removeItem(STORAGE_KEY_OVERRIDE);
   }
-  for (let i = window.localStorage.length - 1; i >= 0; i--) {
-    const k = window.localStorage.key(i);
-    if (k?.startsWith(CACHE_PREFIX)) {
-      window.localStorage.removeItem(k);
-    }
-  }
+  clearTmdbResponseCache();
 }
 
 export function isTmdbConfigured(): boolean {
@@ -133,6 +169,10 @@ async function tmdbFetch<T>(
   params: Record<string, string | number> = {},
   ttlMs = 15 * 60 * 1000
 ): Promise<T> {
+  if (typeof window !== 'undefined' && remoteTmdbKey === null) {
+    await hydrateRemoteTmdbConfig();
+  }
+
   const cred = getTmdbCredential();
   if (!cred || cred === 'your_tmdb_api_key_or_read_access_token') {
     throw new Error('TMDB_KEY_MISSING');

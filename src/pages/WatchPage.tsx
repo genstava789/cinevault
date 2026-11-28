@@ -14,8 +14,8 @@ import {
   Tv,
   Users,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { DetailSkeleton } from '@/components/DetailSkeleton';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MediaCarousel } from '@/components/MediaCarousel';
@@ -39,8 +39,49 @@ interface DisplayEpisode {
 
 const EPISODES_PER_PAGE = 10;
 
+function formatIsoDuration(minutes: number | null | undefined): string {
+  if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) {
+    return 'PT0M0S';
+  }
+  const totalMinutes = Math.round(minutes);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours > 0) {
+    return `PT${hours}H${mins}M0S`;
+  }
+  return `PT${mins}M0S`;
+}
+
+function toHighResThumbnailUrl(url: string | null | undefined): string {
+  if (!url) return '';
+  return url.replace(
+    /^(https:\/\/image\.tmdb\.org\/t\/p\/)(?:w185|w342|w500)(\/.+)$/,
+    '$1original$2'
+  );
+}
+
+function toIsoUploadDate(
+  cmsPublishedAt?: string | null,
+  releaseDate?: string | null,
+  releaseYear?: string | null
+): string | null {
+  for (const candidate of [cmsPublishedAt, releaseDate]) {
+    if (candidate && candidate.trim()) {
+      const parsed = new Date(candidate.trim());
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+    }
+  }
+  if (releaseYear && /^\d{4}$/.test(releaseYear.trim())) {
+    return `${releaseYear.trim()}-01-01T00:00:00.000Z`;
+  }
+  return null;
+}
+
 export function WatchPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { mediaType: rawType, tmdbId: rawId } = useParams<{
     mediaType: string;
     tmdbId: string;
@@ -166,6 +207,72 @@ export function WatchPage() {
   }, [displayEpisodes, activeEpisodeKey]);
 
   const isInitialLoading = detailQuery.isLoading || cmsPostQuery.isLoading;
+  const displayTitle = cmsPost?.title || detail?.title || `TMDB #${tmdbId}`;
+  const displayPoster = cmsPost?.thumbnail_url || detail?.posterUrl || '';
+  const displayBackdrop = cmsPost?.backdrop_url || detail?.backdropUrl || displayPoster;
+  const displayRating = detail?.voteAverage ?? cmsPost?.vote_average ?? null;
+  const displayYear = detail?.releaseYear || cmsPost?.release_year || null;
+  const resolvedSeriesStatus = cmsPost?.series_status ?? detail?.seriesStatus ?? null;
+
+  const readyForSchema =
+    Number.isInteger(tmdbId) && tmdbId > 0 && !(isInitialLoading && !detail && !cmsPost);
+  const activeRuntimeMinutes =
+    mediaType === 'tv'
+      ? (activeEpisode?.runtimeMinutes ?? detail?.runtimeMinutes ?? null)
+      : (detail?.runtimeMinutes ?? null);
+  const schemaTitle = displayYear ? `${displayTitle} (${displayYear})` : displayTitle;
+  const schemaThumbnail = toHighResThumbnailUrl(displayBackdrop || displayPoster);
+  const schemaUploadDate = toIsoUploadDate(
+    cmsPost?.published_at,
+    detail?.releaseDate,
+    displayYear
+  );
+  const schemaDuration = formatIsoDuration(activeRuntimeMinutes);
+
+  useEffect(() => {
+    const existing = document.getElementById('video-schema');
+    if (!readyForSchema) {
+      existing?.remove();
+      return;
+    }
+
+    const currentUrl = `${window.location.origin}${location.pathname}${location.search}`;
+    const schemaPayload = {
+      '@context': 'https://schema.org',
+      '@type': 'VideoObject',
+      suportplataform: [
+        'https://schema.org/IOSPlatform',
+        'https://schema.org/AndroidPlatform',
+      ],
+      name: schemaTitle,
+      uploadDate: schemaUploadDate ?? new Date().toISOString(),
+      duration: schemaDuration,
+      thumbnailUrl: schemaThumbnail ? [schemaThumbnail] : [],
+      contentUrl: currentUrl,
+    };
+
+    let scriptEl = existing as HTMLScriptElement | null;
+    if (!scriptEl) {
+      scriptEl = document.createElement('script');
+      scriptEl.id = 'video-schema';
+      scriptEl.type = 'application/ld+json';
+      document.head.appendChild(scriptEl);
+    }
+    scriptEl.textContent = JSON.stringify(schemaPayload, null, 2);
+
+    return () => {
+      document.getElementById('video-schema')?.remove();
+    };
+  }, [
+    readyForSchema,
+    schemaTitle,
+    schemaUploadDate,
+    schemaDuration,
+    schemaThumbnail,
+    location.pathname,
+    location.search,
+  ]);
+
   if (isInitialLoading && !detail && !cmsPost) {
     return (
       <main className="relative flex-1 pb-12">
@@ -173,13 +280,6 @@ export function WatchPage() {
       </main>
     );
   }
-
-  const displayTitle = cmsPost?.title || detail?.title || `TMDB #${tmdbId}`;
-  const displayPoster = cmsPost?.thumbnail_url || detail?.posterUrl || '';
-  const displayBackdrop = cmsPost?.backdrop_url || detail?.backdropUrl || displayPoster;
-  const displayRating = detail?.voteAverage ?? cmsPost?.vote_average ?? null;
-  const displayYear = detail?.releaseYear || cmsPost?.release_year || null;
-  const resolvedSeriesStatus = cmsPost?.series_status ?? detail?.seriesStatus ?? null;
 
   const episodeVideoUrl = mediaType === 'tv' ? activeEpisode?.videoUrl || null : null;
   const hasCmsVideo = Boolean(episodeVideoUrl || cmsPost?.video_url);

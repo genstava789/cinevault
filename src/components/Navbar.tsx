@@ -31,7 +31,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { checkAdminSession, fetchCapabilities, loginAdmin, logoutAdmin } from '@/lib/api';
-import { isTmdbConfigured } from '@/lib/tmdb';
+import { hydrateRemoteTmdbConfig, isTmdbConfigured } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 
 export function Navbar() {
@@ -59,9 +59,15 @@ export function Navbar() {
     staleTime: 5 * 60_000,
   });
 
+  const configQuery = useQuery({
+    queryKey: ['app-config'],
+    queryFn: () => hydrateRemoteTmdbConfig(),
+    staleTime: 60_000,
+  });
+
   const isAuthenticated = authQuery.data === true;
   const dbReady = Boolean(capabilitiesQuery.data?.dbConfigured);
-  const tmdbReady = isTmdbConfigured();
+  const tmdbReady = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

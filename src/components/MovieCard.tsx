@@ -72,7 +72,7 @@ export function MovieCard({ item, className }: MovieCardProps) {
       <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5">
         <Link
           to={watchUrl}
-          className="line-clamp-1 text-sm font-semibold text-zinc-100 transition-colors group-hover:text-indigo-300"
+          className="line-clamp-2 min-h-[2.25rem] text-[13px] leading-tight font-semibold text-zinc-100 transition-colors group-hover:text-indigo-300 sm:text-sm"
           title={item.title}
         >
           {item.title}

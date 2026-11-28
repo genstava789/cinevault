@@ -156,7 +156,22 @@ async function syncPostEpisodes(
   return fetchEpisodesForPost(db, postId);
 }
 
-// ---------- Public Health & Capabilities ----------
+async function getResolvedTmdbApiKey(env: Env): Promise<string> {
+  if (env.DB) {
+    try {
+      const row = await env.DB.prepare(
+        "SELECT value FROM settings WHERE key = 'tmdb_api_key' LIMIT 1"
+      ).first<{ value: string | null }>();
+      const dbValue = row?.value?.trim();
+      if (dbValue) return dbValue;
+    } catch (err) {
+      console.error('Failed to read tmdb_api_key from D1 settings:', err);
+    }
+  }
+  return (env.TMDB_API_KEY || env.VITE_TMDB_API_KEY || '').trim();
+}
+
+// ---------- Public Health, Capabilities & Config ----------
 
 app.get('/api/health', (c) => {
   return c.json({
@@ -172,6 +187,22 @@ app.get('/api/capabilities', (c) => {
   return c.json({
     s3Enabled: isS3Configured(c.env),
     dbConfigured: Boolean(c.env.DB),
+  });
+});
+
+app.get('/api/config', async (c) => {
+  const tmdbApiKey = await getResolvedTmdbApiKey(c.env);
+  c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  return c.json({
+    tmdb_api_key: tmdbApiKey,
+  });
+});
+
+app.get('/api/settings/tmdb', async (c) => {
+  const tmdbApiKey = await getResolvedTmdbApiKey(c.env);
+  c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  return c.json({
+    tmdb_api_key: tmdbApiKey,
   });
 });
 
@@ -601,6 +632,67 @@ app.delete('/api/admin/posts/:id', async (c) => {
   }
 
   return c.json({ ok: true });
+});
+
+app.put('/api/settings', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const ok = await authenticateRequest(c);
+  if (!ok) {
+    return c.json({ error: 'Unauthorized. Silakan login sebagai admin.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawBody) {
+    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
+  }
+
+  let rawKey: unknown;
+  if ('tmdb_api_key' in rawBody) {
+    rawKey = rawBody.tmdb_api_key;
+  } else if (rawBody.key === 'tmdb_api_key') {
+    rawKey = rawBody.value;
+  } else {
+    return c.json({ error: 'Field tmdb_api_key wajib disertakan.' }, 400);
+  }
+
+  if (typeof rawKey !== 'string') {
+    return c.json({ error: 'tmdb_api_key harus berupa teks.' }, 400);
+  }
+
+  const tmdbApiKey = rawKey.trim();
+  if (tmdbApiKey.length > 1024) {
+    return c.json({ error: 'tmdb_api_key terlalu panjang (maksimal 1024 karakter).' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+
+  try {
+    await c.env.DB.prepare(
+      `INSERT INTO settings (key, value, updated_at)
+       VALUES ('tmdb_api_key', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`
+    )
+      .bind(tmdbApiKey, nowIso)
+      .run();
+
+    const activeKey = await getResolvedTmdbApiKey(c.env);
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ok: true,
+      tmdb_api_key: activeKey,
+      updated_at: nowIso,
+    });
+  } catch (err) {
+    console.error('PUT /api/settings error:', err);
+    return c.json({ error: 'Gagal menyimpan pengaturan ke database D1.' }, 500);
+  }
 });
 
 // ---------- Optional S3-Compatible Image Upload Endpoint ----------
