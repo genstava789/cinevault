@@ -4,6 +4,7 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  Images,
   Loader2,
   Plus,
   Search,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { MarkdownEditor } from '@/components/cms/MarkdownEditor';
+import { TmdbGalleryDialog } from '@/components/cms/TmdbGalleryDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -144,8 +146,13 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const [loadingSeasonEps, setLoadingSeasonEps] = useState(false);
 
   const [uploadingS3, setUploadingS3] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryInitialTab, setGalleryInitialTab] = useState<'posters' | 'backdrops'>('posters');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const parsedTmdbIdNum = Number.parseInt(tmdbId, 10);
+  const hasValidTmdbId = Number.isInteger(parsedTmdbIdNum) && parsedTmdbIdNum > 0;
 
   // Debounced 350ms instant TMDB Quick-Search when admin types >= 2 title chars
   useEffect(() => {
@@ -567,55 +574,117 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           />
         </div>
 
-        {/* REQUIRED: Thumbnail */}
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
-              <ImageIcon className="size-3.5 text-indigo-400" />
-              URL Gambar / Thumbnail <Badge variant="accent">Wajib</Badge>
-            </label>
-
-            {s3Enabled ? (
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25">
-                {uploadingS3 ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Upload className="size-3.5" />
-                )}
-                Unggah ke S3 Bucket
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/avif"
-                  className="hidden"
-                  onChange={handleS3Upload}
-                  disabled={uploadingS3}
-                />
+        {/* REQUIRED: Thumbnail & Optional Backdrop with TMDB Gallery Picker */}
+        <div className="space-y-3">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                <ImageIcon className="size-3.5 text-indigo-400" />
+                URL Gambar / Thumbnail <Badge variant="accent">Wajib</Badge>
               </label>
-            ) : (
-              <span className="text-[11px] text-zinc-500">
-                Mode Gratis: TMDB CDN / URL Eksternal
-              </span>
-            )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  disabled={!hasValidTmdbId}
+                  onClick={() => {
+                    setGalleryInitialTab('posters');
+                    setGalleryOpen(true);
+                  }}
+                  title={
+                    hasValidTmdbId
+                      ? 'Pilih poster atau backdrop langsung dari Galeri TMDB'
+                      : 'Isi TMDB ID terlebih dahulu untuk membuka Galeri TMDB'
+                  }
+                  className="h-7 px-2.5 text-xs"
+                >
+                  <Images className="size-3.5 text-indigo-400" />
+                  Galeri TMDB
+                </Button>
+
+                {s3Enabled ? (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25">
+                    {uploadingS3 ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="size-3.5" />
+                    )}
+                    Unggah ke S3 Bucket
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/avif"
+                      className="hidden"
+                      onChange={handleS3Upload}
+                      disabled={uploadingS3}
+                    />
+                  </label>
+                ) : (
+                  <span className="text-[11px] text-zinc-500">
+                    Mode Gratis: TMDB CDN / URL Eksternal
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {thumbnailUrl ? (
+                <img
+                  src={thumbnailUrl}
+                  alt="Preview"
+                  className="h-14 w-10 shrink-0 rounded-lg border border-white/15 object-cover"
+                />
+              ) : (
+                <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/15 text-zinc-600">
+                  <Film className="size-4" />
+                </div>
+              )}
+              <Input
+                value={thumbnailUrl}
+                onChange={(e) => setThumbnailUrl(e.target.value)}
+                placeholder="https://image.tmdb.org/t/p/w342/..."
+                required
+              />
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            {thumbnailUrl ? (
-              <img
-                src={thumbnailUrl}
-                alt="Preview"
-                className="h-14 w-10 shrink-0 rounded-lg border border-white/15 object-cover"
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-medium text-zinc-300">
+                URL Backdrop Lanskap <span className="text-zinc-500">(Hero & Player)</span>
+              </label>
+              {hasValidTmdbId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGalleryInitialTab('backdrops');
+                    setGalleryOpen(true);
+                  }}
+                  className="cursor-pointer text-[11px] font-medium text-indigo-300 transition-colors hover:text-indigo-200"
+                >
+                  Pilih Backdrop TMDB
+                </button>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-3">
+              {backdropUrl ? (
+                <img
+                  src={backdropUrl}
+                  alt="Preview Backdrop"
+                  className="h-10 w-18 shrink-0 rounded-lg border border-white/15 object-cover"
+                />
+              ) : (
+                <div className="flex h-10 w-18 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/15 text-zinc-600">
+                  <ImageIcon className="size-4" />
+                </div>
+              )}
+              <Input
+                value={backdropUrl}
+                onChange={(e) => setBackdropUrl(e.target.value)}
+                placeholder="https://image.tmdb.org/t/p/w1280/..."
               />
-            ) : (
-              <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/15 text-zinc-600">
-                <Film className="size-4" />
-              </div>
-            )}
-            <Input
-              value={thumbnailUrl}
-              onChange={(e) => setThumbnailUrl(e.target.value)}
-              placeholder="https://image.tmdb.org/t/p/w342/..."
-              required
-            />
+            </div>
           </div>
         </div>
 
@@ -884,6 +953,25 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </Button>
         </div>
       </form>
+
+      {hasValidTmdbId ? (
+        <TmdbGalleryDialog
+          open={galleryOpen}
+          onOpenChange={setGalleryOpen}
+          mediaType={mediaType}
+          tmdbId={parsedTmdbIdNum}
+          initialTab={galleryInitialTab}
+          selectedPosterUrl={thumbnailUrl}
+          selectedBackdropUrl={backdropUrl}
+          onSelectPoster={(url) => setThumbnailUrl(url)}
+          onSelectBackdrop={(url) => {
+            setBackdropUrl(url);
+            if (!thumbnailUrl.trim()) {
+              setThumbnailUrl(url);
+            }
+          }}
+        />
+      ) : null}
     </DialogContent>
   );
 }

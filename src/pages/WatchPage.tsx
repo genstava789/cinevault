@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { DetailSkeleton } from '@/components/DetailSkeleton';
+import { WatchDetailSkeleton } from '@/components/DetailSkeleton';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MediaCarousel } from '@/components/MediaCarousel';
 import { PosterImage } from '@/components/PosterImage';
@@ -338,11 +338,7 @@ export function WatchPage() {
   ]);
 
   if (isInitialLoading && !detail && !cmsPost) {
-    return (
-      <main className="relative flex-1 pb-12">
-        <DetailSkeleton />
-      </main>
-    );
+    return <WatchDetailSkeleton />;
   }
 
   return (

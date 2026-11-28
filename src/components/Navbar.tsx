@@ -112,7 +112,7 @@ export function Navbar() {
         <nav className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link
             to="/"
-            className="flex shrink-0 items-center font-sans text-xl tracking-tight select-none sm:text-2xl"
+            className="inline-flex h-6 shrink-0 items-center font-sans text-[20px] leading-[24px] tracking-tight select-none"
           >
             <span className="font-extrabold tracking-tight text-white">Levi</span>
             <span className="bg-linear-to-r from-indigo-400 via-violet-400 to-indigo-300 bg-clip-text font-semibold text-transparent">
@@ -276,7 +276,7 @@ export function Navbar() {
             className="fixed inset-y-0 right-0 z-50 flex w-80 max-w-[86vw] flex-col border-l border-white/10 bg-[#0b0d14] p-5 text-zinc-100 focus:outline-none"
           >
             <div className="mb-6 flex items-center justify-between border-b border-white/10 pb-4">
-              <DialogPrimitive.Title className="flex items-center font-sans text-xl tracking-tight select-none">
+              <DialogPrimitive.Title className="inline-flex h-6 items-center font-sans text-[20px] leading-[24px] tracking-tight select-none">
                 <span className="font-extrabold tracking-tight text-white">Levi</span>
                 <span className="bg-linear-to-r from-indigo-400 via-violet-400 to-indigo-300 bg-clip-text font-semibold text-transparent">
                   Stream

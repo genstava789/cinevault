@@ -126,3 +126,17 @@ export interface AppConfigResponse {
   tmdb_api_key: string;
   video_source_worker_url?: string;
 }
+
+export interface TmdbGalleryImage {
+  filePath: string;
+  previewUrl: string;
+  fullUrl: string;
+  width: number;
+  height: number;
+  language: string | null;
+}
+
+export interface TmdbMediaGallery {
+  posters: TmdbGalleryImage[];
+  backdrops: TmdbGalleryImage[];
+}

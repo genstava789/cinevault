@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router';
-import { DetailSkeleton, GridSkeleton } from '@/components/DetailSkeleton';
+import { GridSkeleton, WatchDetailSkeleton } from '@/components/DetailSkeleton';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { ScrollToTop } from '@/components/ScrollToTop';
@@ -62,7 +62,7 @@ export function App() {
               <Route
                 path="/watch/:mediaType/:tmdbId"
                 element={
-                  <Suspense fallback={<DetailSkeleton />}>
+                  <Suspense fallback={<WatchDetailSkeleton />}>
                     <WatchPage />
                   </Suspense>
                 }

@@ -6,6 +6,8 @@ import type {
   MediaDetail,
   MediaType,
   SeriesStatus,
+  TmdbGalleryImage,
+  TmdbMediaGallery,
   TmdbSeasonEpisode,
   TmdbSeasonSummary,
   TmdbVideo,
@@ -266,13 +268,51 @@ function mapTmdbItem(item: RawTmdbListItem, forcedType?: MediaType): MediaCardIt
   };
 }
 
+interface RawTmdbImageItem {
+  file_path: string;
+  iso_639_1: string | null;
+  width: number;
+  height: number;
+  vote_average?: number;
+}
+
 interface RawTmdbImagesResponse {
-  logos?: {
-    file_path: string;
-    iso_639_1: string | null;
-    width: number;
-    vote_average?: number;
-  }[];
+  logos?: RawTmdbImageItem[];
+  posters?: RawTmdbImageItem[];
+  backdrops?: RawTmdbImageItem[];
+}
+
+export async function fetchMediaImageGallery(
+  mediaType: MediaType,
+  tmdbId: number
+): Promise<TmdbMediaGallery> {
+  const res = await tmdbFetch<RawTmdbImagesResponse>(
+    `/${mediaType}/${tmdbId}/images`,
+    { include_image_language: 'en,id,null' },
+    24 * 60 * 60 * 1000
+  );
+
+  const mapPool = (
+    items: RawTmdbImageItem[] | undefined,
+    previewSize: 'w342' | 'w780',
+    fullSize: 'w780' | 'w1280'
+  ): TmdbGalleryImage[] =>
+    (items ?? [])
+      .filter((img) => Boolean(img.file_path))
+      .slice(0, 24)
+      .map((img) => ({
+        filePath: img.file_path,
+        previewUrl: getTmdbImageUrl(img.file_path, previewSize),
+        fullUrl: getTmdbImageUrl(img.file_path, fullSize),
+        width: img.width,
+        height: img.height,
+        language: img.iso_639_1,
+      }));
+
+  return {
+    posters: mapPool(res.posters, 'w342', 'w780'),
+    backdrops: mapPool(res.backdrops, 'w780', 'w1280'),
+  };
 }
 
 export async function fetchTmdbBackdropUrl(
