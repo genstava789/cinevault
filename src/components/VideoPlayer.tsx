@@ -1,9 +1,15 @@
 import Hls from 'hls.js';
+import type JASSUB from 'jassub';
 import { AlertCircle, ExternalLink, Play } from 'lucide-react';
 import Plyr from 'plyr';
 import 'plyr/dist/plyr.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PosterImage } from '@/components/PosterImage';
+import {
+  type ExtractedSubtitleTrack,
+  extractEmbeddedSubtitlesFromUrl,
+  formatSubtitleTrackLabel,
+} from '@/lib/subtitles';
 
 interface VideoPlayerProps {
   url: string;
@@ -63,7 +69,7 @@ function isHlsUrl(url: string): boolean {
 }
 
 function isDirectVideoUrl(url: string): boolean {
-  return /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(url);
+  return /\.(mp4|m4v|webm|ogg|mov|mkv)(\?.*)?$/i.test(url);
 }
 
 export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
@@ -101,6 +107,9 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
     let disposed = false;
     let plyr: Plyr | null = null;
     let hls: Hls | null = null;
+    let jassubInstance: JASSUB | null = null;
+    const blobUrls: string[] = [];
+    const abortController = new AbortController();
 
     const video = document.createElement('video');
     video.playsInline = true;
@@ -111,14 +120,80 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
     }
     host.replaceChildren(video);
 
-    const mountPlyr = (extraOptions?: Plyr.Options) => {
+    const destroyJassub = () => {
+      if (jassubInstance) {
+        const ref = jassubInstance;
+        jassubInstance = null;
+        void ref.destroy().catch(() => undefined);
+      }
+    };
+
+    const syncAssRenderer = async (tracks: ExtractedSubtitleTrack[]) => {
+      const assTracks = tracks.filter((t) => t.format === 'ass' && t.assContent);
+      if (assTracks.length === 0) return;
+
+      const textTrackList = video.textTracks;
+      let matchedAssTrack: ExtractedSubtitleTrack | null = null;
+
+      for (let i = 0; i < textTrackList.length; i++) {
+        const tt = textTrackList[i];
+        if (tt.mode === 'showing' || tt.mode === 'hidden') {
+          const found = assTracks.find((a) => a.label === tt.label);
+          if (found) {
+            matchedAssTrack = found;
+            // Suppress native text rendering when JASSUB renders styled ASS on canvas
+            tt.mode = 'hidden';
+            break;
+          }
+        }
+      }
+
+      const captionsActive =
+        (plyr as unknown as { captions?: { active?: boolean } }).captions?.active ?? false;
+      if (!matchedAssTrack || !matchedAssTrack.assContent || !captionsActive) {
+        destroyJassub();
+        return;
+      }
+
+      destroyJassub();
+      try {
+        const { default: JASSUBClass } = await import('jassub');
+        if (disposed) return;
+        jassubInstance = new JASSUBClass({
+          video,
+          subContent: matchedAssTrack.assContent,
+        });
+      } catch {
+        // Fallback silently to WebVTT cues if WebAssembly/Worker cannot start
+      }
+    };
+
+    const mountPlyr = (extraOptions?: Plyr.Options, extractedTracks: ExtractedSubtitleTrack[] = []) => {
       if (disposed) return;
+      const hasIndonesian = extractedTracks.some((t) => t.isIndonesian);
+
       plyr = new Plyr(video, {
         autoplay: true,
         ratio: '16:9',
         controls: BASE_PLYR_CONTROLS,
+        captions: {
+          active: hasIndonesian,
+          language: hasIndonesian ? 'id' : 'auto',
+          update: true,
+        },
         ...extraOptions,
       });
+
+      if (extractedTracks.some((t) => t.format === 'ass')) {
+        const handleCaptionChange = () => {
+          void syncAssRenderer(extractedTracks);
+        };
+        plyr.on('captionsenabled', handleCaptionChange);
+        plyr.on('captionsdisabled', handleCaptionChange);
+        plyr.on('languagechange', handleCaptionChange);
+        void syncAssRenderer(extractedTracks);
+      }
+
       void Promise.resolve(plyr.play()).catch(() => undefined);
     };
 
@@ -140,12 +215,56 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
 
     if (kind.type === 'html5') {
       video.addEventListener('error', handleVideoError);
-      video.src = url;
-      mountPlyr();
+
+      void (async () => {
+        // Inspect embedded softsub tracks via HTTP Range Request (with 4s timeout)
+        const timeoutId = window.setTimeout(() => abortController.abort(), 4000);
+        const extracted = await extractEmbeddedSubtitlesFromUrl(url, abortController.signal).catch(
+          () => [] as ExtractedSubtitleTrack[]
+        );
+        window.clearTimeout(timeoutId);
+        if (disposed) return;
+
+        let defaultAssigned = false;
+        for (const sub of extracted) {
+          const trackEl = document.createElement('track');
+          trackEl.kind = 'subtitles';
+          trackEl.label = sub.label;
+          trackEl.srclang = sub.srclang;
+          const blobUrl = URL.createObjectURL(new Blob([sub.vttContent], { type: 'text/vtt' }));
+          blobUrls.push(blobUrl);
+          trackEl.src = blobUrl;
+
+          if (sub.isIndonesian && !defaultAssigned) {
+            trackEl.default = true;
+            defaultAssigned = true;
+          }
+          video.appendChild(trackEl);
+        }
+
+        video.src = url;
+        mountPlyr(undefined, extracted);
+      })();
     } else if (Hls.isSupported()) {
       hls = new Hls({ enableWorker: true });
       hls.loadSource(url);
       hls.attachMedia(video);
+
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_evt, data) => {
+        if (disposed || !hls) return;
+        let indoTrackIdx = -1;
+        data.subtitleTracks.forEach((t, idx) => {
+          const meta = formatSubtitleTrackLabel(t.lang, t.name, idx);
+          t.name = meta.label;
+          if (meta.isIndonesian && indoTrackIdx === -1) {
+            indoTrackIdx = idx;
+          }
+        });
+        if (indoTrackIdx >= 0) {
+          hls.subtitleTrack = indoTrackIdx;
+          hls.subtitleDisplay = true;
+        }
+      });
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (disposed || !hls) return;
@@ -156,6 +275,19 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
         ).sort((a, b) => b - a);
 
         const activeHls = hls;
+        let indoHlsIdx = -1;
+        activeHls.subtitleTracks.forEach((t, idx) => {
+          const meta = formatSubtitleTrackLabel(t.lang, t.name, idx);
+          t.name = meta.label;
+          if (meta.isIndonesian && indoHlsIdx === -1) {
+            indoHlsIdx = idx;
+          }
+        });
+        if (indoHlsIdx >= 0) {
+          activeHls.subtitleTrack = indoHlsIdx;
+          activeHls.subtitleDisplay = true;
+        }
+
         const qualityOptions: Plyr.Options | undefined =
           heights.length > 0
             ? {
@@ -178,8 +310,19 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
                 i18n: {
                   qualityLabel: { 0: 'Auto' },
                 },
+                captions: {
+                  active: indoHlsIdx >= 0,
+                  language: indoHlsIdx >= 0 ? 'id' : 'auto',
+                  update: true,
+                },
               }
-            : undefined;
+            : {
+                captions: {
+                  active: indoHlsIdx >= 0,
+                  language: indoHlsIdx >= 0 ? 'id' : 'auto',
+                  update: true,
+                },
+              };
 
         mountPlyr(qualityOptions);
       });
@@ -203,10 +346,15 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
 
     return () => {
       disposed = true;
+      abortController.abort();
+      destroyJassub();
       video.removeEventListener('playing', handlePlaying);
       video.removeEventListener('error', handleVideoError);
       plyr?.destroy();
       hls?.destroy();
+      for (const blobUrl of blobUrls) {
+        URL.revokeObjectURL(blobUrl);
+      }
       video.pause();
       video.removeAttribute('src');
       video.load();

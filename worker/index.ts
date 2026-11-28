@@ -20,7 +20,7 @@ import type { Env, EpisodeRecord, MediaType, PostRecord } from './types';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 const POST_COLUMNS =
-  'id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average, markdown_content, is_featured, is_trending, status, published_at, updated_at';
+  'id, tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url, backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average, markdown_content, is_featured, is_trending, status, published_at, updated_at';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -121,7 +121,7 @@ async function ensureUniqueSlug(
 async function fetchEpisodesForPost(db: D1Database, postId: number): Promise<EpisodeRecord[]> {
   const res = await db
     .prepare(
-      `SELECT id, post_id, season_number, episode_number, title, video_url, created_at
+      `SELECT id, post_id, season_number, episode_number, title, video_url, video_servers, created_at
        FROM episodes
        WHERE post_id = ?
        ORDER BY season_number ASC, episode_number ASC`
@@ -149,10 +149,18 @@ async function syncPostEpisodes(
     statements.push(
       db
         .prepare(
-          `INSERT INTO episodes (post_id, season_number, episode_number, title, video_url, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`
+          `INSERT INTO episodes (post_id, season_number, episode_number, title, video_url, video_servers, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
         )
-        .bind(postId, ep.season_number, ep.episode_number, ep.title, ep.video_url, nowIso)
+        .bind(
+          postId,
+          ep.season_number,
+          ep.episode_number,
+          ep.title,
+          ep.video_url,
+          ep.video_servers,
+          nowIso
+        )
     );
   }
 
@@ -509,10 +517,10 @@ app.post('/api/admin/posts', async (c) => {
 
   const result = await c.env.DB.prepare(
     `INSERT INTO posts (
-      tmdb_id, media_type, title, slug, video_url, thumbnail_url,
+      tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url,
       backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average,
       markdown_content, is_featured, is_trending, status, published_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING *`
   )
     .bind(
@@ -521,6 +529,7 @@ app.post('/api/admin/posts', async (c) => {
       data.title,
       uniqueSlug,
       data.video_url,
+      data.video_servers,
       data.thumbnail_url,
       data.backdrop_url,
       data.quality_label,
@@ -577,6 +586,7 @@ app.put('/api/admin/posts/:id', async (c) => {
       title = ?,
       slug = ?,
       video_url = ?,
+      video_servers = ?,
       thumbnail_url = ?,
       backdrop_url = ?,
       quality_label = ?,
@@ -601,6 +611,7 @@ app.put('/api/admin/posts/:id', async (c) => {
       data.title,
       uniqueSlug,
       data.video_url,
+      data.video_servers,
       data.thumbnail_url,
       data.backdrop_url,
       data.quality_label,

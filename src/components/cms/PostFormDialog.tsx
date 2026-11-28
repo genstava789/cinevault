@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input';
 import {
   createAdminPost,
   fetchAdminPostEpisodes,
+  parseVideoServers,
   type SavePostInput,
   updateAdminPost,
   uploadThumbnailToBucket,
@@ -115,6 +116,9 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const [title, setTitle] = useState(editingPost?.title ?? '');
   const [slug] = useState(editingPost?.slug ?? '');
   const [videoUrl, setVideoUrl] = useState(editingPost?.video_url ?? '');
+  const [backupServers, setBackupServers] = useState<string[]>(() =>
+    parseVideoServers(editingPost?.video_servers)
+  );
   const [thumbnailUrl, setThumbnailUrl] = useState(editingPost?.thumbnail_url ?? '');
   const [backdropUrl, setBackdropUrl] = useState(editingPost?.backdrop_url ?? '');
   const [releaseType, setReleaseType] = useState<ReleaseType>(() =>
@@ -348,7 +352,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const handleUpdateEpisode = (
     seasonNum: number,
     epNum: number,
-    patch: Partial<Pick<EpisodeRecord, 'episode_number' | 'title' | 'video_url'>>
+    patch: Partial<Pick<EpisodeRecord, 'episode_number' | 'title' | 'video_url' | 'video_servers'>>
   ) => {
     setEpisodes((prev) =>
       prev.map((ep) =>
@@ -390,11 +394,18 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     }
 
     const filledEpisodes =
-      mediaType === 'tv' ? episodes.filter((ep) => ep.video_url.trim().length > 0) : [];
+      mediaType === 'tv'
+        ? episodes
+            .filter((ep) => ep.video_url.trim().length > 0)
+            .map((ep) => ({
+              ...ep,
+              video_servers: parseVideoServers(ep.video_servers),
+            }))
+        : [];
 
     const effectiveVideoUrl = videoUrl.trim() || filledEpisodes[0]?.video_url?.trim() || '';
     if (!effectiveVideoUrl) {
-      setError('URL Video wajib diisi (atau isi minimal 1 URL Episode untuk Serial TV).');
+      setError('URL Video Server 1 wajib diisi (atau isi minimal 1 URL Episode untuk Serial TV).');
       return;
     }
     if (!thumbnailUrl.trim()) {
@@ -406,12 +417,18 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
       ? new Date(publishedAtLocal).toISOString()
       : new Date().toISOString();
 
+    const cleanedBackupServers = backupServers
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+      .slice(0, 4);
+
     const payload: SavePostInput = {
       tmdb_id: parsedTmdbId,
       media_type: mediaType,
       title: title.trim() || `TMDB #${parsedTmdbId}`,
       slug: slug.trim() || undefined,
       video_url: effectiveVideoUrl,
+      video_servers: cleanedBackupServers,
       thumbnail_url: thumbnailUrl.trim(),
       backdrop_url: backdropUrl.trim() || null,
       release_type: releaseType,
@@ -560,19 +577,66 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </div>
         </div>
 
-        {/* REQUIRED: URL Video */}
-        <div>
-          <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-200">
-            <Video className="size-3.5 text-indigo-400" />
-            {mediaType === 'tv' ? 'URL Video Utama / Trailer Fallback' : 'URL Video'}{' '}
-            <Badge variant="accent">Wajib</Badge>
-          </label>
+        {/* REQUIRED: URL Video (Server 1) + Optional Backup Servers (Server 2-5) */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+              <Video className="size-3.5 text-indigo-400" />
+              {mediaType === 'tv' ? 'URL Video Utama (Server 1)' : 'URL Video — Server 1'}{' '}
+              <Badge variant="accent">Wajib</Badge>
+            </label>
+            {backupServers.length < 4 ? (
+              <Button
+                type="button"
+                variant="glass"
+                size="sm"
+                onClick={() => setBackupServers((prev) => [...prev, ''].slice(0, 4))}
+                className="h-7 px-2.5 text-xs"
+              >
+                <Plus className="size-3.5 text-indigo-400" />
+                Tambah Server Cadangan
+              </Button>
+            ) : null}
+          </div>
+
           <Input
             value={videoUrl}
             onChange={(e) => setVideoUrl(e.target.value)}
-            placeholder="https://www.youtube.com/watch?v=... atau https://cdn.example.com/video.mp4 / .m3u8"
+            placeholder="https://cdn.example.com/movie.mp4 atau .m3u8"
             required={mediaType !== 'tv' || episodes.every((e) => !e.video_url.trim())}
           />
+
+          {backupServers.length > 0 ? (
+            <div className="space-y-2 rounded-xl border border-white/10 bg-white/3 p-3">
+              {backupServers.map((serverUrl, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <span className="w-16 shrink-0 text-[11px] font-medium text-zinc-400">
+                    Server {idx + 2}
+                  </span>
+                  <Input
+                    value={serverUrl}
+                    onChange={(e) => {
+                      const next = [...backupServers];
+                      next[idx] = e.target.value;
+                      setBackupServers(next);
+                    }}
+                    placeholder={`URL Server ${idx + 2} (opsional: .mp4 / .m3u8)`}
+                    className="h-8 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBackupServers((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
+                    }
+                    aria-label={`Hapus Server ${idx + 2}`}
+                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         {/* REQUIRED: Thumbnail & Optional Backdrop with TMDB Gallery Picker */}
@@ -873,54 +937,110 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                 atau &ldquo;+ Episode&rdquo;.
               </p>
             ) : (
-              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                {activeSeasonEpisodes.map((ep) => (
-                  <div
-                    key={`${ep.season_number}-${ep.episode_number}`}
-                    className="grid grid-cols-12 items-center gap-2 rounded-xl border border-white/10 bg-black/30 p-2"
-                  >
-                    <Input
-                      type="number"
-                      min={1}
-                      value={ep.episode_number}
-                      onChange={(e) =>
-                        handleUpdateEpisode(ep.season_number, ep.episode_number, {
-                          episode_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
-                        })
-                      }
-                      aria-label="Nomor episode"
-                      className="col-span-2 h-8 px-2 text-center text-xs"
-                    />
-                    <Input
-                      value={ep.title || ''}
-                      onChange={(e) =>
-                        handleUpdateEpisode(ep.season_number, ep.episode_number, {
-                          title: e.target.value,
-                        })
-                      }
-                      placeholder={`Episode ${ep.episode_number}`}
-                      className="col-span-4 h-8 px-2 text-xs"
-                    />
-                    <Input
-                      value={ep.video_url}
-                      onChange={(e) =>
-                        handleUpdateEpisode(ep.season_number, ep.episode_number, {
-                          video_url: e.target.value,
-                        })
-                      }
-                      placeholder="URL video episode (.mp4 / .m3u8 / YT)..."
-                      className="col-span-5 h-8 px-2 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveEpisode(ep.season_number, ep.episode_number)}
-                      aria-label={`Hapus episode ${ep.episode_number}`}
-                      className="col-span-1 flex h-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+              <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
+                {activeSeasonEpisodes.map((ep) => {
+                  const epServers = parseVideoServers(ep.video_servers);
+                  return (
+                    <div
+                      key={`${ep.season_number}-${ep.episode_number}`}
+                      className="space-y-2 rounded-xl border border-white/10 bg-black/30 p-2.5"
                     >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="grid grid-cols-12 items-center gap-2">
+                        <Input
+                          type="number"
+                          min={1}
+                          value={ep.episode_number}
+                          onChange={(e) =>
+                            handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                              episode_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
+                            })
+                          }
+                          aria-label="Nomor episode"
+                          className="col-span-2 h-8 px-2 text-center text-xs"
+                        />
+                        <Input
+                          value={ep.title || ''}
+                          onChange={(e) =>
+                            handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                              title: e.target.value,
+                            })
+                          }
+                          placeholder={`Episode ${ep.episode_number}`}
+                          className="col-span-4 h-8 px-2 text-xs"
+                        />
+                        <Input
+                          value={ep.video_url}
+                          onChange={(e) =>
+                            handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                              video_url: e.target.value,
+                            })
+                          }
+                          placeholder="URL Server 1 (.mp4 / .m3u8)..."
+                          className="col-span-5 h-8 px-2 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveEpisode(ep.season_number, ep.episode_number)}
+                          aria-label={`Hapus episode ${ep.episode_number}`}
+                          className="col-span-1 flex h-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+
+                      {epServers.length > 0 ? (
+                        <div className="space-y-1.5 border-t border-white/8 pt-2">
+                          {epServers.map((srvUrl, srvIdx) => (
+                            <div key={srvIdx} className="flex items-center gap-2">
+                              <span className="w-15 shrink-0 text-[10px] font-medium text-zinc-400">
+                                Server {srvIdx + 2}
+                              </span>
+                              <Input
+                                value={srvUrl}
+                                onChange={(e) => {
+                                  const next = [...epServers];
+                                  next[srvIdx] = e.target.value;
+                                  handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                                    video_servers: next,
+                                  });
+                                }}
+                                placeholder={`URL Server ${srvIdx + 2} (opsional)`}
+                                className="h-7 px-2 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                                    video_servers: epServers.filter((_, i) => i !== srvIdx),
+                                  })
+                                }
+                                aria-label={`Hapus Server ${srvIdx + 2}`}
+                                className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                              >
+                                <Trash2 className="size-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {epServers.length < 4 ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                              video_servers: [...epServers, ''],
+                            })
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-indigo-300 transition-colors hover:text-indigo-200"
+                        >
+                          <Plus className="size-3" />
+                          Tambah Server Cadangan ({epServers.length + 2}/5)
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>

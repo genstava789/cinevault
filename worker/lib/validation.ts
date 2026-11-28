@@ -9,6 +9,7 @@ export interface ValidatedEpisodeInput {
   episode_number: number;
   title: string | null;
   video_url: string;
+  video_servers: string | null;
 }
 
 export interface ValidatedPostPayload {
@@ -17,6 +18,7 @@ export interface ValidatedPostPayload {
   title: string;
   slug: string;
   video_url: string;
+  video_servers: string | null;
   thumbnail_url: string;
   backdrop_url: string | null;
   quality_label: string;
@@ -81,6 +83,44 @@ export function parseIsoTimestamp(raw: unknown): string {
   return new Date().toISOString();
 }
 
+export function validateBackupServers(
+  raw: unknown
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: null };
+  }
+
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return { ok: false, error: 'Format video_servers tidak valid.' };
+    }
+  }
+
+  if (!Array.isArray(list)) {
+    return { ok: false, error: 'video_servers harus berupa array URL.' };
+  }
+
+  const validUrls: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (!isSafeHttpUrl(trimmed)) {
+      return {
+        ok: false,
+        error: 'Setiap URL Server cadangan (Server 2–5) wajib berupa URL http/https yang valid.',
+      };
+    }
+    validUrls.push(trimmed);
+    if (validUrls.length >= 4) break;
+  }
+
+  return { ok: true, value: validUrls.length > 0 ? JSON.stringify(validUrls) : null };
+}
+
 export function validatePostPayload(
   body: Record<string, unknown>
 ): { ok: true; data: ValidatedPostPayload } | { ok: false; error: string } {
@@ -123,6 +163,13 @@ export function validatePostPayload(
         };
       }
       seenSlots.add(slot);
+      const epServers = validateBackupServers(epObj.video_servers);
+      if (!epServers.ok) {
+        return {
+          ok: false,
+          error: `Season ${seasonNum} Episode ${episodeNum}: ${epServers.error}`,
+        };
+      }
       const epTitle =
         typeof epObj.title === 'string' && epObj.title.trim()
           ? epObj.title.trim().slice(0, 200)
@@ -132,6 +179,7 @@ export function validatePostPayload(
         episode_number: episodeNum,
         title: epTitle,
         video_url: epObj.video_url.trim(),
+        video_servers: epServers.value,
       });
     }
   }
@@ -149,6 +197,11 @@ export function validatePostPayload(
       ok: false,
       error: 'URL Video wajib diisi dan harus berupa URL http/https yang valid.',
     };
+  }
+
+  const postServers = validateBackupServers(body.video_servers);
+  if (!postServers.ok) {
+    return { ok: false, error: postServers.error };
   }
 
   // Required thumbnail_url
@@ -241,6 +294,7 @@ export function validatePostPayload(
       title,
       slug,
       video_url: resolvedVideoUrl,
+      video_servers: postServers.value,
       thumbnail_url: body.thumbnail_url.trim(),
       backdrop_url: backdropUrl,
       quality_label: qualityLabel,

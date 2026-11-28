@@ -25,6 +25,25 @@ function getAuthHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+export function parseVideoServers(raw: unknown): string[] {
+  if (!raw) return [];
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      list = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((s) => s.trim())
+    .slice(0, 4);
+}
+
 export function postRecordToCard(post: PostRecord): MediaCardItem {
   return {
     id: `cms-${post.id}`,
@@ -45,6 +64,7 @@ export function postRecordToCard(post: PostRecord): MediaCardItem {
     isFeatured: Boolean(post.is_featured),
     isTrending: Boolean(post.is_trending),
     videoUrl: post.video_url,
+    videoServers: parseVideoServers(post.video_servers),
   };
 }
 
@@ -297,6 +317,7 @@ export interface SavePostInput {
   title: string;
   slug?: string;
   video_url: string;
+  video_servers?: string[];
   thumbnail_url: string;
   backdrop_url?: string | null;
   quality_label?: string | null;

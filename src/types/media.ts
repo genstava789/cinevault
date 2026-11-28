@@ -12,6 +12,7 @@ export interface EpisodeRecord {
   episode_number: number;
   title: string | null;
   video_url: string;
+  video_servers?: string | string[] | null;
   created_at?: string;
 }
 
@@ -22,6 +23,7 @@ export interface PostRecord {
   title: string;
   slug: string;
   video_url: string;
+  video_servers?: string | string[] | null;
   thumbnail_url: string;
   backdrop_url: string | null;
   quality_label: string | null;
@@ -62,6 +64,7 @@ export interface MediaCardItem {
   isFeatured?: boolean;
   isTrending?: boolean;
   videoUrl?: string;
+  videoServers?: string[];
 }
 
 export interface CastMember {

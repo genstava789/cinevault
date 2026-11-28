@@ -18,6 +18,9 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
+  optimizeDeps: {
+    exclude: ['jassub'],
+  },
   build: {
     sourcemap: false,
     chunkSizeWarningLimit: 700,

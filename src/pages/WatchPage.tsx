@@ -23,7 +23,7 @@ import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { VideoPlayer } from '@/components/VideoPlayer';
-import { fetchPostBySlugOrId, fetchPostByTmdb, fetchPublicConfig } from '@/lib/api';
+import { fetchPostBySlugOrId, fetchPostByTmdb, fetchPublicConfig, parseVideoServers } from '@/lib/api';
 import { fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
 import { cn, formatFullDateTime } from '@/lib/utils';
 import type { MediaType } from '@/types/media';
@@ -33,6 +33,7 @@ interface DisplayEpisode {
   episodeNumber: number;
   title: string;
   videoUrl: string | null;
+  videoServers: string[];
   stillUrl: string | null;
   runtimeMinutes: number | null;
 }
@@ -116,7 +117,7 @@ export function WatchPage() {
   const mediaType: MediaType = rawType === 'tv' ? 'tv' : 'movie';
   const tmdbId = Number.parseInt(rawId || '0', 10);
 
-  const [videoSourceMode, setVideoSourceMode] = useState<'cms' | 'trailer'>('cms');
+  const [selectedServerIndex, setSelectedServerIndex] = useState<number>(0);
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [activeEpisodeKey, setActiveEpisodeKey] = useState<string | null>(null);
   const [episodeViewMode, setEpisodeViewMode] = useState<'list' | 'grid'>('list');
@@ -202,6 +203,7 @@ export function WatchPage() {
           episodeNumber: ep.episode_number,
           title: ep.title || meta?.name || `Episode ${ep.episode_number}`,
           videoUrl: ep.video_url,
+          videoServers: parseVideoServers(ep.video_servers),
           stillUrl: meta?.stillUrl ?? null,
           runtimeMinutes: meta?.runtimeMinutes ?? null,
         };
@@ -213,6 +215,7 @@ export function WatchPage() {
       episodeNumber: ep.episodeNumber,
       title: ep.name,
       videoUrl: null,
+      videoServers: [],
       stillUrl: ep.stillUrl,
       runtimeMinutes: ep.runtimeMinutes,
     }));
@@ -244,15 +247,27 @@ export function WatchPage() {
   const displayYear = detail?.releaseYear || cmsPost?.release_year || null;
   const resolvedSeriesStatus = cmsPost?.series_status ?? detail?.seriesStatus ?? null;
 
-  const episodeVideoUrl = mediaType === 'tv' ? activeEpisode?.videoUrl || null : null;
-  const hasCmsVideo = Boolean(episodeVideoUrl || cmsPost?.video_url);
-  const hasTrailer = Boolean(detail?.trailerUrl);
-  const activeVideoUrl =
-    videoSourceMode === 'cms' && hasCmsVideo
-      ? episodeVideoUrl || cmsPost!.video_url
-      : hasTrailer
-        ? detail!.trailerUrl!
-        : episodeVideoUrl || cmsPost?.video_url || '';
+  const serverList = useMemo(() => {
+    if (!cmsPost) return [];
+    const rawUrls =
+      mediaType === 'tv' && activeEpisode?.videoUrl
+        ? [activeEpisode.videoUrl, ...activeEpisode.videoServers]
+        : [cmsPost.video_url, ...parseVideoServers(cmsPost.video_servers)];
+
+    return rawUrls
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter((u) => u.length > 0)
+      .slice(0, 5)
+      .map((u, idx) => ({
+        label: `Server ${idx + 1}`,
+        url: u,
+      }));
+  }, [cmsPost, mediaType, activeEpisode]);
+
+  const safeServerIndex = Math.min(selectedServerIndex, Math.max(0, serverList.length - 1));
+  const activeVideoUrl = cmsPost
+    ? (serverList[safeServerIndex]?.url ?? '')
+    : (detail?.trailerUrl ?? '');
 
   const readyForSchema =
     Number.isInteger(tmdbId) && tmdbId > 0 && !(isInitialLoading && !detail && !cmsPost);
@@ -363,30 +378,23 @@ export function WatchPage() {
             Kembali
           </Button>
 
-          {hasCmsVideo && hasTrailer ? (
-            <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#12131a] p-1">
-              <button
-                type="button"
-                onClick={() => setVideoSourceMode('cms')}
-                className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                  videoSourceMode === 'cms'
-                    ? 'bg-indigo-500 text-white'
-                    : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                Stream Utama
-              </button>
-              <button
-                type="button"
-                onClick={() => setVideoSourceMode('trailer')}
-                className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                  videoSourceMode === 'trailer'
-                    ? 'bg-indigo-500 text-white'
-                    : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                Trailer Resmi
-              </button>
+          {serverList.length > 0 ? (
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-[#12131a] p-1">
+              {serverList.map((srv, idx) => (
+                <button
+                  key={srv.label}
+                  type="button"
+                  onClick={() => setSelectedServerIndex(idx)}
+                  className={cn(
+                    'cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                    safeServerIndex === idx
+                      ? 'bg-indigo-500 text-white'
+                      : 'text-zinc-300 hover:text-white'
+                  )}
+                >
+                  {srv.label}
+                </button>
+              ))}
             </div>
           ) : null}
         </div>
@@ -443,6 +451,7 @@ export function WatchPage() {
                   onChange={(e) => {
                     setSelectedSeason(Number.parseInt(e.target.value, 10));
                     setActiveEpisodeKey(null);
+                    setSelectedServerIndex(0);
                     setEpisodePage(1);
                   }}
                   className="h-9 cursor-pointer rounded-xl border border-white/12 bg-[#0b0d14] px-3 text-xs font-medium text-zinc-100 focus:border-indigo-400/60 focus:outline-none sm:text-sm"
@@ -511,7 +520,7 @@ export function WatchPage() {
                       disabled={!ep.videoUrl}
                       onClick={() => {
                         setActiveEpisodeKey(key);
-                        setVideoSourceMode('cms');
+                        setSelectedServerIndex(0);
                       }}
                       title={ep.title}
                       className={cn(
@@ -545,7 +554,7 @@ export function WatchPage() {
                       disabled={!ep.videoUrl}
                       onClick={() => {
                         setActiveEpisodeKey(key);
-                        setVideoSourceMode('cms');
+                        setSelectedServerIndex(0);
                       }}
                       className={cn(
                         'group flex items-center gap-3 rounded-xl border p-2.5 text-left transition-colors',

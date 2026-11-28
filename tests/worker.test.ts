@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { assToWebVtt, formatSubtitleTrackLabel, srtToWebVtt } from '../src/lib/subtitles';
 import videoSourceWorker from '../video-source-worker/src/index';
 import app from '../worker/index';
 import { hashPasswordPBKDF2, signJwt, verifyAdminPassword, verifyJwt } from '../worker/lib/crypto';
@@ -502,5 +503,87 @@ describe('Hono Worker API Integration', () => {
     expect(tvParsed.contentUrl).toBe(
       'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&ep=2'
     );
+  });
+});
+
+describe('Multi-Server Validation & Embedded Subtitle Helpers', () => {
+  it('validates optional Server 2-5 backup URLs on posts and TV episodes', () => {
+    const res = validatePostPayload({
+      tmdb_id: 299534,
+      media_type: 'movie',
+      title: 'Avengers: Endgame',
+      video_url: 'https://cdn1.example.com/endgame.mp4',
+      video_servers: [
+        'https://cdn2.example.com/endgame.mp4',
+        'https://cdn3.example.com/endgame.m3u8',
+      ],
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      resolution: '1080p',
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.video_servers).toBe(
+        JSON.stringify([
+          'https://cdn2.example.com/endgame.mp4',
+          'https://cdn3.example.com/endgame.m3u8',
+        ])
+      );
+    }
+
+    const badBackup = validatePostPayload({
+      tmdb_id: 299534,
+      media_type: 'movie',
+      video_url: 'https://cdn1.example.com/endgame.mp4',
+      video_servers: ['javascript:alert(1)'],
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      resolution: '1080p',
+    });
+    expect(badBackup.ok).toBe(false);
+  });
+
+  it('normalizes subtitle labels with Indonesian auto-default and sequential Track fallback', () => {
+    expect(formatSubtitleTrackLabel('ind', null, 0)).toEqual({
+      label: 'Indonesia',
+      srclang: 'id',
+      isIndonesian: true,
+    });
+    expect(formatSubtitleTrackLabel('id', 'Bahasa Indonesia', 1)).toEqual({
+      label: 'Indonesia',
+      srclang: 'id',
+      isIndonesian: true,
+    });
+    expect(formatSubtitleTrackLabel('eng', null, 1)).toEqual({
+      label: 'English',
+      srclang: 'en',
+      isIndonesian: false,
+    });
+    expect(formatSubtitleTrackLabel('und', null, 0)).toEqual({
+      label: 'Track 1',
+      srclang: 'und',
+      isIndonesian: false,
+    });
+    expect(formatSubtitleTrackLabel('', '', 2)).toEqual({
+      label: 'Track 3',
+      srclang: 'und',
+      isIndonesian: false,
+    });
+  });
+
+  it('converts SRT and ASS dialogue subtitles cleanly to WebVTT', () => {
+    const srt = '1\n00:00:01,500 --> 00:00:04,250\nHalo dunia!\n';
+    const vttFromSrt = srtToWebVtt(srt);
+    expect(vttFromSrt).toContain('WEBVTT');
+    expect(vttFromSrt).toContain('00:00:01.500 --> 00:00:04.250');
+    expect(vttFromSrt).toContain('Halo dunia!');
+
+    const ass = `[Script Info]
+Title: Test
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\NBaris kedua`;
+    const vttFromAss = assToWebVtt(ass);
+    expect(vttFromAss).toContain('WEBVTT');
+    expect(vttFromAss).toContain('00:00:02.000 --> 00:00:05.500');
+    expect(vttFromAss).toContain('Selamat datang!\nBaris kedua');
   });
 });
