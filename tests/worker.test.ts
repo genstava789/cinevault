@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import videoSourceWorker from '../video-source-worker/src/index';
 import app from '../worker/index';
 import { hashPasswordPBKDF2, signJwt, verifyAdminPassword, verifyJwt } from '../worker/lib/crypto';
 import { checkRateLimit } from '../worker/lib/rateLimit';
@@ -190,23 +191,27 @@ describe('Hono Worker API Integration', () => {
     expect(uploadRes.status).toBe(501);
   });
 
-  it('returns fallback TMDB_API_KEY from /api/config and /api/settings/tmdb with cache headers', async () => {
+  it('returns fallback TMDB_API_KEY and VIDEO_SOURCE_WORKER_URL from /api/config', async () => {
     const envWithFallback: Env = {
       ...baseEnv,
       TMDB_API_KEY: 'env-fallback-tmdb-key',
+      VIDEO_SOURCE_WORKER_URL: 'https://levistream-source.storage03.workers.dev/',
     };
 
     const configRes = await app.request('/api/config', {}, envWithFallback);
     expect(configRes.status).toBe(200);
     expect(configRes.headers.get('Cache-Control')).toContain('public');
-    expect(await configRes.json()).toEqual({ tmdb_api_key: 'env-fallback-tmdb-key' });
+    expect(await configRes.json()).toEqual({
+      tmdb_api_key: 'env-fallback-tmdb-key',
+      video_source_worker_url: 'https://levistream-source.storage03.workers.dev',
+    });
 
     const aliasRes = await app.request('/api/settings/tmdb', {}, envWithFallback);
     expect(aliasRes.status).toBe(200);
     expect(await aliasRes.json()).toEqual({ tmdb_api_key: 'env-fallback-tmdb-key' });
   });
 
-  it('blocks unauthenticated PUT /api/settings and persists tmdb_api_key in D1 when authenticated', async () => {
+  it('blocks unauthenticated PUT /api/settings and persists settings in D1 when authenticated', async () => {
     const settingsStore = new Map<string, { value: string; updated_at: string }>();
     const mockDb = {
       prepare(sql: string) {
@@ -217,23 +222,26 @@ describe('Hono Worker API Integration', () => {
             return this;
           },
           async first<T>() {
-            if (sql.includes("key = 'tmdb_api_key'")) {
-              const row = settingsStore.get('tmdb_api_key');
+            if (sql.includes('FROM settings')) {
+              const row = settingsStore.get(String(bound[0] ?? ''));
               return (row ? { value: row.value } : null) as T | null;
             }
             return null;
           },
           async run() {
             if (sql.includes('INSERT INTO settings')) {
-              settingsStore.set('tmdb_api_key', {
-                value: String(bound[0] ?? ''),
-                updated_at: String(bound[1] ?? ''),
+              settingsStore.set(String(bound[0] ?? ''), {
+                value: String(bound[1] ?? ''),
+                updated_at: String(bound[2] ?? ''),
               });
               return { success: true, meta: { changes: 1 } };
             }
             return { success: true, meta: { changes: 0 } };
           },
         };
+      },
+      async batch(stmts: { run: () => Promise<unknown> }[]) {
+        return Promise.all(stmts.map((s) => s.run()));
       },
     } as unknown as D1Database;
 
@@ -273,21 +281,32 @@ describe('Hono Worker API Integration', () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ tmdb_api_key: 'd1-synced-tmdb-key' }),
+        body: JSON.stringify({
+          tmdb_api_key: 'd1-synced-tmdb-key',
+          video_source_worker_url: 'https://custom-source.workers.dev/',
+        }),
       },
       dbEnv
     );
     expect(putRes.status).toBe(200);
-    const putJson = (await putRes.json()) as { ok: boolean; tmdb_api_key: string };
+    const putJson = (await putRes.json()) as {
+      ok: boolean;
+      tmdb_api_key: string;
+      video_source_worker_url: string;
+    };
     expect(putJson.ok).toBe(true);
     expect(putJson.tmdb_api_key).toBe('d1-synced-tmdb-key');
+    expect(putJson.video_source_worker_url).toBe('https://custom-source.workers.dev');
 
     const configAfterSave = await app.request('/api/config', {}, dbEnv);
     expect(configAfterSave.status).toBe(200);
-    expect(await configAfterSave.json()).toEqual({ tmdb_api_key: 'd1-synced-tmdb-key' });
+    expect(await configAfterSave.json()).toEqual({
+      tmdb_api_key: 'd1-synced-tmdb-key',
+      video_source_worker_url: 'https://custom-source.workers.dev',
+    });
   });
 
-  it('injects pretty-printed VideoObject JSON-LD into body with active watch page contentUrl', async () => {
+  it('injects clean VideoObject JSON-LD (no <video> tag) pointing contentUrl to video-source-worker', async () => {
     const mockDb = {
       prepare(sql: string) {
         return {
@@ -340,6 +359,7 @@ describe('Hono Worker API Integration', () => {
       ...baseEnv,
       DB: mockDb,
       ASSETS: mockAssets,
+      VIDEO_SOURCE_WORKER_URL: 'https://levistream-source.storage03.workers.dev',
     };
 
     const watchUrl = 'https://cinevault.example.com/watch/movie/1034541?post=terrifier-3';
@@ -350,7 +370,8 @@ describe('Hono Worker API Integration', () => {
     const bodySection = html.match(/<body>([\s\S]*?)<\/body>/)?.[1] ?? '';
     expect(headSection).not.toContain('id="video-schema"');
     expect(bodySection).toContain('<script type="application/ld+json" id="video-schema">\n{');
-    expect(bodySection).toContain('\n  "@context": "https://schema.org",');
+    expect(html).not.toContain('<video');
+    expect(html).not.toContain('cms-video-source');
 
     const match = bodySection.match(
       /<script type="application\/ld\+json" id="video-schema">([\s\S]*?)<\/script>/
@@ -359,53 +380,47 @@ describe('Hono Worker API Integration', () => {
     const parsed = JSON.parse(match![1]) as Record<string, unknown>;
     expect(parsed['@context']).toBe('https://schema.org');
     expect(parsed['@type']).toBe('VideoObject');
-    expect(parsed.suportplataform).toEqual([
-      'https://schema.org/IOSPlatform',
-      'https://schema.org/AndroidPlatform',
-    ]);
     expect(parsed.name).toBe('Terrifier 3 (2024)');
-    expect(parsed.uploadDate).toBe('2026-11-28T08:00:00.000Z');
-    expect(parsed.thumbnailUrl).toEqual(['https://image.tmdb.org/t/p/w1280/backdrop.jpg']);
-    expect(parsed.contentUrl).toBe(watchUrl);
-    expect(bodySection).toContain(
-      '<video id="cms-video-source" preload="none" poster="https://image.tmdb.org/t/p/w1280/backdrop.jpg" hidden>'
-    );
-    expect(bodySection).toContain(
-      '<source src="https://huggingface.co/buckets/nexus49rd/cloud/resolve/Terrifier.3.2024.1080p.BluRay.x264.AAC5.1.mp4" type="video/mp4" />'
+    expect(parsed.contentUrl).toBe(
+      'https://levistream-source.storage03.workers.dev/v/movie/1034541?post=terrifier-3'
     );
   });
 
-  it('injects hidden <video> & <source> for TV episodes based on ?season & ?ep query params', async () => {
+  it('serves standalone HTML <video> & <source> from video-source-worker for Movie and TV episodes', async () => {
     const mockDb = {
       prepare(sql: string) {
+        let bound: unknown[] = [];
         return {
-          bind() {
+          bind(...args: unknown[]) {
+            bound = args;
             return this;
           },
           async first<T>() {
             if (sql.includes('FROM posts')) {
+              const isTv =
+                sql.includes('media_type = ?') ? bound[1] === 'tv' : bound[0] === 'arcane';
+              if (isTv) {
+                return {
+                  id: 99,
+                  tmdb_id: 94605,
+                  media_type: 'tv',
+                  title: 'Arcane',
+                  slug: 'arcane',
+                  video_url: 'https://cdn.example.com/arcane/s1e1.m3u8',
+                  thumbnail_url: 'https://image.tmdb.org/t/p/w342/arcane.jpg',
+                  backdrop_url: 'https://image.tmdb.org/t/p/w1280/arcane-bg.jpg',
+                } as T;
+              }
               return {
-                id: 99,
-                tmdb_id: 94605,
-                media_type: 'tv',
-                title: 'Arcane',
-                slug: 'arcane',
-                video_url: 'https://cdn.example.com/arcane/s1e1.m3u8',
-                thumbnail_url: 'https://image.tmdb.org/t/p/w342/arcane.jpg',
-                backdrop_url: 'https://image.tmdb.org/t/p/w1280/arcane-bg.jpg',
-                quality_label: 'WEB-DL 1080p',
-                release_type: 'WEB-DL',
-                resolution: '1080p',
-                series_status: 'Complete',
-                release_year: '2021',
-                original_language: 'en',
-                vote_average: 8.8,
-                markdown_content: null,
-                is_featured: 1,
-                is_trending: 1,
-                status: 'published',
-                published_at: '2026-11-28T08:00:00.000Z',
-                updated_at: '2026-11-28T08:00:00.000Z',
+                id: 42,
+                tmdb_id: 1034541,
+                media_type: 'movie',
+                title: 'Terrifier 3',
+                slug: 'terrifier-3',
+                video_url:
+                  'https://huggingface.co/buckets/nexus49rd/cloud/resolve/Terrifier.3.2024.1080p.BluRay.x264.AAC5.1.mp4',
+                thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+                backdrop_url: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg',
               } as T;
             }
             return null;
@@ -415,22 +430,16 @@ describe('Hono Worker API Integration', () => {
               return {
                 results: [
                   {
-                    id: 1,
-                    post_id: 99,
                     season_number: 1,
                     episode_number: 1,
                     title: 'Ep 1',
                     video_url: 'https://cdn.example.com/arcane/s1e1.m3u8',
-                    created_at: '2026-11-28T08:00:00.000Z',
                   },
                   {
-                    id: 2,
-                    post_id: 99,
                     season_number: 1,
                     episode_number: 2,
                     title: 'Ep 2',
                     video_url: 'https://cdn.example.com/arcane/s1e2.m3u8',
-                    created_at: '2026-11-28T08:00:00.000Z',
                   },
                 ] as T[],
               };
@@ -441,30 +450,57 @@ describe('Hono Worker API Integration', () => {
       },
     } as unknown as D1Database;
 
-    const mockAssets = {
-      async fetch() {
-        return new Response(
-          '<!doctype html><html><head><title>LeviStream</title></head><body><div id="root"></div></body></html>',
-          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
-        );
-      },
-    } as unknown as Fetcher;
-
-    const ssrEnv: Env = {
-      ...baseEnv,
-      DB: mockDb,
-      ASSETS: mockAssets,
-    };
-
-    const res = await app.request(
-      'https://cinevault.example.com/watch/tv/94605?season=1&ep=2',
-      {},
-      ssrEnv
+    const movieRes = await videoSourceWorker.fetch(
+      new Request('https://levistream-source.storage03.workers.dev/v/movie/1034541?post=terrifier-3'),
+      { DB: mockDb }
     );
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain(
+    expect(movieRes.status).toBe(200);
+    expect(movieRes.headers.get('Content-Type')).toContain('text/html');
+    const movieHtml = await movieRes.text();
+    expect(movieHtml).toContain('<meta name="robots" content="noindex" />');
+    expect(movieHtml).toContain('<title>Terrifier 3</title>');
+    expect(movieHtml).toContain(
+      '<video controls preload="none" poster="https://image.tmdb.org/t/p/w342/poster.jpg">'
+    );
+    expect(movieHtml).toContain(
+      '<source src="https://huggingface.co/buckets/nexus49rd/cloud/resolve/Terrifier.3.2024.1080p.BluRay.x264.AAC5.1.mp4" type="video/mp4" />'
+    );
+
+    const tvRes = await videoSourceWorker.fetch(
+      new Request(
+        'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&ep=2'
+      ),
+      { DB: mockDb }
+    );
+    expect(tvRes.status).toBe(200);
+    const tvHtml = await tvRes.text();
+    expect(tvHtml).toContain('<title>Arcane - S1E2</title>');
+    expect(tvHtml).toContain(
       '<source src="https://cdn.example.com/arcane/s1e2.m3u8" type="application/x-mpegURL" />'
+    );
+
+    const mainWatchTvRes = await app.request(
+      'https://cinevault.example.com/watch/tv/94605?post=arcane&season=1&ep=2',
+      {},
+      {
+        ...baseEnv,
+        DB: mockDb,
+        ASSETS: {
+          async fetch() {
+            return new Response('<html><head></head><body><div id="root"></div></body></html>');
+          },
+        } as unknown as Fetcher,
+        VIDEO_SOURCE_WORKER_URL: 'https://levistream-source.storage03.workers.dev',
+      }
+    );
+    const mainTvHtml = await mainWatchTvRes.text();
+    const tvSchemaMatch = mainTvHtml.match(
+      /<script type="application\/ld\+json" id="video-schema">([\s\S]*?)<\/script>/
+    );
+    expect(tvSchemaMatch).not.toBeNull();
+    const tvParsed = JSON.parse(tvSchemaMatch![1]) as Record<string, unknown>;
+    expect(tvParsed.contentUrl).toBe(
+      'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&ep=2'
     );
   });
 });

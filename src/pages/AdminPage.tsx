@@ -29,9 +29,10 @@ import {
   deleteAdminPost,
   fetchAdminPosts,
   fetchCapabilities,
+  fetchPublicConfig,
   loginAdmin,
   logoutAdmin,
-  saveTmdbApiKeySetting,
+  saveAppSettings,
 } from '@/lib/api';
 import {
   getTmdbCredential,
@@ -57,6 +58,7 @@ export function AdminPage() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tmdbKeyInput, setTmdbKeyInput] = useState(getTmdbCredential());
+  const [videoWorkerUrlInput, setVideoWorkerUrlInput] = useState('');
   const [savingTmdbKey, setSavingTmdbKey] = useState(false);
   const [tmdbKeyError, setTmdbKeyError] = useState<string | null>(null);
   const [nowIso] = useState(() => new Date().toISOString());
@@ -75,6 +77,12 @@ export function AdminPage() {
   const configQuery = useQuery({
     queryKey: ['app-config'],
     queryFn: () => hydrateRemoteTmdbConfig(true),
+    staleTime: 60_000,
+  });
+
+  const fullConfigQuery = useQuery({
+    queryKey: ['app-config-detail'],
+    queryFn: () => fetchPublicConfig({ bypassCache: true }),
     staleTime: 60_000,
   });
 
@@ -117,7 +125,8 @@ export function AdminPage() {
 
   const openSettingsModal = () => {
     setTmdbKeyError(null);
-    setTmdbKeyInput(configQuery.data || getTmdbCredential());
+    setTmdbKeyInput(fullConfigQuery.data?.tmdb_api_key || configQuery.data || getTmdbCredential());
+    setVideoWorkerUrlInput(fullConfigQuery.data?.video_source_worker_url || '');
     setSettingsOpen(true);
   };
 
@@ -126,11 +135,15 @@ export function AdminPage() {
     setTmdbKeyError(null);
     setSavingTmdbKey(true);
     try {
-      const saved = await saveTmdbApiKeySetting(tmdbKeyInput);
+      const saved = await saveAppSettings({
+        tmdb_api_key: tmdbKeyInput,
+        video_source_worker_url: videoWorkerUrlInput,
+      });
       setTmdbCredentialOverride(saved.tmdb_api_key);
       setSettingsOpen(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['app-config'] }),
+        queryClient.invalidateQueries({ queryKey: ['app-config-detail'] }),
         queryClient.invalidateQueries({ queryKey: ['tmdb'] }),
         queryClient.invalidateQueries({ queryKey: ['tmdb-detail'] }),
         queryClient.invalidateQueries({ queryKey: ['tmdb-logo'] }),
@@ -141,7 +154,7 @@ export function AdminPage() {
       ]);
     } catch (err) {
       setTmdbKeyError(
-        err instanceof Error ? err.message : 'Gagal menyimpan TMDB API Key ke database D1.'
+        err instanceof Error ? err.message : 'Gagal menyimpan pengaturan ke database D1.'
       );
     } finally {
       setSavingTmdbKey(false);
@@ -417,14 +430,14 @@ export function AdminPage() {
         }}
       />
 
-      {/* TMDB Key Global D1 Settings Modal */}
+      {/* Global D1 Settings Modal */}
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Konfigurasi TMDB API Key</DialogTitle>
+            <DialogTitle>Pengaturan Global CMS (D1)</DialogTitle>
             <DialogDescription>
-              Mendukung TMDB API Key v3 maupun Read Access Token v4. Disimpan terpusat di database
-              Cloudflare D1 agar langsung aktif di semua perangkat dan browser pengunjung.
+              Konfigurasi ini disimpan terpusat di database Cloudflare D1 agar langsung aktif di
+              semua perangkat dan browser pengunjung.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveTmdbKey} className="space-y-4">
@@ -433,11 +446,26 @@ export function AdminPage() {
                 {tmdbKeyError}
               </div>
             ) : null}
-            <Input
-              value={tmdbKeyInput}
-              onChange={(e) => setTmdbKeyInput(e.target.value)}
-              placeholder="Masukkan API Key v3 atau Bearer Token v4..."
-            />
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                TMDB API Key (v3 / Bearer Token v4)
+              </label>
+              <Input
+                value={tmdbKeyInput}
+                onChange={(e) => setTmdbKeyInput(e.target.value)}
+                placeholder="Masukkan API Key v3 atau Bearer Token v4..."
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                Video Source Worker URL (Opsional)
+              </label>
+              <Input
+                value={videoWorkerUrlInput}
+                onChange={(e) => setVideoWorkerUrlInput(e.target.value)}
+                placeholder="https://levistream-source.storage03.workers.dev"
+              />
+            </div>
             <div className="flex justify-end gap-2">
               <Button
                 type="button"

@@ -67,34 +67,54 @@ export async function fetchPublicConfig(options?: {
       cache: options?.bypassCache ? 'no-store' : 'default',
     });
     if (!res.ok) throw new Error('HTTP error');
-    const data = (await res.json()) as { tmdb_api_key?: string };
-    return { tmdb_api_key: (data.tmdb_api_key || '').trim() };
+    const data = (await res.json()) as {
+      tmdb_api_key?: string;
+      video_source_worker_url?: string;
+    };
+    return {
+      tmdb_api_key: (data.tmdb_api_key || '').trim(),
+      video_source_worker_url: (data.video_source_worker_url || '').trim().replace(/\/+$/, ''),
+    };
   } catch {
-    return { tmdb_api_key: '' };
+    return { tmdb_api_key: '', video_source_worker_url: '' };
   }
 }
 
-export async function saveTmdbApiKeySetting(tmdbApiKey: string): Promise<{
+export async function saveAppSettings(input: {
+  tmdb_api_key?: string;
+  video_source_worker_url?: string;
+}): Promise<{
   tmdb_api_key: string;
+  video_source_worker_url: string;
   updated_at: string;
 }> {
+  const payload: Record<string, string> = {};
+  if (input.tmdb_api_key !== undefined) {
+    payload.tmdb_api_key = input.tmdb_api_key.trim();
+  }
+  if (input.video_source_worker_url !== undefined) {
+    payload.video_source_worker_url = input.video_source_worker_url.trim().replace(/\/+$/, '');
+  }
+
   const res = await fetch(buildUrl('/api/settings'), {
     method: 'PUT',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-    body: JSON.stringify({ tmdb_api_key: tmdbApiKey.trim() }),
+    body: JSON.stringify(payload),
   });
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     tmdb_api_key?: string;
+    video_source_worker_url?: string;
     updated_at?: string;
     error?: string;
   };
   if (!res.ok || !data.ok) {
-    throw new Error(data.error || 'Gagal menyimpan TMDB API Key ke database D1.');
+    throw new Error(data.error || 'Gagal menyimpan pengaturan ke database D1.');
   }
   return {
     tmdb_api_key: (data.tmdb_api_key || '').trim(),
+    video_source_worker_url: (data.video_source_worker_url || '').trim().replace(/\/+$/, ''),
     updated_at: data.updated_at || new Date().toISOString(),
   };
 }

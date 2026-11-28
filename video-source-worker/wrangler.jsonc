@@ -1,0 +1,13 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "levistream-source",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cinevault-db",
+      "database_id": "cd5cc6e9-8f80-43e1-b38c-2999150f2dcb"
+    }
+  ]
+}

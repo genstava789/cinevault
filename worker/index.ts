@@ -160,19 +160,30 @@ async function syncPostEpisodes(
   return fetchEpisodesForPost(db, postId);
 }
 
-async function getResolvedTmdbApiKey(env: Env): Promise<string> {
-  if (env.DB) {
-    try {
-      const row = await env.DB.prepare(
-        "SELECT value FROM settings WHERE key = 'tmdb_api_key' LIMIT 1"
-      ).first<{ value: string | null }>();
-      const dbValue = row?.value?.trim();
-      if (dbValue) return dbValue;
-    } catch (err) {
-      console.error('Failed to read tmdb_api_key from D1 settings:', err);
-    }
+async function readSettingValue(env: Env, key: string): Promise<string | null> {
+  if (!env.DB) return null;
+  try {
+    const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ? LIMIT 1')
+      .bind(key)
+      .first<{ value: string | null }>();
+    const trimmed = row?.value?.trim();
+    return trimmed || null;
+  } catch (err) {
+    console.error(`Failed to read ${key} from D1 settings:`, err);
+    return null;
   }
+}
+
+async function getResolvedTmdbApiKey(env: Env): Promise<string> {
+  const dbValue = await readSettingValue(env, 'tmdb_api_key');
+  if (dbValue) return dbValue;
   return (env.TMDB_API_KEY || env.VITE_TMDB_API_KEY || '').trim();
+}
+
+async function getResolvedVideoSourceWorkerUrl(env: Env): Promise<string> {
+  const dbValue = await readSettingValue(env, 'video_source_worker_url');
+  const raw = dbValue || (env.VIDEO_SOURCE_WORKER_URL || '').trim();
+  return raw.replace(/\/+$/, '');
 }
 
 // ---------- Public Health, Capabilities & Config ----------
@@ -195,10 +206,14 @@ app.get('/api/capabilities', (c) => {
 });
 
 app.get('/api/config', async (c) => {
-  const tmdbApiKey = await getResolvedTmdbApiKey(c.env);
+  const [tmdbApiKey, videoSourceWorkerUrl] = await Promise.all([
+    getResolvedTmdbApiKey(c.env),
+    getResolvedVideoSourceWorkerUrl(c.env),
+  ]);
   c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
   return c.json({
     tmdb_api_key: tmdbApiKey,
+    video_source_worker_url: videoSourceWorkerUrl,
   });
 });
 
@@ -655,42 +670,83 @@ app.put('/api/settings', async (c) => {
     return c.json({ error: 'Payload JSON tidak valid.' }, 400);
   }
 
-  let rawKey: unknown;
+  const updates: { key: 'tmdb_api_key' | 'video_source_worker_url'; value: string }[] = [];
+
   if ('tmdb_api_key' in rawBody) {
-    rawKey = rawBody.tmdb_api_key;
-  } else if (rawBody.key === 'tmdb_api_key') {
-    rawKey = rawBody.value;
-  } else {
-    return c.json({ error: 'Field tmdb_api_key wajib disertakan.' }, 400);
+    if (typeof rawBody.tmdb_api_key !== 'string') {
+      return c.json({ error: 'tmdb_api_key harus berupa teks.' }, 400);
+    }
+    const val = rawBody.tmdb_api_key.trim();
+    if (val.length > 1024) {
+      return c.json({ error: 'tmdb_api_key terlalu panjang (maksimal 1024 karakter).' }, 400);
+    }
+    updates.push({ key: 'tmdb_api_key', value: val });
   }
 
-  if (typeof rawKey !== 'string') {
-    return c.json({ error: 'tmdb_api_key harus berupa teks.' }, 400);
+  if ('video_source_worker_url' in rawBody) {
+    if (typeof rawBody.video_source_worker_url !== 'string') {
+      return c.json({ error: 'video_source_worker_url harus berupa teks.' }, 400);
+    }
+    const val = rawBody.video_source_worker_url.trim().replace(/\/+$/, '');
+    if (val && !isSafeHttpUrl(val)) {
+      return c.json(
+        { error: 'video_source_worker_url harus berupa URL http/https yang valid.' },
+        400
+      );
+    }
+    updates.push({ key: 'video_source_worker_url', value: val });
   }
 
-  const tmdbApiKey = rawKey.trim();
-  if (tmdbApiKey.length > 1024) {
-    return c.json({ error: 'tmdb_api_key terlalu panjang (maksimal 1024 karakter).' }, 400);
+  if (
+    updates.length === 0 &&
+    (rawBody.key === 'tmdb_api_key' || rawBody.key === 'video_source_worker_url')
+  ) {
+    if (typeof rawBody.value !== 'string') {
+      return c.json({ error: `${rawBody.key} harus berupa teks.` }, 400);
+    }
+    const val = rawBody.value.trim();
+    if (rawBody.key === 'video_source_worker_url' && val && !isSafeHttpUrl(val)) {
+      return c.json(
+        { error: 'video_source_worker_url harus berupa URL http/https yang valid.' },
+        400
+      );
+    }
+    updates.push({
+      key: rawBody.key,
+      value: rawBody.key === 'video_source_worker_url' ? val.replace(/\/+$/, '') : val,
+    });
+  }
+
+  if (updates.length === 0) {
+    return c.json(
+      { error: 'Minimal satu field (tmdb_api_key atau video_source_worker_url) wajib disertakan.' },
+      400
+    );
   }
 
   const nowIso = new Date().toISOString();
 
   try {
-    await c.env.DB.prepare(
-      `INSERT INTO settings (key, value, updated_at)
-       VALUES ('tmdb_api_key', ?, ?)
-       ON CONFLICT(key) DO UPDATE SET
-         value = excluded.value,
-         updated_at = excluded.updated_at`
-    )
-      .bind(tmdbApiKey, nowIso)
-      .run();
+    const statements = updates.map((item) =>
+      c.env.DB!.prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value = excluded.value,
+           updated_at = excluded.updated_at`
+      ).bind(item.key, item.value, nowIso)
+    );
+    await c.env.DB.batch(statements);
 
-    const activeKey = await getResolvedTmdbApiKey(c.env);
+    const [activeKey, activeWorkerUrl] = await Promise.all([
+      getResolvedTmdbApiKey(c.env),
+      getResolvedVideoSourceWorkerUrl(c.env),
+    ]);
     c.header('Cache-Control', 'no-store');
     return c.json({
       ok: true,
       tmdb_api_key: activeKey,
+      video_source_worker_url: activeWorkerUrl,
       updated_at: nowIso,
     });
   } catch (err) {
@@ -898,81 +954,37 @@ async function fetchSpaIndexHtml(c: Context<{ Bindings: Env }>): Promise<Respons
   return c.env.ASSETS.fetch(c.req.raw);
 }
 
-function escapeHtmlAttr(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function inferVideoMimeType(url: string): string {
-  let pathname = url.toLowerCase();
-  try {
-    pathname = new URL(url).pathname.toLowerCase();
-  } catch {
-    // Fallback to raw url check
-  }
-  if (pathname.endsWith('.m3u8')) return 'application/x-mpegURL';
-  if (pathname.endsWith('.webm')) return 'video/webm';
-  if (pathname.endsWith('.mpd')) return 'application/dash+xml';
-  if (pathname.endsWith('.ogg') || pathname.endsWith('.ogv')) return 'video/ogg';
-  if (pathname.endsWith('.mov')) return 'video/quicktime';
-  if (pathname.endsWith('.mkv')) return 'video/x-matroska';
-  return 'video/mp4';
-}
-
-function resolveWatchVideoUrl(
-  post: PostRecord | null,
+function buildVideoSourceContentUrl(
+  workerBaseUrl: string,
   mediaType: MediaType,
-  seasonParam: string | null,
-  episodeParam: string | null
-): string | null {
-  if (!post) return null;
-
-  if (mediaType === 'tv') {
-    const episodes = post.episodes ?? [];
-    if (episodes.length > 0) {
-      const seasonNum = seasonParam ? Number.parseInt(seasonParam, 10) : Number.NaN;
-      const episodeNum = episodeParam ? Number.parseInt(episodeParam, 10) : Number.NaN;
-      const hasSeason = Number.isInteger(seasonNum) && seasonNum > 0;
-      const hasEpisode = Number.isInteger(episodeNum) && episodeNum > 0;
-
-      const matched =
-        (hasSeason && hasEpisode
-          ? episodes.find(
-              (ep) => ep.season_number === seasonNum && ep.episode_number === episodeNum
-            )
-          : hasSeason
-            ? episodes.find((ep) => ep.season_number === seasonNum)
-            : hasEpisode
-              ? episodes.find((ep) => ep.episode_number === episodeNum)
-              : undefined) ?? episodes[0];
-
-      if (matched?.video_url && isSafeHttpUrl(matched.video_url)) {
-        return matched.video_url.trim();
-      }
-    }
+  tmdbId: number,
+  slug: string | null,
+  season: string | null,
+  episode: string | null,
+  fallbackUrl: string
+): string {
+  const cleanBase = workerBaseUrl.trim().replace(/\/+$/, '');
+  if (!cleanBase || !isSafeHttpUrl(cleanBase)) {
+    return fallbackUrl;
   }
 
-  return isSafeHttpUrl(post.video_url) ? post.video_url.trim() : null;
+  const target = new URL(`${cleanBase}/v/${mediaType}/${tmdbId}`);
+  if (slug) {
+    target.searchParams.set('post', slug);
+  }
+  if (mediaType === 'tv') {
+    if (season) target.searchParams.set('season', season);
+    if (episode) target.searchParams.set('ep', episode);
+  }
+  return target.toString();
 }
 
-async function injectWatchMetadataIntoHtml(
+async function injectVideoSchemaIntoHtml(
   assetResponse: Response,
-  schemaPayload: Record<string, unknown>,
-  videoSource: { src: string; poster: string } | null
+  schemaPayload: Record<string, unknown>
 ): Promise<Response> {
   const prettyJson = JSON.stringify(schemaPayload, null, 2).replace(/</g, '\\u003c');
-  const scriptTag = `\n  <script type="application/ld+json" id="video-schema">\n${prettyJson}\n  </script>`;
-  const videoTag = videoSource
-    ? `\n  <video id="cms-video-source" preload="none"${
-        videoSource.poster ? ` poster="${escapeHtmlAttr(videoSource.poster)}"` : ''
-      } hidden>\n    <source src="${escapeHtmlAttr(videoSource.src)}" type="${escapeHtmlAttr(
-        inferVideoMimeType(videoSource.src)
-      )}" />\n  </video>`
-    : '';
-  const bodyAddition = `${scriptTag}${videoTag}\n`;
+  const scriptTag = `\n  <script type="application/ld+json" id="video-schema">\n${prettyJson}\n  </script>\n`;
 
   const headers = new Headers(assetResponse.headers);
   headers.set('Content-Type', 'text/html; charset=utf-8');
@@ -983,7 +995,7 @@ async function injectWatchMetadataIntoHtml(
     const rewritten = new HTMLRewriter()
       .on('body', {
         element(el) {
-          el.append(bodyAddition, { html: true });
+          el.append(scriptTag, { html: true });
         },
       })
       .transform(
@@ -998,8 +1010,8 @@ async function injectWatchMetadataIntoHtml(
 
   const html = await assetResponse.text();
   const injectedHtml = /<\/body>/i.test(html)
-    ? html.replace(/<\/body>/i, `${bodyAddition}</body>`)
-    : `${html}${bodyAddition}`;
+    ? html.replace(/<\/body>/i, `${scriptTag}</body>`)
+    : `${html}${scriptTag}`;
   return new Response(injectedHtml, {
     status: assetResponse.status,
     statusText: assetResponse.statusText,
@@ -1024,9 +1036,10 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
   const seasonParam = c.req.query('season')?.trim() || null;
   const episodeParam = c.req.query('ep')?.trim() || null;
 
-  const [post, tmdbMeta] = await Promise.all([
+  const [post, tmdbMeta, videoSourceWorkerUrl] = await Promise.all([
     c.env.DB ? findPublishedWatchPost(c.env.DB, mediaType, tmdbId, postParam) : Promise.resolve(null),
     fetchTmdbWatchMeta(c.env, mediaType, tmdbId),
+    getResolvedVideoSourceWorkerUrl(c.env),
   ]);
 
   if (!post && !tmdbMeta) {
@@ -1045,6 +1058,23 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     tmdbMeta?.posterUrl ||
     '';
 
+  const resolvedSlug = post?.slug || postParam;
+  const firstEpisode = post?.episodes?.[0];
+  const resolvedSeason =
+    mediaType === 'tv' ? seasonParam || String(firstEpisode?.season_number ?? 1) : null;
+  const resolvedEpisode =
+    mediaType === 'tv' ? episodeParam || String(firstEpisode?.episode_number ?? 1) : null;
+
+  const contentUrl = buildVideoSourceContentUrl(
+    videoSourceWorkerUrl,
+    mediaType,
+    tmdbId,
+    resolvedSlug,
+    resolvedSeason,
+    resolvedEpisode,
+    c.req.url
+  );
+
   const schemaPayload = {
     '@context': 'https://schema.org',
     '@type': 'VideoObject',
@@ -1053,15 +1083,10 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     uploadDate,
     duration,
     thumbnailUrl: thumbnail ? [thumbnail] : [],
-    contentUrl: c.req.url,
+    contentUrl,
   };
 
-  const resolvedVideoUrl = resolveWatchVideoUrl(post, mediaType, seasonParam, episodeParam);
-  const videoSource = resolvedVideoUrl
-    ? { src: resolvedVideoUrl, poster: thumbnail }
-    : null;
-
-  return injectWatchMetadataIntoHtml(assetResponse, schemaPayload, videoSource);
+  return injectVideoSchemaIntoHtml(assetResponse, schemaPayload);
 });
 
 app.all('/api/*', (c) => c.json({ error: 'Endpoint API tidak ditemukan.' }, 404));

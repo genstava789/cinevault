@@ -6,6 +6,7 @@ export interface Env {
   ALLOWED_ORIGIN?: string;
   TMDB_API_KEY?: string;
   VITE_TMDB_API_KEY?: string;
+  VIDEO_SOURCE_WORKER_URL?: string;
   S3_ENDPOINT?: string;
   S3_REGION?: string;
   S3_BUCKET?: string;

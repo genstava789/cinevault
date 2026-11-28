@@ -23,7 +23,7 @@ import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { VideoPlayer } from '@/components/VideoPlayer';
-import { fetchPostBySlugOrId, fetchPostByTmdb } from '@/lib/api';
+import { fetchPostBySlugOrId, fetchPostByTmdb, fetchPublicConfig } from '@/lib/api';
 import { fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
 import { cn, formatFullDateTime } from '@/lib/utils';
 import type { MediaType } from '@/types/media';
@@ -79,20 +79,28 @@ function toIsoUploadDate(
   return null;
 }
 
-function inferVideoMimeType(url: string): string {
-  let pathname = url.toLowerCase();
-  try {
-    pathname = new URL(url).pathname.toLowerCase();
-  } catch {
-    // Fallback to raw url check
+function buildVideoSourceContentUrl(
+  workerBaseUrl: string | undefined,
+  mediaType: MediaType,
+  tmdbId: number,
+  slug: string | null,
+  season: number,
+  episode: number,
+  fallbackUrl: string
+): string {
+  const cleanBase = (workerBaseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleanBase || !/^https?:\/\//i.test(cleanBase)) {
+    return fallbackUrl;
   }
-  if (pathname.endsWith('.m3u8')) return 'application/x-mpegURL';
-  if (pathname.endsWith('.webm')) return 'video/webm';
-  if (pathname.endsWith('.mpd')) return 'application/dash+xml';
-  if (pathname.endsWith('.ogg') || pathname.endsWith('.ogv')) return 'video/ogg';
-  if (pathname.endsWith('.mov')) return 'video/quicktime';
-  if (pathname.endsWith('.mkv')) return 'video/x-matroska';
-  return 'video/mp4';
+  const url = new URL(`${cleanBase}/v/${mediaType}/${tmdbId}`);
+  if (slug) {
+    url.searchParams.set('post', slug);
+  }
+  if (mediaType === 'tv') {
+    url.searchParams.set('season', String(season));
+    url.searchParams.set('ep', String(episode));
+  }
+  return url.toString();
 }
 
 export function WatchPage() {
@@ -140,6 +148,12 @@ export function WatchPage() {
       return fetchPostByTmdb(mediaType, tmdbId);
     },
     enabled: Number.isInteger(tmdbId) && tmdbId > 0,
+    staleTime: 60_000,
+  });
+
+  const appConfigQuery = useQuery({
+    queryKey: ['app-config-detail'],
+    queryFn: () => fetchPublicConfig(),
     staleTime: 60_000,
   });
 
@@ -254,19 +268,30 @@ export function WatchPage() {
     displayYear
   );
   const schemaDuration = formatIsoDuration(activeRuntimeMinutes);
-  const cmsVideoSourceUrl = (episodeVideoUrl || cmsPost?.video_url || '').trim();
+  const videoSourceWorkerUrl = appConfigQuery.data?.video_source_worker_url;
+  const resolvedSlug = cmsPost?.slug || postSlug || null;
+  const resolvedSeason = activeEpisode?.seasonNumber ?? currentSeason;
+  const resolvedEpisode = activeEpisode?.episodeNumber ?? 1;
 
   useEffect(() => {
     const existing = document.getElementById('video-schema');
-    const existingVideo = document.getElementById('cms-video-source');
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
       existing?.remove();
-      existingVideo?.remove();
       return;
     }
     if (!readyForSchema) {
       return;
     }
+
+    const contentUrl = buildVideoSourceContentUrl(
+      videoSourceWorkerUrl,
+      mediaType,
+      tmdbId,
+      resolvedSlug,
+      resolvedSeason,
+      resolvedEpisode,
+      window.location.href
+    );
 
     const schemaPayload = {
       '@context': 'https://schema.org',
@@ -279,7 +304,7 @@ export function WatchPage() {
       uploadDate: schemaUploadDate ?? new Date().toISOString(),
       duration: schemaDuration,
       thumbnailUrl: schemaThumbnail ? [schemaThumbnail] : [],
-      contentUrl: window.location.href,
+      contentUrl,
     };
 
     let scriptEl = existing as HTMLScriptElement | null;
@@ -293,46 +318,21 @@ export function WatchPage() {
     }
     scriptEl.textContent = `\n${JSON.stringify(schemaPayload, null, 2)}\n`;
 
-    if (cmsVideoSourceUrl && /^https?:\/\//i.test(cmsVideoSourceUrl)) {
-      let videoEl = existingVideo as HTMLVideoElement | null;
-      if (!videoEl) {
-        videoEl = document.createElement('video');
-        videoEl.id = 'cms-video-source';
-        document.body.appendChild(videoEl);
-      } else if (videoEl.parentElement !== document.body) {
-        document.body.appendChild(videoEl);
-      }
-      videoEl.preload = 'none';
-      videoEl.hidden = true;
-      if (schemaThumbnail) {
-        videoEl.poster = schemaThumbnail;
-      } else {
-        videoEl.removeAttribute('poster');
-      }
-
-      let sourceEl = videoEl.querySelector('source');
-      if (!sourceEl) {
-        sourceEl = document.createElement('source');
-        videoEl.appendChild(sourceEl);
-      }
-      sourceEl.src = cmsVideoSourceUrl;
-      sourceEl.type = inferVideoMimeType(cmsVideoSourceUrl);
-    } else {
-      existingVideo?.remove();
-    }
-
     return () => {
       document.getElementById('video-schema')?.remove();
-      document.getElementById('cms-video-source')?.remove();
     };
   }, [
+    mediaType,
     tmdbId,
     readyForSchema,
     schemaTitle,
     schemaUploadDate,
     schemaDuration,
     schemaThumbnail,
-    cmsVideoSourceUrl,
+    videoSourceWorkerUrl,
+    resolvedSlug,
+    resolvedSeason,
+    resolvedEpisode,
     location.pathname,
     location.search,
   ]);
