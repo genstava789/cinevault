@@ -214,6 +214,16 @@ export function WatchPage() {
   const displayYear = detail?.releaseYear || cmsPost?.release_year || null;
   const resolvedSeriesStatus = cmsPost?.series_status ?? detail?.seriesStatus ?? null;
 
+  const episodeVideoUrl = mediaType === 'tv' ? activeEpisode?.videoUrl || null : null;
+  const hasCmsVideo = Boolean(episodeVideoUrl || cmsPost?.video_url);
+  const hasTrailer = Boolean(detail?.trailerUrl);
+  const activeVideoUrl =
+    videoSourceMode === 'cms' && hasCmsVideo
+      ? episodeVideoUrl || cmsPost!.video_url
+      : hasTrailer
+        ? detail!.trailerUrl!
+        : episodeVideoUrl || cmsPost?.video_url || '';
+
   const readyForSchema =
     Number.isInteger(tmdbId) && tmdbId > 0 && !(isInitialLoading && !detail && !cmsPost);
   const activeRuntimeMinutes =
@@ -228,11 +238,15 @@ export function WatchPage() {
     displayYear
   );
   const schemaDuration = formatIsoDuration(activeRuntimeMinutes);
+  const schemaCmsVideoUrl = (episodeVideoUrl || cmsPost?.video_url || '').trim();
 
   useEffect(() => {
     const existing = document.getElementById('video-schema');
-    if (!readyForSchema) {
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
       existing?.remove();
+      return;
+    }
+    if (!readyForSchema) {
       return;
     }
 
@@ -248,7 +262,7 @@ export function WatchPage() {
       uploadDate: schemaUploadDate ?? new Date().toISOString(),
       duration: schemaDuration,
       thumbnailUrl: schemaThumbnail ? [schemaThumbnail] : [],
-      contentUrl: currentUrl,
+      contentUrl: schemaCmsVideoUrl || currentUrl,
     };
 
     let scriptEl = existing as HTMLScriptElement | null;
@@ -264,11 +278,13 @@ export function WatchPage() {
       document.getElementById('video-schema')?.remove();
     };
   }, [
+    tmdbId,
     readyForSchema,
     schemaTitle,
     schemaUploadDate,
     schemaDuration,
     schemaThumbnail,
+    schemaCmsVideoUrl,
     location.pathname,
     location.search,
   ]);
@@ -280,16 +296,6 @@ export function WatchPage() {
       </main>
     );
   }
-
-  const episodeVideoUrl = mediaType === 'tv' ? activeEpisode?.videoUrl || null : null;
-  const hasCmsVideo = Boolean(episodeVideoUrl || cmsPost?.video_url);
-  const hasTrailer = Boolean(detail?.trailerUrl);
-  const activeVideoUrl =
-    videoSourceMode === 'cms' && hasCmsVideo
-      ? episodeVideoUrl || cmsPost!.video_url
-      : hasTrailer
-        ? detail!.trailerUrl!
-        : episodeVideoUrl || cmsPost?.video_url || '';
 
   return (
     <main className="relative flex-1 pb-12">

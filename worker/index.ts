@@ -11,7 +11,7 @@ import {
 import { checkRateLimit } from './lib/rateLimit';
 import { isS3Configured, uploadImageToS3 } from './lib/s3';
 import { type ValidatedEpisodeInput, validatePostPayload } from './lib/validation';
-import type { Env, EpisodeRecord, PostRecord } from './types';
+import type { Env, EpisodeRecord, MediaType, PostRecord } from './types';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
@@ -728,6 +728,261 @@ app.post('/api/upload', async (c) => {
   }
 
   return c.json({ url: result.url, key: result.key });
+});
+
+function formatIsoDuration(minutes: number | null | undefined): string {
+  if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) {
+    return 'PT0M0S';
+  }
+  const totalMinutes = Math.round(minutes);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours > 0) {
+    return `PT${hours}H${mins}M0S`;
+  }
+  return `PT${mins}M0S`;
+}
+
+function toHighResTmdbUrl(url: string | null | undefined): string {
+  if (!url) return '';
+  return url.replace(
+    /^(https:\/\/image\.tmdb\.org\/t\/p\/)(?:w185|w342|w500)(\/.+)$/,
+    '$1original$2'
+  );
+}
+
+function toIsoUploadDate(
+  cmsPublishedAt?: string | null,
+  releaseDate?: string | null,
+  releaseYear?: string | null
+): string {
+  for (const candidate of [cmsPublishedAt, releaseDate]) {
+    if (candidate && candidate.trim()) {
+      const parsed = new Date(candidate.trim());
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+    }
+  }
+  if (releaseYear && /^\d{4}$/.test(releaseYear.trim())) {
+    return `${releaseYear.trim()}-01-01T00:00:00.000Z`;
+  }
+  return new Date().toISOString();
+}
+
+interface TmdbWatchMeta {
+  title: string;
+  releaseDate: string | null;
+  releaseYear: string | null;
+  runtimeMinutes: number | null;
+  backdropUrl: string | null;
+  posterUrl: string | null;
+}
+
+async function fetchTmdbWatchMeta(
+  env: Env,
+  mediaType: MediaType,
+  tmdbId: number
+): Promise<TmdbWatchMeta | null> {
+  const cred = await getResolvedTmdbApiKey(env);
+  if (!cred || cred === 'your_tmdb_api_key_or_read_access_token') {
+    return null;
+  }
+
+  const isBearer = cred.startsWith('eyJ') || cred.length > 40;
+  const url = new URL(`https://api.themoviedb.org/3/${mediaType}/${tmdbId}`);
+  url.searchParams.set('language', 'en-US');
+  if (!isBearer) {
+    url.searchParams.set('api_key', cred);
+  }
+
+  try {
+    const res = await fetch(url.toString(), {
+      headers: {
+        Accept: 'application/json',
+        ...(isBearer ? { Authorization: `Bearer ${cred}` } : {}),
+      },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      title?: string;
+      name?: string;
+      release_date?: string;
+      first_air_date?: string;
+      runtime?: number | null;
+      episode_run_time?: number[];
+      backdrop_path?: string | null;
+      poster_path?: string | null;
+    };
+    const releaseDate = data.release_date || data.first_air_date || null;
+    const releaseYear = releaseDate && releaseDate.length >= 4 ? releaseDate.slice(0, 4) : null;
+    const runtimeMinutes =
+      data.runtime ??
+      (Array.isArray(data.episode_run_time) ? (data.episode_run_time[0] ?? null) : null);
+
+    return {
+      title: (data.title || data.name || '').trim() || `TMDB #${tmdbId}`,
+      releaseDate,
+      releaseYear,
+      runtimeMinutes,
+      backdropUrl: data.backdrop_path ? `https://image.tmdb.org/t/p/w1280${data.backdrop_path}` : null,
+      posterUrl: data.poster_path ? `https://image.tmdb.org/t/p/original${data.poster_path}` : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function findPublishedWatchPost(
+  db: D1Database,
+  mediaType: MediaType,
+  tmdbId: number,
+  postParam: string | null
+): Promise<PostRecord | null> {
+  const nowIso = new Date().toISOString();
+  let post: PostRecord | null = null;
+
+  try {
+    if (postParam) {
+      const isNumeric = /^\d+$/.test(postParam);
+      post = await db
+        .prepare(
+          `SELECT ${POST_COLUMNS}
+           FROM posts
+           WHERE ${isNumeric ? 'id = ?' : 'slug = ?'} AND status = 'published' AND published_at <= ?
+           LIMIT 1`
+        )
+        .bind(isNumeric ? Number(postParam) : postParam, nowIso)
+        .first<PostRecord>();
+    }
+
+    if (!post) {
+      post = await db
+        .prepare(
+          `SELECT ${POST_COLUMNS}
+           FROM posts
+           WHERE tmdb_id = ? AND media_type = ? AND status = 'published' AND published_at <= ?
+           ORDER BY published_at DESC
+           LIMIT 1`
+        )
+        .bind(tmdbId, mediaType, nowIso)
+        .first<PostRecord>();
+    }
+
+    if (post && post.media_type === 'tv') {
+      post.episodes = await fetchEpisodesForPost(db, post.id);
+    }
+  } catch (err) {
+    console.error('Watch SSR D1 lookup error:', err);
+    return null;
+  }
+
+  return post;
+}
+
+async function fetchSpaIndexHtml(c: Context<{ Bindings: Env }>): Promise<Response | null> {
+  if (!c.env.ASSETS) return null;
+  const rootUrl = new URL('/', c.req.url).toString();
+  const rootRes = await c.env.ASSETS.fetch(
+    new Request(rootUrl, {
+      method: 'GET',
+      headers: { Accept: 'text/html' },
+    })
+  );
+  if (rootRes.ok) return rootRes;
+  return c.env.ASSETS.fetch(c.req.raw);
+}
+
+async function injectVideoSchemaIntoHtml(
+  assetResponse: Response,
+  schemaPayload: Record<string, unknown>
+): Promise<Response> {
+  const safeJson = JSON.stringify(schemaPayload).replace(/</g, '\\u003c');
+  const scriptTag = `<script type="application/ld+json" id="video-schema">${safeJson}</script>`;
+
+  const headers = new Headers(assetResponse.headers);
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+  headers.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  headers.delete('Content-Length');
+
+  if (typeof HTMLRewriter !== 'undefined') {
+    const rewritten = new HTMLRewriter()
+      .on('head', {
+        element(el) {
+          el.append(scriptTag, { html: true });
+        },
+      })
+      .transform(
+        new Response(assetResponse.body, {
+          status: assetResponse.status,
+          statusText: assetResponse.statusText,
+          headers,
+        })
+      );
+    return rewritten;
+  }
+
+  const html = await assetResponse.text();
+  const injectedHtml = /<\/head>/i.test(html)
+    ? html.replace(/<\/head>/i, `${scriptTag}</head>`)
+    : `${scriptTag}${html}`;
+  return new Response(injectedHtml, {
+    status: assetResponse.status,
+    statusText: assetResponse.statusText,
+    headers,
+  });
+}
+
+app.get('/watch/:mediaType/:tmdbId', async (c) => {
+  const assetResponse = await fetchSpaIndexHtml(c);
+  if (!assetResponse) {
+    return c.text('Not Found', 404);
+  }
+
+  const rawType = c.req.param('mediaType');
+  const tmdbId = Number.parseInt(c.req.param('tmdbId'), 10);
+  if ((rawType !== 'movie' && rawType !== 'tv') || !Number.isInteger(tmdbId) || tmdbId <= 0) {
+    return assetResponse;
+  }
+
+  const mediaType: MediaType = rawType;
+  const postParam = c.req.query('post')?.trim() || null;
+
+  const [post, tmdbMeta] = await Promise.all([
+    c.env.DB ? findPublishedWatchPost(c.env.DB, mediaType, tmdbId, postParam) : Promise.resolve(null),
+    fetchTmdbWatchMeta(c.env, mediaType, tmdbId),
+  ]);
+
+  if (!post && !tmdbMeta) {
+    return assetResponse;
+  }
+
+  const title = post?.title || tmdbMeta?.title || `TMDB #${tmdbId}`;
+  const releaseYear = post?.release_year || tmdbMeta?.releaseYear || null;
+  const name = releaseYear ? `${title} (${releaseYear})` : title;
+  const uploadDate = toIsoUploadDate(post?.published_at, tmdbMeta?.releaseDate, releaseYear);
+  const duration = formatIsoDuration(tmdbMeta?.runtimeMinutes ?? null);
+  const thumbnail =
+    post?.backdrop_url ||
+    tmdbMeta?.backdropUrl ||
+    toHighResTmdbUrl(post?.thumbnail_url) ||
+    tmdbMeta?.posterUrl ||
+    '';
+  const resolvedVideoUrl = (post?.video_url || post?.episodes?.[0]?.video_url || '').trim();
+
+  const schemaPayload = {
+    '@context': 'https://schema.org',
+    '@type': 'VideoObject',
+    suportplataform: ['https://schema.org/IOSPlatform', 'https://schema.org/AndroidPlatform'],
+    name,
+    uploadDate,
+    duration,
+    thumbnailUrl: thumbnail ? [thumbnail] : [],
+    contentUrl: resolvedVideoUrl || c.req.url,
+  };
+
+  return injectVideoSchemaIntoHtml(assetResponse, schemaPayload);
 });
 
 app.all('/api/*', (c) => c.json({ error: 'Endpoint API tidak ditemukan.' }, 404));

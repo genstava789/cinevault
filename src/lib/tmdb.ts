@@ -119,18 +119,23 @@ export function getTmdbImageUrl(
   return `${TMDB_IMG_BASE}/${size}${path.startsWith('/') ? '' : '/'}${path}`;
 }
 
+export function getHeroBackdropUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  const tmdbPattern = /^(https:\/\/image\.tmdb\.org\/t\/p\/)(w\d+|original)(\/.+)$/;
+  const match = trimmed.match(tmdbPattern);
+  if (!match) return trimmed;
+  const size = match[2] === 'original' ? 'original' : 'w1280';
+  return `${match[1]}${size}${match[3]}`;
+}
+
 export function getResponsiveTmdbBackdrop(url: string | null | undefined): {
   mobile: string | null;
   desktop: string | null;
 } {
-  if (!url) return { mobile: null, desktop: null };
-  const tmdbPattern = /^(https:\/\/image\.tmdb\.org\/t\/p\/)(?:w\d+|original)(\/.+)$/;
-  const match = url.match(tmdbPattern);
-  if (!match) return { mobile: url, desktop: url };
-  return {
-    mobile: `${match[1]}w780${match[2]}`,
-    desktop: `${match[1]}w1280${match[2]}`,
-  };
+  const hd = getHeroBackdropUrl(url);
+  return { mobile: hd, desktop: hd };
 }
 
 interface CacheEnvelope<T> {
@@ -268,6 +273,22 @@ interface RawTmdbImagesResponse {
     width: number;
     vote_average?: number;
   }[];
+}
+
+export async function fetchTmdbBackdropUrl(
+  mediaType: MediaType,
+  tmdbId: number
+): Promise<string | null> {
+  try {
+    const res = await tmdbFetch<{ backdrop_path?: string | null }>(
+      `/${mediaType}/${tmdbId}`,
+      {},
+      60 * 60 * 1000
+    );
+    return res.backdrop_path ? getTmdbImageUrl(res.backdrop_path, 'w1280') : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchMediaLogoUrl(

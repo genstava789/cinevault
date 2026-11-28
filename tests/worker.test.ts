@@ -286,4 +286,83 @@ describe('Hono Worker API Integration', () => {
     expect(configAfterSave.status).toBe(200);
     expect(await configAfterSave.json()).toEqual({ tmdb_api_key: 'd1-synced-tmdb-key' });
   });
+
+  it('injects server-side VideoObject JSON-LD into /watch/:type/:id using D1 video_url', async () => {
+    const mockDb = {
+      prepare(sql: string) {
+        return {
+          bind() {
+            return this;
+          },
+          async first<T>() {
+            if (sql.includes('FROM posts')) {
+              return {
+                id: 42,
+                tmdb_id: 1034541,
+                media_type: 'movie',
+                title: 'Terrifier 3',
+                slug: 'terrifier-3',
+                video_url:
+                  'https://huggingface.co/buckets/nexus49rd/cloud/resolve/Terrifier.3.2024.1080p.BluRay.x264.AAC5.1.mp4',
+                thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+                backdrop_url: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg',
+                quality_label: 'BluRay 1080p',
+                release_type: 'BluRay',
+                resolution: '1080p',
+                series_status: null,
+                release_year: '2024',
+                original_language: 'en',
+                vote_average: 7.1,
+                markdown_content: null,
+                is_featured: 1,
+                is_trending: 1,
+                status: 'published',
+                published_at: '2026-11-28T08:00:00.000Z',
+                updated_at: '2026-11-28T08:00:00.000Z',
+              } as T;
+            }
+            return null;
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const mockAssets = {
+      async fetch() {
+        return new Response(
+          '<!doctype html><html><head><title>LeviStream</title></head><body><div id="root"></div></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      },
+    } as unknown as Fetcher;
+
+    const ssrEnv: Env = {
+      ...baseEnv,
+      DB: mockDb,
+      ASSETS: mockAssets,
+    };
+
+    const res = await app.request('https://cinevault.example.com/watch/movie/1034541', {}, ssrEnv);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('<script type="application/ld+json" id="video-schema">');
+
+    const match = html.match(
+      /<script type="application\/ld\+json" id="video-schema">([\s\S]*?)<\/script>/
+    );
+    expect(match).not.toBeNull();
+    const parsed = JSON.parse(match![1]) as Record<string, unknown>;
+    expect(parsed['@context']).toBe('https://schema.org');
+    expect(parsed['@type']).toBe('VideoObject');
+    expect(parsed.suportplataform).toEqual([
+      'https://schema.org/IOSPlatform',
+      'https://schema.org/AndroidPlatform',
+    ]);
+    expect(parsed.name).toBe('Terrifier 3 (2024)');
+    expect(parsed.uploadDate).toBe('2026-11-28T08:00:00.000Z');
+    expect(parsed.thumbnailUrl).toEqual(['https://image.tmdb.org/t/p/w1280/backdrop.jpg']);
+    expect(parsed.contentUrl).toBe(
+      'https://huggingface.co/buckets/nexus49rd/cloud/resolve/Terrifier.3.2024.1080p.BluRay.x264.AAC5.1.mp4'
+    );
+  });
 });

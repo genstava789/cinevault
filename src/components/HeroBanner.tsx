@@ -6,13 +6,41 @@ import { Link } from 'react-router';
 import { getWatchUrl } from '@/components/MovieCard';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { fetchMediaLogoUrl, getResponsiveTmdbBackdrop } from '@/lib/tmdb';
+import { fetchMediaLogoUrl, fetchTmdbBackdropUrl, getHeroBackdropUrl } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 import type { MediaCardItem } from '@/types/media';
 
 interface HeroBannerProps {
   recentItems: MediaCardItem[];
   trendingItems: MediaCardItem[];
+}
+
+function HeroSlideBackdrop({ item }: { item: MediaCardItem }) {
+  const directBackdrop = getHeroBackdropUrl(item.backdropUrl);
+
+  const fallbackBackdropQuery = useQuery({
+    queryKey: ['tmdb-backdrop', item.mediaType, item.tmdbId],
+    queryFn: () => fetchTmdbBackdropUrl(item.mediaType, item.tmdbId),
+    enabled: !directBackdrop && Number.isInteger(item.tmdbId) && item.tmdbId > 0,
+    staleTime: 24 * 60 * 60_000,
+  });
+
+  const resolvedBackdrop = directBackdrop || getHeroBackdropUrl(fallbackBackdropQuery.data);
+
+  if (resolvedBackdrop) {
+    return (
+      <img
+        src={resolvedBackdrop}
+        alt={item.title}
+        decoding="async"
+        className="absolute inset-0 size-full object-cover object-center"
+      />
+    );
+  }
+
+  return (
+    <div className="absolute inset-0 bg-linear-to-br from-indigo-950 via-[#0d1018] to-[#0b0c10]" />
+  );
 }
 
 function HeroSlideLogo({ item }: { item: MediaCardItem }) {
@@ -88,8 +116,6 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
       <div ref={emblaRef} className="overflow-hidden">
         <div className="flex">
           {slides.map((item, idx) => {
-            const rawBg = item.backdropUrl || item.posterUrl;
-            const { mobile, desktop } = getResponsiveTmdbBackdrop(rawBg);
             const watchUrl = getWatchUrl(item);
             const releaseType = item.releaseType || 'WEB-DL';
             const mediaLabel = item.mediaType === 'tv' ? 'Serial TV' : 'Film';
@@ -97,26 +123,13 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
             return (
               <div
                 key={`${item.id}-${idx}`}
-                className="relative aspect-[16/10] w-full shrink-0 sm:aspect-[16/9] md:aspect-[21/9]"
+                className="relative aspect-[16/9] w-full shrink-0 md:aspect-[21/9]"
               >
-                {/* Anti-Crop Landscape Backdrop (object-top preserves characters/faces) */}
-                {mobile ? (
-                  <picture className="absolute inset-0 block size-full">
-                    {desktop ? <source media="(min-width: 768px)" srcSet={desktop} /> : null}
-                    <img
-                      src={mobile}
-                      alt={item.title}
-                      decoding="async"
-                      className="size-full object-cover object-top"
-                    />
-                  </picture>
-                ) : (
-                  <div className="absolute inset-0 bg-linear-to-br from-indigo-950 via-[#0d1018] to-[#0b0c10]" />
-                )}
+                {/* Landscape-only HD Backdrop (never falls back to vertical poster) */}
+                <HeroSlideBackdrop item={item} />
 
-                {/* Soft Bottom-to-Top Dark Gradient + Subtle Left Scrim */}
-                <div className="absolute inset-0 bg-linear-to-t from-[#0b0c10] via-[#0b0c10]/60 to-transparent" />
-                <div className="hidden md:absolute md:inset-0 md:block md:bg-linear-to-r md:from-[#0b0c10]/80 md:via-[#0b0c10]/30 md:to-transparent" />
+                {/* Bottom-half dark gradient only so top & center artwork remain crystal clear */}
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-linear-to-t from-[#0b0c10] via-[#0b0c10]/70 to-transparent" />
 
                 {/* Bottom-Left Aligned Hero Content */}
                 <div className="relative z-20 mx-auto flex h-full max-w-7xl flex-col items-start justify-end px-4 pb-8 text-left sm:px-6 sm:pb-12">
@@ -149,14 +162,15 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
                       </Badge>
                     </div>
 
-                    {/* 3. Primary CTA Button */}
-                    <div className="w-full pt-1 sm:w-auto">
-                      <Button asChild size="lg" className="w-full rounded-xl px-8 sm:w-auto">
-                        <Link to={watchUrl}>
-                          <Play className="size-4 fill-current" />
-                          Tonton
-                        </Link>
-                      </Button>
+                    {/* 3. Compact Pill CTA Button */}
+                    <div className="pt-0.5">
+                      <Link
+                        to={watchUrl}
+                        className="inline-flex w-fit items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-indigo-500 sm:text-sm"
+                      >
+                        <Play className="size-3.5 fill-current sm:size-4" />
+                        Tonton
+                      </Link>
                     </div>
                   </div>
                 </div>
