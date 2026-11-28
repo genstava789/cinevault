@@ -1,13 +1,29 @@
-import { createFile, type Movie, type Sample, TX3GParser, VTTin4Parser } from 'mp4box';
+import { createFile, type Movie, type Track } from 'mp4box';
+
+export interface SubtitleCue {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
 
 export interface ExtractedSubtitleTrack {
   id: string;
   label: string;
   srclang: string;
   isIndonesian: boolean;
+  isDefault: boolean;
   format: 'vtt' | 'ass';
   vttContent: string;
   assContent?: string;
+  initialCueKeys: string[];
+}
+
+export interface SubtitleExtractionSession {
+  tracks: ExtractedSubtitleTrack[];
+  startBackgroundLoading: (
+    onCue: (trackId: string, cue: SubtitleCue) => void,
+    getCurrentTime: () => number
+  ) => Promise<void>;
 }
 
 const LANGUAGE_NAME_MAP: Record<string, { label: string; srclang: string }> = {
@@ -88,7 +104,10 @@ export function formatSubtitleTrackLabel(
     }
   }
 
-  if (cleanName && !/^(und|unknown|track\s*\d*|subtitle\s*\d*)$/i.test(cleanName)) {
+  if (
+    cleanName &&
+    !/^(und|unknown|track\s*\d*|subtitle\s*\d*|subtitlehandler)$/i.test(cleanName)
+  ) {
     return {
       label: cleanName,
       srclang: baseLang && baseLang !== 'und' ? baseLang.slice(0, 2) : 'und',
@@ -126,13 +145,11 @@ function formatVttTime(seconds: number): string {
   return `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}.${pad3(ms)}`;
 }
 
-export function cuesToWebVtt(
-  cues: { startSec: number; endSec: number; text: string }[]
-): string {
+export function cuesToWebVtt(cues: SubtitleCue[]): string {
   const lines = ['WEBVTT', ''];
   for (const cue of cues) {
     const cleanText = cue.text.replace(/\r\n?/g, '\n').trim();
-    if (!cleanText) continue;
+    if (!cleanText || cue.endSec <= cue.startSec) continue;
     lines.push(`${formatVttTime(cue.startSec)} --> ${formatVttTime(cue.endSec)}`);
     lines.push(cleanText);
     lines.push('');
@@ -152,7 +169,7 @@ function parseAssTimeToSec(raw: string): number {
 
 export function assToWebVtt(assText: string): string {
   const lines = assText.replace(/\r\n?/g, '\n').split('\n');
-  const cues: { startSec: number; endSec: number; text: string }[] = [];
+  const cues: SubtitleCue[] = [];
   let startIdx = 1;
   let endIdx = 2;
   let textIdx = 9;
@@ -201,21 +218,22 @@ export function assToWebVtt(assText: string): string {
 interface ByteRangeResult {
   buffer: ArrayBuffer;
   totalSize: number | null;
+  resolvedUrl?: string;
 }
 
-async function fetchByteRange(
-  url: string,
-  start: number,
-  end: number,
-  signal?: AbortSignal
-): Promise<ByteRangeResult | null> {
-  try {
-    const res = await fetch(url, {
-      headers: { Range: `bytes=${start}-${end}` },
-      signal,
-    });
-    if (res.status !== 206 && res.status !== 200) return null;
+class RangeFetchContext {
+  readonly originalUrl: string;
+  private directUrl: string | null = null;
+  private directBlocked = false;
+  private proxyBase: string;
 
+  constructor(originalUrl: string) {
+    this.originalUrl = originalUrl;
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+    this.proxyBase = `${apiBase}/api/subtitle-extract`;
+  }
+
+  private parseRangeResponse(res: Response, buffer: ArrayBuffer): ByteRangeResult {
     let totalSize: number | null = null;
     const contentRange = res.headers.get('Content-Range');
     if (contentRange) {
@@ -224,10 +242,64 @@ async function fetchByteRange(
         totalSize = Number.parseInt(match[1], 10);
       }
     }
-    const buffer = await res.arrayBuffer();
-    return { buffer, totalSize };
-  } catch {
-    return null;
+    const resolved = res.headers.get('X-Resolved-Url') || res.url || undefined;
+    return { buffer, totalSize, resolvedUrl: resolved };
+  }
+
+  async fetchRange(
+    start: number,
+    end: number,
+    signal?: AbortSignal
+  ): Promise<ByteRangeResult | null> {
+    const rangeHeader = `bytes=${start}-${end}`;
+
+    // 1. Try direct fetch (works immediately on CORS-enabled CDNs or resolved redirect URLs)
+    if (!this.directBlocked) {
+      const target = this.directUrl || this.originalUrl;
+      try {
+        const res = await fetch(target, {
+          headers: { Range: rangeHeader },
+          signal,
+        });
+        if (res.status === 206 || res.status === 200) {
+          const buf = await res.arrayBuffer();
+          if (res.url && res.url !== this.originalUrl) {
+            this.directUrl = res.url;
+          }
+          return this.parseRangeResponse(res, buf);
+        }
+      } catch {
+        // Blocked by CORS or network error -> fall back to Worker Range proxy
+        this.directBlocked = true;
+      }
+    }
+
+    // 2. Fallback through Worker /api/subtitle-extract?url=...
+    try {
+      const proxyUrl = `${this.proxyBase}?url=${encodeURIComponent(this.originalUrl)}`;
+      const res = await fetch(proxyUrl, {
+        headers: { Range: rangeHeader },
+        signal,
+      });
+      if (res.status !== 206 && res.status !== 200) return null;
+      const buf = await res.arrayBuffer();
+      const parsed = this.parseRangeResponse(res, buf);
+
+      // If proxy resolved a redirect to a CORS-enabled CDN (e.g. HF CDN), allow fast direct reads
+      if (
+        this.directBlocked &&
+        !this.directUrl &&
+        parsed.resolvedUrl &&
+        parsed.resolvedUrl !== this.originalUrl
+      ) {
+        this.directUrl = parsed.resolvedUrl;
+        this.directBlocked = false;
+      }
+
+      return parsed;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -241,168 +313,299 @@ function toMp4BoxBuffer(ab: ArrayBuffer, fileStart: number): MP4BufferWithStart 
   return buf;
 }
 
-async function extractMp4Subtitles(
-  url: string,
+interface RawMp4SampleMeta {
+  offset: number;
+  size: number;
+  cts: number;
+  dts?: number;
+  duration: number;
+  timescale?: number;
+}
+
+interface SampleBatch {
+  trackId: number;
+  codec: string;
+  trackTimescale: number;
+  start: number;
+  end: number;
+  samples: RawMp4SampleMeta[];
+}
+
+function decodeTx3gSampleBytes(bytes: Uint8Array): string {
+  if (bytes.length < 2) return '';
+  const textLen = (bytes[0] << 8) | bytes[1];
+  if (textLen === 0 || 2 + textLen > bytes.length) {
+    if (textLen === 0) return '';
+    return new TextDecoder('utf-8').decode(bytes.subarray(2)).replace(/\0/g, '').trim();
+  }
+  return new TextDecoder('utf-8')
+    .decode(bytes.subarray(2, 2 + textLen))
+    .replace(/\0/g, '')
+    .trim();
+}
+
+function decodeWvttSampleBytes(bytes: Uint8Array): string {
+  const decoder = new TextDecoder('utf-8');
+  // Scan ISO BMFF boxes for 'payl' (VTTCuePayloadBox) inside 'vttc'
+  let pos = 0;
+  const parts: string[] = [];
+  while (pos + 8 <= bytes.length) {
+    const size =
+      (bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3];
+    const boxType = String.fromCharCode(
+      bytes[pos + 4],
+      bytes[pos + 5],
+      bytes[pos + 6],
+      bytes[pos + 7]
+    );
+    if (size < 8 || pos + size > bytes.length) break;
+    if (boxType === 'vttc') {
+      let inner = pos + 8;
+      const boxEnd = pos + size;
+      while (inner + 8 <= boxEnd) {
+        const iSize =
+          (bytes[inner] << 24) |
+          (bytes[inner + 1] << 16) |
+          (bytes[inner + 2] << 8) |
+          bytes[inner + 3];
+        const iType = String.fromCharCode(
+          bytes[inner + 4],
+          bytes[inner + 5],
+          bytes[inner + 6],
+          bytes[inner + 7]
+        );
+        if (iSize < 8 || inner + iSize > boxEnd) break;
+        if (iType === 'payl') {
+          parts.push(decoder.decode(bytes.subarray(inner + 8, inner + iSize)));
+        }
+        inner += iSize;
+      }
+    }
+    pos += size;
+  }
+  if (parts.length > 0) return parts.join('\n').trim();
+  return decoder.decode(bytes).replace(/\0/g, '').trim();
+}
+
+function decodeSubtitleSample(bytes: Uint8Array, codec: string): string {
+  if (/tx3g/i.test(codec)) {
+    return decodeTx3gSampleBytes(bytes);
+  }
+  if (/wvtt/i.test(codec)) {
+    return decodeWvttSampleBytes(bytes);
+  }
+  return new TextDecoder('utf-8').decode(bytes).replace(/\0/g, '').trim();
+}
+
+function buildSampleBatches(
+  track: Track,
+  samples: RawMp4SampleMeta[]
+): SampleBatch[] {
+  const codec = track.codec || '';
+  const trackTimescale = track.timescale || 1000;
+  const isTx3g = /tx3g/i.test(codec);
+
+  const nonEmpty = samples.filter((s) => s.offset >= 0 && s.size > (isTx3g ? 2 : 0));
+  const sorted = [...nonEmpty].sort((a, b) => a.offset - b.offset);
+
+  const batches: SampleBatch[] = [];
+  const MAX_GAP = 16_384; // Merge samples within 16 KB
+  const MAX_BATCH_BYTES = 262_144; // Max 256 KB per Range request
+
+  for (const sample of sorted) {
+    const sStart = sample.offset;
+    const sEnd = sample.offset + sample.size - 1;
+    const last = batches[batches.length - 1];
+    if (last && sStart <= last.end + MAX_GAP && sEnd - last.start + 1 <= MAX_BATCH_BYTES) {
+      last.end = Math.max(last.end, sEnd);
+      last.samples.push(sample);
+    } else {
+      batches.push({
+        trackId: track.id,
+        codec,
+        trackTimescale,
+        start: sStart,
+        end: sEnd,
+        samples: [sample],
+      });
+    }
+  }
+
+  return batches;
+}
+
+function decodeBatchCues(batch: SampleBatch, data: ArrayBuffer): SubtitleCue[] {
+  const bytes = new Uint8Array(data);
+  const cues: SubtitleCue[] = [];
+  for (const sample of batch.samples) {
+    const relStart = sample.offset - batch.start;
+    const relEnd = relStart + sample.size;
+    if (relStart < 0 || relEnd > bytes.length) continue;
+    const slice = bytes.subarray(relStart, relEnd);
+    const text = decodeSubtitleSample(slice, batch.codec);
+    if (!text) continue;
+
+    const ts = sample.timescale || batch.trackTimescale || 1000;
+    const startSec = (sample.cts ?? sample.dts ?? 0) / ts;
+    const endSec = startSec + Math.max(0.5, (sample.duration || ts) / ts);
+    cues.push({ startSec, endSec, text });
+  }
+  return cues;
+}
+
+async function extractMp4SubtitleSession(
+  fetcher: RangeFetchContext,
   initialRange: ByteRangeResult,
   signal?: AbortSignal
-): Promise<ExtractedSubtitleTrack[]> {
+): Promise<SubtitleExtractionSession | null> {
   const mp4File = createFile();
   let movieInfo: Movie | null = null;
-
-  const collectedSamples = new Map<number, Sample[]>();
 
   mp4File.onReady = (info) => {
     movieInfo = info;
   };
 
-  mp4File.onSamples = (trackId, _user, samples) => {
-    const existing = collectedSamples.get(trackId) ?? [];
-    existing.push(...samples);
-    collectedSamples.set(trackId, existing);
-  };
-
   let nextOffset = mp4File.appendBuffer(toMp4BoxBuffer(initialRange.buffer, 0));
   const totalSize = initialRange.totalSize;
 
-  // Jump via Range requests (up to 4 jumps) to locate moov atom if placed at the end of MP4
+  // Jump via Range requests (up to 8 jumps of 2 MB) to locate & parse full moov box
   let jumps = 0;
   while (
     !movieInfo &&
     typeof nextOffset === 'number' &&
     nextOffset > 0 &&
-    jumps < 4 &&
+    jumps < 8 &&
     !signal?.aborted
   ) {
     jumps++;
     const rangeEnd = totalSize
-      ? Math.min(totalSize - 1, nextOffset + 1024 * 1024 - 1)
-      : nextOffset + 1024 * 1024 - 1;
+      ? Math.min(totalSize - 1, nextOffset + 2 * 1024 * 1024 - 1)
+      : nextOffset + 2 * 1024 * 1024 - 1;
     if (rangeEnd < nextOffset) break;
 
-    const chunk = await fetchByteRange(url, nextOffset, rangeEnd, signal);
+    const chunk = await fetcher.fetchRange(nextOffset, rangeEnd, signal);
     if (!chunk || chunk.buffer.byteLength === 0) break;
     nextOffset = mp4File.appendBuffer(toMp4BoxBuffer(chunk.buffer, nextOffset));
   }
 
   const readyMovie = movieInfo as Movie | null;
-  if (!readyMovie) return [];
+  if (!readyMovie) return null;
 
   const subTracks = readyMovie.tracks.filter(
-    (t) =>
-      t.type === 'subtitles' ||
-      /tx3g|wvtt|stpp|sbtl|text/i.test(t.codec || '')
+    (t) => t.type === 'subtitles' || /tx3g|wvtt|stpp|sbtl|text/i.test(t.codec || '')
+  );
+  if (subTracks.length === 0) return null;
+
+  const hasIndonesianTrack = subTracks.some(
+    (t, idx) => formatSubtitleTrackLabel(t.language, t.name, idx).isIndonesian
   );
 
-  if (subTracks.length === 0) return [];
-
-  // Request extraction of subtitle samples
-  const byteRangesToFetch: { start: number; end: number }[] = [];
-  for (const track of subTracks) {
-    mp4File.setExtractionOptions(track.id, null, { nbSamples: 4000 });
-    const internalTrack = mp4File.getTrackById(track.id) as unknown as {
-      samples?: { offset: number; size: number }[];
-    } | null;
-
-    for (const sample of internalTrack?.samples ?? []) {
-      if (sample.size <= 0 || sample.offset < 0) continue;
-      const sStart = sample.offset;
-      const sEnd = sample.offset + sample.size - 1;
-      const last = byteRangesToFetch[byteRangesToFetch.length - 1];
-      if (last && sStart <= last.end + 65_536) {
-        last.end = Math.max(last.end, sEnd);
-      } else {
-        byteRangesToFetch.push({ start: sStart, end: sEnd });
-      }
-    }
-  }
-
-  mp4File.start();
-
-  // Fetch only the subtitle sample byte ranges (capped at 16 ranges / 2 MB total)
-  let fetchedBytes = 0;
-  for (const range of byteRangesToFetch.slice(0, 16)) {
-    if (signal?.aborted || fetchedBytes > 2 * 1024 * 1024) break;
-    const clampedEnd = Math.min(range.end, range.start + 512 * 1024 - 1);
-    const chunk = await fetchByteRange(url, range.start, clampedEnd, signal);
-    if (!chunk) continue;
-    fetchedBytes += chunk.buffer.byteLength;
-    mp4File.appendBuffer(toMp4BoxBuffer(chunk.buffer, range.start));
-  }
-  mp4File.flush();
-
-  const decoder = new TextDecoder('utf-8');
-  const tx3gParser = new TX3GParser();
-  const vttParser = new VTTin4Parser();
-
-  const results: ExtractedSubtitleTrack[] = [];
+  const trackEntries: {
+    trackMeta: ExtractedSubtitleTrack;
+    batches: SampleBatch[];
+  }[] = [];
 
   subTracks.forEach((track, idx) => {
-    const samples = collectedSamples.get(track.id) ?? [];
-    const meta = formatSubtitleTrackLabel(track.language, track.name, idx);
-    const cues: { startSec: number; endSec: number; text: string }[] = [];
-    let rawAssLines: string[] = [];
+    const labelInfo = formatSubtitleTrackLabel(track.language, track.name, idx);
+    const isDefault = labelInfo.isIndonesian || (!hasIndonesianTrack && idx === 0);
+    const internalTrack = mp4File.getTrackById(track.id) as unknown as {
+      samples?: RawMp4SampleMeta[];
+    } | null;
+    const batches = buildSampleBatches(track, internalTrack?.samples ?? []);
 
-    for (const sample of samples) {
-      if (!sample.data || sample.data.byteLength === 0) continue;
-      const timescale = sample.timescale || track.timescale || 1000;
-      const startSec = (sample.cts ?? sample.dts ?? 0) / timescale;
-      const endSec = startSec + (sample.duration || timescale) / timescale;
-
-      let text = '';
-      if (/tx3g/i.test(track.codec || '')) {
-        try {
-          text = tx3gParser.parseSample(sample) || '';
-        } catch {
-          text = decoder.decode(sample.data);
-        }
-      } else if (/wvtt/i.test(track.codec || '')) {
-        try {
-          text = vttParser.getText(startSec, endSec, sample.data) || '';
-        } catch {
-          text = decoder.decode(sample.data);
-        }
-      } else {
-        text = decoder.decode(sample.data);
-      }
-
-      const clean = text.replace(/\0/g, '').trim();
-      if (!clean) continue;
-      if (clean.includes('[Script Info]') || clean.startsWith('Dialogue:')) {
-        rawAssLines.push(clean);
-      }
-      cues.push({ startSec, endSec, text: clean });
-    }
-
-    if (rawAssLines.length > 0 && rawAssLines.join('\n').includes('[Script Info]')) {
-      const assScript = rawAssLines.join('\n');
-      results.push({
+    trackEntries.push({
+      trackMeta: {
         id: `mp4-sub-${track.id}`,
-        label: meta.label,
-        srclang: meta.srclang,
-        isIndonesian: meta.isIndonesian,
-        format: 'ass',
-        vttContent: assToWebVtt(assScript),
-        assContent: assScript,
-      });
-    } else if (cues.length > 0) {
-      const combinedText = cues.map((c) => c.text).join('\n');
-      const vttContent = /^WEBVTT/i.test(combinedText)
-        ? combinedText
-        : /^\d+\s*\n\d{1,2}:\d{2}:\d{2},\d{3}/m.test(combinedText)
-          ? srtToWebVtt(combinedText)
-          : cuesToWebVtt(cues);
-      results.push({
-        id: `mp4-sub-${track.id}`,
-        label: meta.label,
-        srclang: meta.srclang,
-        isIndonesian: meta.isIndonesian,
+        label: labelInfo.label,
+        srclang: labelInfo.srclang,
+        isIndonesian: labelInfo.isIndonesian,
+        isDefault,
         format: 'vtt',
-        vttContent,
-      });
-    }
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+      batches,
+    });
   });
 
-  return results;
+  // Fetch first 16 cue batches right away so initial subtitles & CC menu work immediately
+  const initialBatches: { entryIdx: number; batch: SampleBatch }[] = [];
+  const remainingBatches: { entryIdx: number; batch: SampleBatch; approxSec: number }[] = [];
+
+  trackEntries.forEach((entry, entryIdx) => {
+    entry.batches.forEach((batch, batchIdx) => {
+      const firstSample = batch.samples[0];
+      const ts = firstSample?.timescale || batch.trackTimescale || 1000;
+      const approxSec = firstSample ? (firstSample.cts ?? firstSample.dts ?? 0) / ts : 0;
+
+      if (batchIdx < 16) {
+        initialBatches.push({ entryIdx, batch });
+      } else {
+        remainingBatches.push({ entryIdx, batch, approxSec });
+      }
+    });
+  });
+
+  const initialCuesByEntry = new Map<number, SubtitleCue[]>();
+  const CONCURRENCY = 8;
+  for (let i = 0; i < initialBatches.length; i += CONCURRENCY) {
+    if (signal?.aborted) break;
+    const slice = initialBatches.slice(i, i + CONCURRENCY);
+    await Promise.all(
+      slice.map(async ({ entryIdx, batch }) => {
+        const res = await fetcher.fetchRange(batch.start, batch.end, signal);
+        if (!res) return;
+        const cues = decodeBatchCues(batch, res.buffer);
+        const list = initialCuesByEntry.get(entryIdx) ?? [];
+        list.push(...cues);
+        initialCuesByEntry.set(entryIdx, list);
+      })
+    );
+  }
+
+  for (let i = 0; i < trackEntries.length; i++) {
+    const cues = (initialCuesByEntry.get(i) ?? []).sort((a, b) => a.startSec - b.startSec);
+    trackEntries[i].trackMeta.vttContent = cuesToWebVtt(cues);
+    trackEntries[i].trackMeta.initialCueKeys = cues.map(
+      (c) => `${c.startSec.toFixed(3)}:${c.endSec.toFixed(3)}`
+    );
+  }
+
+  const tracks = trackEntries.map((e) => e.trackMeta);
+
+  const startBackgroundLoading = async (
+    onCue: (trackId: string, cue: SubtitleCue) => void,
+    getCurrentTime: () => number
+  ) => {
+    const pending = [...remainingBatches];
+    const BG_CONCURRENCY = 10;
+
+    while (pending.length > 0 && !signal?.aborted) {
+      const nowSec = getCurrentTime();
+      // Prioritize subtitle batches near current playback time (forward window first)
+      pending.sort((a, b) => {
+        const da = a.approxSec >= nowSec - 5 ? a.approxSec - nowSec : nowSec - a.approxSec + 3600;
+        const db = b.approxSec >= nowSec - 5 ? b.approxSec - nowSec : nowSec - b.approxSec + 3600;
+        return da - db;
+      });
+
+      const chunk = pending.splice(0, BG_CONCURRENCY);
+      await Promise.all(
+        chunk.map(async ({ entryIdx, batch }) => {
+          if (signal?.aborted) return;
+          const res = await fetcher.fetchRange(batch.start, batch.end, signal);
+          if (!res || signal?.aborted) return;
+          const cues = decodeBatchCues(batch, res.buffer);
+          const trackId = trackEntries[entryIdx].trackMeta.id;
+          for (const cue of cues) {
+            onCue(trackId, cue);
+          }
+        })
+      );
+    }
+  };
+
+  return { tracks, startBackgroundLoading };
 }
 
 // ---------- Lightweight MKV / WebM EBML Track & Subtitle Inspector ----------
@@ -441,7 +644,6 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
   const decoder = new TextDecoder('utf-8');
   const tracks: MkvSubtitleTrackMeta[] = [];
 
-  // Search for Tracks element ID (0x16 0x54 0xAE 0x6B)
   let tracksOffset = -1;
   for (let i = 0; i < bytes.length - 8; i++) {
     if (
@@ -471,7 +673,6 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
     pos += elSize.length;
     const elEnd = Math.min(tracksEnd, pos + elSize.value);
 
-    // TrackEntry (0xAE)
     if (elId.value === 0xae) {
       let trackNumber = 0;
       let trackType = 0;
@@ -519,17 +720,28 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
   return tracks;
 }
 
-function extractMkvSubtitles(buffer: ArrayBuffer): ExtractedSubtitleTrack[] {
+function extractMkvSubtitleSession(buffer: ArrayBuffer): SubtitleExtractionSession | null {
   const bytes = new Uint8Array(buffer);
-  if (bytes.length < 4 || bytes[0] !== 0x1a || bytes[1] !== 0x45 || bytes[2] !== 0xdf || bytes[3] !== 0xa3) {
-    return [];
+  if (
+    bytes.length < 4 ||
+    bytes[0] !== 0x1a ||
+    bytes[1] !== 0x45 ||
+    bytes[2] !== 0xdf ||
+    bytes[3] !== 0xa3
+  ) {
+    return null;
   }
 
   const mkvTracks = parseMkvTrackEntries(bytes);
-  if (mkvTracks.length === 0) return [];
+  if (mkvTracks.length === 0) return null;
 
-  return mkvTracks.map((t, idx) => {
+  const hasIndonesian = mkvTracks.some(
+    (t, idx) => formatSubtitleTrackLabel(t.language, t.name, idx).isIndonesian
+  );
+
+  const tracks: ExtractedSubtitleTrack[] = mkvTracks.map((t, idx) => {
     const meta = formatSubtitleTrackLabel(t.language, t.name, idx);
+    const isDefault = meta.isIndonesian || (!hasIndonesian && idx === 0);
     const isAss = /S_TEXT\/(ASS|SSA)/i.test(t.codecId);
     if (isAss && t.codecPrivate) {
       return {
@@ -537,9 +749,11 @@ function extractMkvSubtitles(buffer: ArrayBuffer): ExtractedSubtitleTrack[] {
         label: meta.label,
         srclang: meta.srclang,
         isIndonesian: meta.isIndonesian,
+        isDefault,
         format: 'ass',
         vttContent: assToWebVtt(t.codecPrivate),
         assContent: t.codecPrivate,
+        initialCueKeys: [],
       };
     }
 
@@ -548,25 +762,31 @@ function extractMkvSubtitles(buffer: ArrayBuffer): ExtractedSubtitleTrack[] {
       label: meta.label,
       srclang: meta.srclang,
       isIndonesian: meta.isIndonesian,
+      isDefault,
       format: 'vtt',
       vttContent: 'WEBVTT\n\n',
+      initialCueKeys: [],
     };
   });
+
+  return {
+    tracks,
+    startBackgroundLoading: async () => undefined,
+  };
 }
 
-export async function extractEmbeddedSubtitlesFromUrl(
+export async function startEmbeddedSubtitleExtraction(
   url: string,
   signal?: AbortSignal
-): Promise<ExtractedSubtitleTrack[]> {
-  // Fetch only the first 512 KB via HTTP Range Request
-  const initial = await fetchByteRange(url, 0, 512 * 1024 - 1, signal);
-  if (!initial || initial.buffer.byteLength < 12) return [];
+): Promise<SubtitleExtractionSession | null> {
+  const fetcher = new RangeFetchContext(url);
+  const initial = await fetcher.fetchRange(0, 512 * 1024 - 1, signal);
+  if (!initial || initial.buffer.byteLength < 12) return null;
 
   const bytes = new Uint8Array(initial.buffer);
-  // Check for MKV / WebM EBML header
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
-    return extractMkvSubtitles(initial.buffer);
+    return extractMkvSubtitleSession(initial.buffer);
   }
 
-  return extractMp4Subtitles(url, initial, signal);
+  return extractMp4SubtitleSession(fetcher, initial, signal);
 }

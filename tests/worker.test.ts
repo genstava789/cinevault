@@ -586,4 +586,23 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     expect(vttFromAss).toContain('00:00:02.000 --> 00:00:05.500');
     expect(vttFromAss).toContain('Selamat datang!\nBaris kedua');
   });
+
+  it('blocks private/invalid URLs on /api/subtitle-extract', async () => {
+    const badUrlRes = await app.request('/api/subtitle-extract?url=javascript:alert(1)', {}, {});
+    expect(badUrlRes.status).toBe(400);
+
+    const ssrfRes = await app.request(
+      '/api/subtitle-extract?url=http://127.0.0.1:8787/secret.mp4',
+      {},
+      {}
+    );
+    expect(ssrfRes.status).toBe(403);
+
+    const privateNetRes = await app.request(
+      '/api/subtitle-extract?url=http://192.168.1.10/movie.mp4',
+      {},
+      {}
+    );
+    expect(privateNetRes.status).toBe(403);
+  });
 });

@@ -43,7 +43,8 @@ app.use(
       return list.includes(origin) ? origin : '';
     },
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
+    allowHeaders: ['Content-Type', 'Authorization', 'Range'],
+    exposeHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'X-Resolved-Url'],
     credentials: true,
     maxAge: 86400,
   })
@@ -231,6 +232,108 @@ app.get('/api/settings/tmdb', async (c) => {
   return c.json({
     tmdb_api_key: tmdbApiKey,
   });
+});
+
+function isBlockedInternalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipv4Match = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a === 10 || a === 127 || (a === 169 && b === 254) || (a === 192 && b === 168)) {
+      return true;
+    }
+    if (a === 172 && b >= 16 && b <= 31) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// CORS-safe HTTP Range proxy for client-side mp4box/subtitle extraction
+app.get('/api/subtitle-extract', async (c) => {
+  const targetUrl = c.req.query('url')?.trim() || '';
+  if (!isSafeHttpUrl(targetUrl)) {
+    return c.json({ error: 'Parameter url tidak valid.' }, 400);
+  }
+
+  const parsedTarget = new URL(targetUrl);
+  if (isBlockedInternalHostname(parsedTarget.hostname)) {
+    return c.json({ error: 'Host tujuan tidak diizinkan.' }, 403);
+  }
+
+  let rangeHeader = c.req.header('Range')?.trim() || '';
+  if (!rangeHeader) {
+    const startParam = c.req.query('start');
+    const endParam = c.req.query('end');
+    if (startParam && endParam && /^\d+$/.test(startParam) && /^\d+$/.test(endParam)) {
+      rangeHeader = `bytes=${startParam}-${endParam}`;
+    } else {
+      rangeHeader = 'bytes=0-1048575';
+    }
+  }
+
+  const rangeMatch = rangeHeader.match(/^bytes=(\d+)-(\d*)$/i);
+  if (!rangeMatch) {
+    return c.json({ error: 'Header Range tidak valid.' }, 400);
+  }
+
+  const start = Number.parseInt(rangeMatch[1], 10);
+  const rawEnd = rangeMatch[2] ? Number.parseInt(rangeMatch[2], 10) : start + 2 * 1024 * 1024 - 1;
+  // Cap any single proxy chunk to 4 MB to stay lightweight on Workers
+  const clampedEnd = Math.min(rawEnd, start + 4 * 1024 * 1024 - 1);
+  if (clampedEnd < start) {
+    return c.json({ error: 'Rentang byte tidak valid.' }, 400);
+  }
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      headers: {
+        Range: `bytes=${start}-${clampedEnd}`,
+      },
+      redirect: 'follow',
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      return c.json({ error: `Upstream mengembalikan status ${upstream.status}.` }, 502);
+    }
+
+    const headers = new Headers();
+    headers.set('Access-Control-Allow-Origin', '*');
+    headers.set('Access-Control-Allow-Headers', 'Range, Content-Type');
+    headers.set(
+      'Access-Control-Expose-Headers',
+      'Content-Range, Accept-Ranges, Content-Length, X-Resolved-Url'
+    );
+    headers.set('Content-Type', upstream.headers.get('Content-Type') || 'application/octet-stream');
+    headers.set('Cache-Control', 'public, max-age=300');
+
+    const contentRange = upstream.headers.get('Content-Range');
+    if (contentRange) headers.set('Content-Range', contentRange);
+    const acceptRanges = upstream.headers.get('Accept-Ranges');
+    if (acceptRanges) headers.set('Accept-Ranges', acceptRanges);
+    const contentLength = upstream.headers.get('Content-Length');
+    if (contentLength) headers.set('Content-Length', contentLength);
+    if (upstream.url) headers.set('X-Resolved-Url', upstream.url);
+
+    return new Response(upstream.body, {
+      status: upstream.status === 206 ? 206 : 200,
+      headers,
+    });
+  } catch (err) {
+    console.error('GET /api/subtitle-extract error:', err);
+    return c.json({ error: 'Gagal mengambil rentang byte dari sumber video.' }, 502);
+  }
 });
 
 // ---------- Public Posts Catalog ----------

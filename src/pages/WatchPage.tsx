@@ -378,7 +378,15 @@ export function WatchPage() {
             Kembali
           </Button>
 
-          {serverList.length > 0 ? (
+          {serverList.length === 1 ? (
+            <button
+              type="button"
+              onClick={() => setSelectedServerIndex(0)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm"
+            >
+              {serverList[0].label}
+            </button>
+          ) : serverList.length >= 2 ? (
             <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-[#12131a] p-1">
               {serverList.map((srv, idx) => (
                 <button
