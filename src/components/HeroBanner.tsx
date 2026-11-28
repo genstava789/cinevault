@@ -109,30 +109,31 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
 
   return (
     <section
-      className="relative w-full overflow-hidden pt-14 md:pt-0"
+      className="mx-auto w-full max-w-7xl px-4 pt-16 sm:px-6 md:pt-18 lg:px-8"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      <div ref={emblaRef} className="overflow-hidden">
-        <div className="flex">
-          {slides.map((item, idx) => {
-            const watchUrl = getWatchUrl(item);
-            const releaseType = item.releaseType || 'WEB-DL';
-            const mediaLabel = item.mediaType === 'tv' ? 'Serial TV' : 'Film';
+      <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0b0c10]">
+        <div ref={emblaRef} className="overflow-hidden">
+          <div className="flex">
+            {slides.map((item, idx) => {
+              const watchUrl = getWatchUrl(item);
+              const releaseType = item.releaseType || 'WEB-DL';
+              const mediaLabel = item.mediaType === 'tv' ? 'Serial TV' : 'Film';
 
-            return (
-              <div
-                key={`${item.id}-${idx}`}
-                className="relative aspect-[16/9] w-full shrink-0 md:aspect-[21/9]"
-              >
-                {/* Landscape-only HD Backdrop (never falls back to vertical poster) */}
-                <HeroSlideBackdrop item={item} />
+              return (
+                <div
+                  key={`${item.id}-${idx}`}
+                  className="relative aspect-[16/9] w-full shrink-0 md:aspect-auto md:h-[460px] lg:h-[520px]"
+                >
+                  {/* Landscape-only HD Backdrop (never falls back to vertical poster) */}
+                  <HeroSlideBackdrop item={item} />
 
-                {/* Bottom-half dark gradient only so top & center artwork remain crystal clear */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-linear-to-t from-[#0b0c10] via-[#0b0c10]/70 to-transparent" />
+                  {/* Bottom-half dark gradient only so top & center artwork remain crystal clear */}
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-linear-to-t from-[#0b0c10] via-[#0b0c10]/70 to-transparent" />
 
-                {/* Bottom-Left Aligned Hero Content */}
-                <div className="relative z-20 mx-auto flex h-full max-w-7xl flex-col items-start justify-end px-4 pb-8 text-left sm:px-6 sm:pb-12">
+                  {/* Bottom-Left Aligned Hero Content */}
+                  <div className="relative z-20 flex h-full flex-col items-start justify-end px-4 pb-8 text-left sm:px-6 sm:pb-12 lg:px-8">
                   <div className="flex w-full max-w-xl flex-col items-start space-y-2.5 sm:space-y-3">
                     {/* 1. Official TMDB PNG Title Logo (or fallback text title) */}
                     <HeroSlideLogo item={item} />
@@ -182,7 +183,7 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
 
       {/* Minimal Pagination Dots + Desktop Arrows */}
       {slides.length > 1 ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-30 mx-auto flex max-w-7xl items-center justify-between px-4 sm:bottom-4 sm:px-6">
+        <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-30 flex items-center justify-between px-4 sm:bottom-4 sm:px-6 lg:px-8">
           <div className="pointer-events-auto flex items-center gap-1.5">
             {slides.map((_, i) => (
               <button
@@ -222,6 +223,7 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
           </div>
         </div>
       ) : null}
+      </div>
     </section>
   );
 }

@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   Search,
+  Shapes,
   Tv,
   User,
   X,
@@ -98,6 +99,14 @@ export function Navbar() {
     { to: '/', label: 'Beranda', icon: LayoutGrid },
     { to: '/movies', label: 'Film', icon: Film },
     { to: '/tv', label: 'Serial TV', icon: Tv },
+    { to: '/genre', label: 'Genre', icon: Shapes },
+  ];
+
+  const mobileBottomNavItems = [
+    { to: '/', label: 'Beranda', icon: LayoutGrid },
+    { to: '/movies', label: 'Film', icon: Film },
+    { to: '/tv', label: 'Series', icon: Tv },
+    { to: '/genre', label: 'Genre', icon: Shapes },
   ];
 
   const isNavActive = (to: string) => {
@@ -109,7 +118,7 @@ export function Navbar() {
     <>
       {/* Seamless Top Header: Wordmark left, frameless Profile + Hamburger right */}
       <header className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.06] bg-[#0b0c10]/85 backdrop-blur-md">
-        <nav className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+        <nav className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <Link
             to="/"
             className="inline-flex h-6 shrink-0 items-center font-sans text-[20px] leading-[24px] tracking-tight select-none"
@@ -140,6 +149,14 @@ export function Navbar() {
                 </Link>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/8 hover:text-zinc-100"
+            >
+              <Search className="size-3.5" />
+              Cari
+            </button>
           </div>
 
           {/* Right Actions: Frameless Profile Dropdown + Mobile Hamburger */}
@@ -362,8 +379,8 @@ export function Navbar() {
         aria-label="Navigasi Mobile"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-neutral-950/88 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
       >
-        <div className="mx-auto grid h-16 max-w-md grid-cols-4 items-center px-2">
-          {desktopNavItems.map((item) => {
+        <div className="mx-auto grid h-16 max-w-md grid-cols-5 items-center px-1.5">
+          {mobileBottomNavItems.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.to);
             return (
@@ -376,7 +393,7 @@ export function Navbar() {
                 )}
               >
                 {active ? (
-                  <span className="absolute top-0 h-0.5 w-8 rounded-full bg-indigo-400" />
+                  <span className="absolute top-0 h-0.5 w-7 rounded-full bg-indigo-400" />
                 ) : null}
                 <Icon className={cn('size-4.5', active ? 'text-indigo-400' : 'text-zinc-400')} />
                 <span>{item.label}</span>
@@ -389,17 +406,10 @@ export function Navbar() {
             onClick={() => setSearchOpen(true)}
             className={cn(
               'relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
-              searchOpen || location.pathname === '/browse'
-                ? 'text-white'
-                : 'text-zinc-400 hover:text-zinc-200'
+              searchOpen ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
             )}
           >
-            <Search
-              className={cn(
-                'size-4.5',
-                searchOpen || location.pathname === '/browse' ? 'text-indigo-400' : 'text-zinc-400'
-              )}
-            />
+            <Search className={cn('size-4.5', searchOpen ? 'text-indigo-400' : 'text-zinc-400')} />
             <span>Cari</span>
           </button>
         </div>

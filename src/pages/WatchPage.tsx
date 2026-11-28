@@ -355,7 +355,7 @@ export function WatchPage() {
         </div>
       ) : null}
 
-      <div className="relative z-10 mx-auto max-w-7xl px-4 pt-20 sm:px-6">
+      <div className="relative z-10 mx-auto max-w-7xl px-4 pt-20 sm:px-6 lg:px-8">
         {/* 1. History-aware Back button + Video source toggle */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <Button type="button" variant="glass" size="sm" onClick={handleBack}>

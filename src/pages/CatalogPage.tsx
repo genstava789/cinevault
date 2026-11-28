@@ -6,11 +6,19 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Globe,
+  Shapes,
+  X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useSearchParams } from 'react-router';
 import { MovieCard } from '@/components/MovieCard';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
-import { type CatalogSortOption, fetchDiscoverByType } from '@/lib/tmdb';
+import {
+  CATALOG_GENRES,
+  type CatalogSortOption,
+  fetchDiscoverByType,
+  searchTmdb,
+} from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 import type { MediaCardItem, MediaType } from '@/types/media';
 
@@ -19,9 +27,11 @@ interface CatalogPageProps {
 }
 
 const SORT_OPTIONS: { value: CatalogSortOption; label: string }[] = [
-  { value: 'latest', label: 'Terbaru' },
-  { value: 'rating', label: 'Rating Tertinggi' },
-  { value: 'year', label: 'Tahun Rilis' },
+  { value: 'newest', label: 'Terbaru' },
+  { value: 'oldest', label: 'Terlama' },
+  { value: 'title_asc', label: 'Judul A–Z' },
+  { value: 'rating_desc', label: 'Rating Tertinggi' },
+  { value: 'release_desc', label: 'Tahun Rilis' },
 ];
 
 const LANGUAGE_OPTIONS = [
@@ -32,6 +42,15 @@ const LANGUAGE_OPTIONS = [
   { value: 'ja', label: 'Jepang (ja)' },
   { value: 'zh', label: 'Mandarin (zh)' },
 ];
+
+function parseSortParam(raw: string | null): CatalogSortOption {
+  if (raw === 'oldest' || raw === 'title_asc' || raw === 'rating_desc' || raw === 'release_desc') {
+    return raw;
+  }
+  if (raw === 'rating') return 'rating_desc';
+  if (raw === 'year') return 'release_desc';
+  return 'newest';
+}
 
 function getVisiblePageNumbers(current: number, total: number): number[] {
   const maxButtons = 3;
@@ -45,91 +64,136 @@ function getVisiblePageNumbers(current: number, total: number): number[] {
 }
 
 export function CatalogPage({ mediaType }: CatalogPageProps) {
-  return <CatalogPageInner key={mediaType} mediaType={mediaType} />;
-}
+  const [searchParams, setSearchParams] = useSearchParams();
 
-function CatalogPageInner({ mediaType }: CatalogPageProps) {
-  const [sort, setSort] = useState<CatalogSortOption>('latest');
-  const [language, setLanguage] = useState<string>('all');
-  const [page, setPage] = useState<number>(1);
+  const sort = parseSortParam(searchParams.get('sort'));
+  const genre = searchParams.get('genre')?.trim() || 'all';
+  const language = searchParams.get('lang')?.trim() || 'all';
+  const searchQuery = searchParams.get('q')?.trim() || '';
+  const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
+
+  const updateParams = (updates: Record<string, string | null>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (!v || v === 'all' || (k === 'page' && v === '1') || (k === 'sort' && v === 'newest')) {
+        next.delete(k);
+      } else {
+        next.set(k, v);
+      }
+    }
+    setSearchParams(next);
+  };
 
   const cmsQuery = useQuery({
-    queryKey: ['catalog-cms', mediaType],
-    queryFn: () => fetchPublicPosts({ page: 1, limit: 50, mediaType }),
+    queryKey: ['catalog-cms', mediaType, searchQuery],
+    queryFn: () => fetchPublicPosts({ page: 1, limit: 50, mediaType, q: searchQuery || undefined }),
     staleTime: 60_000,
   });
 
   const cmsFiltered = useMemo(() => {
-    const cards = (cmsQuery.data?.items ?? []).map(postRecordToCard);
-    const langFiltered =
-      language === 'all' ? cards : cards.filter((item) => item.originalLanguage === language);
-
-    if (sort === 'rating') {
-      return [...langFiltered].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    let cards = (cmsQuery.data?.items ?? []).map(postRecordToCard);
+    if (language !== 'all') {
+      cards = cards.filter((item) => item.originalLanguage === language);
     }
-    if (sort === 'year') {
-      return [...langFiltered].sort(
+    if (genre !== 'all') {
+      const selectedGenre = CATALOG_GENRES.find((g) => String(g.id) === genre);
+      cards = cards.filter(
+        (item) => selectedGenre && item.primaryGenre?.toLowerCase() === selectedGenre.name.toLowerCase()
+      );
+    }
+
+    if (sort === 'oldest') {
+      return [...cards].sort((a, b) =>
+        (a.publishedAt || '').localeCompare(b.publishedAt || '')
+      );
+    }
+    if (sort === 'title_asc') {
+      return [...cards].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    if (sort === 'rating_desc') {
+      return [...cards].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    }
+    if (sort === 'release_desc') {
+      return [...cards].sort(
         (a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0)
       );
     }
-    return langFiltered;
-  }, [cmsQuery.data, language, sort]);
+    return [...cards].sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));
+  }, [cmsQuery.data, language, genre, sort]);
 
-  // Smart < 10 Fallback on page 1, and full TMDB pagination on page >= 2
-  const needsTmdb = page > 1 || (!cmsQuery.isLoading && cmsFiltered.length < 10);
+  // Search mode via ?q=
+  const tmdbSearchQuery = useQuery({
+    queryKey: ['catalog-search-tmdb', mediaType, searchQuery],
+    queryFn: () => searchTmdb(searchQuery, mediaType),
+    enabled: Boolean(searchQuery),
+    staleTime: 5 * 60_000,
+  });
+
+  // Full TMDB Discover catalog whenever CMS < 10 items, genre filter active, or page > 1
+  const needsTmdbDiscover =
+    !searchQuery && (page > 1 || genre !== 'all' || (!cmsQuery.isLoading && cmsFiltered.length < 10));
 
   const tmdbDiscoverQuery = useQuery({
-    queryKey: ['catalog-discover', mediaType, sort, language, page],
-    queryFn: () => fetchDiscoverByType(mediaType, { sort, language, page }),
-    enabled: needsTmdb,
+    queryKey: ['catalog-discover', mediaType, sort, language, genre, page],
+    queryFn: () => fetchDiscoverByType(mediaType, { sort, language, genre, page }),
+    enabled: needsTmdbDiscover,
     staleTime: 15 * 60_000,
   });
 
   const items = useMemo(() => {
+    if (searchQuery) {
+      const seen = new Set(cmsFiltered.map((c) => `${c.mediaType}-${c.tmdbId}`));
+      const tmdbMatches = (tmdbSearchQuery.data?.items ?? []).filter(
+        (item) => !seen.has(`${item.mediaType}-${item.tmdbId}`)
+      );
+      return [...cmsFiltered, ...tmdbMatches];
+    }
+
     if (page === 1) {
       const combined: MediaCardItem[] = [...cmsFiltered];
-      if (combined.length < 10) {
+      if (needsTmdbDiscover) {
         const seen = new Set(combined.map((c) => `${c.mediaType}-${c.tmdbId}`));
         for (const tmdbItem of tmdbDiscoverQuery.data?.items ?? []) {
           if (!seen.has(`${tmdbItem.mediaType}-${tmdbItem.tmdbId}`)) {
             seen.add(`${tmdbItem.mediaType}-${tmdbItem.tmdbId}`);
             combined.push(tmdbItem);
           }
-          if (combined.length >= 20) break;
         }
       }
-      return combined.slice(0, 20);
+      return combined;
     }
 
     const seenCms = new Set(cmsFiltered.map((c) => `${c.mediaType}-${c.tmdbId}`));
     return (tmdbDiscoverQuery.data?.items ?? []).filter(
       (item) => !seenCms.has(`${item.mediaType}-${item.tmdbId}`)
     );
-  }, [page, cmsFiltered, tmdbDiscoverQuery.data]);
+  }, [searchQuery, cmsFiltered, tmdbSearchQuery.data, page, needsTmdbDiscover, tmdbDiscoverQuery.data]);
 
-  const totalPages = Math.max(1, Math.min(20, tmdbDiscoverQuery.data?.totalPages ?? 1));
+  const totalPages = searchQuery
+    ? 1
+    : Math.max(1, tmdbDiscoverQuery.data?.totalPages ?? 1);
   const pageNumbers = getVisiblePageNumbers(page, totalPages);
-  const isLoading = cmsQuery.isLoading || (needsTmdb && tmdbDiscoverQuery.isLoading);
+  const isLoading =
+    cmsQuery.isLoading ||
+    (Boolean(searchQuery) && tmdbSearchQuery.isLoading) ||
+    (needsTmdbDiscover && tmdbDiscoverQuery.isLoading);
 
   const handlePageChange = (nextPage: number) => {
     if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
-    setPage(nextPage);
+    updateParams({ page: String(nextPage) });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-12 sm:px-6">
-      {/* Minimalist Horizontal Filter Bar */}
-      <div className="mb-5 scrollbar-none flex items-center gap-2 overflow-x-auto pb-1">
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-12 sm:px-6 lg:px-8">
+      {/* Filter & Sorting Bar */}
+      <div className="mb-5 flex flex-wrap items-center gap-2 pb-1">
         <div className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-[#12131a] px-3 py-2 text-xs text-zinc-300">
           <ArrowUpDown className="size-3.5 text-indigo-400" />
           <select
             aria-label="Urutkan katalog"
             value={sort}
-            onChange={(e) => {
-              setSort(e.target.value as CatalogSortOption);
-              setPage(1);
-            }}
+            onChange={(e) => updateParams({ sort: e.target.value, page: '1' })}
             className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
           >
             {SORT_OPTIONS.map((opt) => (
@@ -141,14 +205,30 @@ function CatalogPageInner({ mediaType }: CatalogPageProps) {
         </div>
 
         <div className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-[#12131a] px-3 py-2 text-xs text-zinc-300">
+          <Shapes className="size-3.5 text-indigo-400" />
+          <select
+            aria-label="Filter genre"
+            value={genre}
+            onChange={(e) => updateParams({ genre: e.target.value, page: '1' })}
+            className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
+          >
+            <option value="all" className="bg-[#0d1018] text-zinc-100">
+              Semua Genre
+            </option>
+            {CATALOG_GENRES.map((g) => (
+              <option key={g.id} value={String(g.id)} className="bg-[#0d1018] text-zinc-100">
+                {g.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-[#12131a] px-3 py-2 text-xs text-zinc-300">
           <Globe className="size-3.5 text-indigo-400" />
           <select
             aria-label="Filter bahasa atau negara"
             value={language}
-            onChange={(e) => {
-              setLanguage(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateParams({ lang: e.target.value, page: '1' })}
             className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
           >
             {LANGUAGE_OPTIONS.map((opt) => (
@@ -158,10 +238,21 @@ function CatalogPageInner({ mediaType }: CatalogPageProps) {
             ))}
           </select>
         </div>
+
+        {searchQuery ? (
+          <button
+            type="button"
+            onClick={() => updateParams({ q: null, page: '1' })}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+          >
+            <span>Pencarian: &ldquo;{searchQuery}&rdquo;</span>
+            <X className="size-3.5" />
+          </button>
+        ) : null}
       </div>
 
       {isLoading ? (
-        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {Array.from({ length: 12 }).map((_, idx) => (
             <div key={idx} className="aspect-[2/3] animate-pulse rounded-xl bg-white/6" />
           ))}
@@ -171,7 +262,7 @@ function CatalogPageInner({ mediaType }: CatalogPageProps) {
           <p className="text-sm font-medium text-zinc-200">Tidak ada judul untuk filter ini</p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {items.map((item) => (
             <MovieCard key={item.id} item={item} />
           ))}

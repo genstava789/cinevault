@@ -430,25 +430,78 @@ export async function fetchCatalogByType(
   };
 }
 
-export type CatalogSortOption = 'latest' | 'rating' | 'year';
+export interface GenreOption {
+  id: number;
+  name: string;
+  tvGenreId?: number;
+}
+
+export const CATALOG_GENRES: readonly GenreOption[] = [
+  { id: 28, name: 'Action', tvGenreId: 10759 },
+  { id: 12, name: 'Adventure', tvGenreId: 10759 },
+  { id: 16, name: 'Animation' },
+  { id: 35, name: 'Comedy' },
+  { id: 80, name: 'Crime' },
+  { id: 99, name: 'Documentary' },
+  { id: 18, name: 'Drama' },
+  { id: 10751, name: 'Family' },
+  { id: 14, name: 'Fantasy', tvGenreId: 10765 },
+  { id: 36, name: 'History' },
+  { id: 27, name: 'Horror' },
+  { id: 9648, name: 'Mystery' },
+  { id: 10749, name: 'Romance' },
+  { id: 878, name: 'Sci-Fi', tvGenreId: 10765 },
+  { id: 53, name: 'Thriller' },
+];
+
+export type CatalogSortOption =
+  | 'newest'
+  | 'oldest'
+  | 'title_asc'
+  | 'rating_desc'
+  | 'release_desc';
 
 export async function fetchDiscoverByType(
   mediaType: MediaType,
-  options: { sort?: CatalogSortOption; language?: string; page?: number } = {}
+  options: { sort?: CatalogSortOption; language?: string; genre?: string; page?: number } = {}
 ): Promise<{ items: MediaCardItem[]; totalPages: number; isFallback: boolean }> {
-  const { sort = 'latest', language = 'all', page = 1 } = options;
-  const dateField = mediaType === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc';
+  const { sort = 'newest', language = 'all', genre = 'all', page = 1 } = options;
+  const dateFieldDesc = mediaType === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc';
+  const dateFieldAsc = mediaType === 'movie' ? 'primary_release_date.asc' : 'first_air_date.asc';
+  const titleFieldAsc = mediaType === 'movie' ? 'original_title.asc' : 'name.asc';
+
   const sortBy =
-    sort === 'rating' ? 'vote_average.desc' : sort === 'year' ? dateField : 'popularity.desc';
+    sort === 'rating_desc'
+      ? 'vote_average.desc'
+      : sort === 'release_desc'
+        ? dateFieldDesc
+        : sort === 'oldest'
+          ? dateFieldAsc
+          : sort === 'title_asc'
+            ? titleFieldAsc
+            : 'popularity.desc';
 
   const params: Record<string, string | number> = {
     page,
     sort_by: sortBy,
     include_adult: 'false',
-    'vote_count.gte': sort === 'rating' ? 150 : 20,
+    'vote_count.gte': sort === 'rating_desc' ? 150 : 20,
   };
+  if (sort === 'release_desc') {
+    const today = new Date().toISOString().slice(0, 10);
+    params[mediaType === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte'] = today;
+  }
   if (language && language !== 'all') {
     params.with_original_language = language;
+  }
+  if (genre && genre !== 'all') {
+    const genreId = Number.parseInt(genre, 10);
+    if (Number.isInteger(genreId) && genreId > 0) {
+      const matchedGenre = CATALOG_GENRES.find((g) => g.id === genreId);
+      const resolvedGenreId =
+        mediaType === 'tv' && matchedGenre?.tvGenreId ? matchedGenre.tvGenreId : genreId;
+      params.with_genres = resolvedGenreId;
+    }
   }
 
   try {
@@ -470,12 +523,24 @@ export async function fetchDiscoverByType(
   if (language && language !== 'all') {
     fallback = fallback.filter((item) => item.originalLanguage === language);
   }
-  if (sort === 'rating') {
+  if (genre && genre !== 'all') {
+    const genreName = CATALOG_GENRES.find((g) => String(g.id) === genre)?.name;
+    if (genreName) {
+      fallback = fallback.filter((item) => item.primaryGenre === genreName);
+    }
+  }
+  if (sort === 'rating_desc') {
     fallback = [...fallback].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-  } else if (sort === 'year') {
+  } else if (sort === 'release_desc') {
     fallback = [...fallback].sort(
       (a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0)
     );
+  } else if (sort === 'oldest') {
+    fallback = [...fallback].sort(
+      (a, b) => Number(a.releaseYear || 0) - Number(b.releaseYear || 0)
+    );
+  } else if (sort === 'title_asc') {
+    fallback = [...fallback].sort((a, b) => a.title.localeCompare(b.title));
   }
   return { items: fallback, totalPages: 1, isFallback: true };
 }

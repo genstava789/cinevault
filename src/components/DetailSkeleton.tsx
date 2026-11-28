@@ -1,7 +1,7 @@
 export function WatchDetailSkeleton() {
   return (
     <main className="relative flex-1 pb-12">
-      <div className="mx-auto max-w-7xl px-4 pt-20 pb-12 sm:px-6">
+      <div className="mx-auto max-w-7xl px-4 pt-20 pb-12 sm:px-6 lg:px-8">
         {/* 1. Pill tombol kembali */}
         <div className="mb-4 h-8 w-24 animate-pulse rounded-full bg-white/8" />
 
@@ -69,7 +69,7 @@ export const DetailSkeleton = WatchDetailSkeleton;
 
 export function GridSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-12 sm:px-6">
+    <div className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-12 sm:px-6 lg:px-8">
       <div className="mb-6 h-8 w-48 animate-pulse rounded-lg bg-white/8" />
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
         {Array.from({ length: 12 }).map((_, idx) => (

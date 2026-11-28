@@ -10,9 +10,7 @@ import { HomePage } from '@/pages/HomePage';
 const CatalogPage = lazy(() =>
   import('@/pages/CatalogPage').then((m) => ({ default: m.CatalogPage }))
 );
-const BrowsePage = lazy(() =>
-  import('@/pages/BrowsePage').then((m) => ({ default: m.BrowsePage }))
-);
+const GenrePage = lazy(() => import('@/pages/GenrePage').then((m) => ({ default: m.GenrePage })));
 const WatchPage = lazy(() => import('@/pages/WatchPage').then((m) => ({ default: m.WatchPage })));
 const AdminPage = lazy(() => import('@/pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 
@@ -52,10 +50,10 @@ export function App() {
                 }
               />
               <Route
-                path="/browse"
+                path="/genre"
                 element={
                   <Suspense fallback={<GridSkeleton />}>
-                    <BrowsePage />
+                    <GenrePage />
                   </Suspense>
                 }
               />

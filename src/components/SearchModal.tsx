@@ -163,9 +163,9 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
     onOpenChange(false);
     const params = new URLSearchParams();
     if (trimmed) params.set('q', trimmed);
-    if (filterType !== 'multi') params.set('type', filterType);
     const qs = params.toString();
-    navigate(qs ? `/browse?${qs}` : '/browse');
+    const basePath = filterType === 'tv' ? '/tv' : '/movies';
+    navigate(qs ? `${basePath}?${qs}` : basePath);
   };
 
   const handleSelectResult = (item: MediaCardItem) => {

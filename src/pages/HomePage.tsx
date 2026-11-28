@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { HeroBanner } from '@/components/HeroBanner';
 import { MediaCarousel } from '@/components/MediaCarousel';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
-import { fetchCatalogByType, fetchTopRatedMerged, fetchTrendingAllDay } from '@/lib/tmdb';
+import { fetchTopRatedMerged, fetchTrendingAllDay } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 
 type TrendingFilter = 'all' | 'movie' | 'tv';
@@ -17,9 +17,15 @@ export function HomePage() {
     staleTime: 60_000,
   });
 
-  const recentQuery = useQuery({
-    queryKey: ['public-posts', 'recent'],
-    queryFn: () => fetchPublicPosts({ page: 1, limit: 20 }),
+  const latestMoviesQuery = useQuery({
+    queryKey: ['public-posts', 'latest-movies'],
+    queryFn: () => fetchPublicPosts({ page: 1, limit: 20, mediaType: 'movie' }),
+    staleTime: 60_000,
+  });
+
+  const latestSeriesQuery = useQuery({
+    queryKey: ['public-posts', 'latest-series'],
+    queryFn: () => fetchPublicPosts({ page: 1, limit: 20, mediaType: 'tv' }),
     staleTime: 60_000,
   });
 
@@ -41,26 +47,19 @@ export function HomePage() {
     staleTime: 30 * 60_000,
   });
 
-  const popularMoviesQuery = useQuery({
-    queryKey: ['tmdb', 'popular-movie'],
-    queryFn: () => fetchCatalogByType('movie', 'popular', 1),
-    staleTime: 20 * 60_000,
-  });
-
-  const popularTvQuery = useQuery({
-    queryKey: ['tmdb', 'popular-tv'],
-    queryFn: () => fetchCatalogByType('tv', 'popular', 1),
-    staleTime: 20 * 60_000,
-  });
-
   const featuredCards = useMemo(
     () => (featuredQuery.data?.items ?? []).map(postRecordToCard).slice(0, 6),
     [featuredQuery.data]
   );
 
-  const recentCards = useMemo(
-    () => (recentQuery.data?.items ?? []).map(postRecordToCard).slice(0, 20),
-    [recentQuery.data]
+  const latestMovieCards = useMemo(
+    () => (latestMoviesQuery.data?.items ?? []).map(postRecordToCard).slice(0, 20),
+    [latestMoviesQuery.data]
+  );
+
+  const latestSeriesCards = useMemo(
+    () => (latestSeriesQuery.data?.items ?? []).map(postRecordToCard).slice(0, 20),
+    [latestSeriesQuery.data]
   );
 
   const tmdbTrendingItems = useMemo(
@@ -68,7 +67,7 @@ export function HomePage() {
     [tmdbTrendingQuery.data]
   );
 
-  // Trending Hari Ini uses ONLY CMS items with is_trending=1, falling back to TMDB Trending if empty
+  // Trending Hari Ini uses CMS items with is_trending=1, falling back to TMDB Trending if empty
   const trendingSourceItems = useMemo(() => {
     const cmsCurated = (cmsTrendingQuery.data?.items ?? []).map(postRecordToCard);
     if (cmsCurated.length > 0) return cmsCurated.slice(0, 20);
@@ -96,14 +95,6 @@ export function HomePage() {
   const topRatedItems = useMemo(
     () => (topRatedQuery.data?.items ?? []).slice(0, 20),
     [topRatedQuery.data]
-  );
-  const popularMovies = useMemo(
-    () => (popularMoviesQuery.data?.items ?? []).slice(0, 20),
-    [popularMoviesQuery.data]
-  );
-  const popularTv = useMemo(
-    () => (popularTvQuery.data?.items ?? []).slice(0, 20),
-    [popularTvQuery.data]
   );
 
   const trendingFilterPills = hasMixedTrendingTypes ? (
@@ -138,17 +129,11 @@ export function HomePage() {
 
   return (
     <main className="flex-1 pb-10">
-      {/* Hero takes ONLY is_featured=1 CMS posts, falling back to TMDB Trending if empty */}
+      {/* 1. Featured Hero Banner */}
       <HeroBanner recentItems={featuredCards} trendingItems={tmdbTrendingItems} />
 
-      <div className="mx-auto mt-8 max-w-7xl space-y-10 px-4 sm:px-6">
-        <MediaCarousel
-          title="Recently Added"
-          items={recentCards}
-          viewAllTo="/browse?type=cms"
-          loading={recentQuery.isLoading}
-        />
-
+      <div className="mx-auto mt-8 max-w-7xl space-y-10 px-4 sm:px-6 lg:px-8">
+        {/* 2. Trending Hari Ini */}
         <MediaCarousel
           title="Trending Hari Ini"
           items={visibleTrendingItems}
@@ -156,21 +141,26 @@ export function HomePage() {
           loading={cmsTrendingQuery.isLoading && tmdbTrendingQuery.isLoading}
         />
 
+        {/* 3. Film Terbaru */}
+        <MediaCarousel
+          title="Film Terbaru"
+          items={latestMovieCards}
+          viewAllTo="/movies?sort=newest"
+          loading={latestMoviesQuery.isLoading}
+        />
+
+        {/* 4. Series Terbaru (otomatis tampil bila ada postingan TV di CMS) */}
+        {latestSeriesCards.length > 0 ? (
+          <MediaCarousel
+            title="Series Terbaru"
+            items={latestSeriesCards}
+            viewAllTo="/tv?sort=newest"
+            loading={latestSeriesQuery.isLoading}
+          />
+        ) : null}
+
+        {/* 5. Top Rating */}
         <MediaCarousel title="Top Rating" items={topRatedItems} loading={topRatedQuery.isLoading} />
-
-        <MediaCarousel
-          title="Film Populer"
-          items={popularMovies}
-          viewAllTo="/movies"
-          loading={popularMoviesQuery.isLoading}
-        />
-
-        <MediaCarousel
-          title="Serial TV Populer"
-          items={popularTv}
-          viewAllTo="/tv"
-          loading={popularTvQuery.isLoading}
-        />
       </div>
     </main>
   );

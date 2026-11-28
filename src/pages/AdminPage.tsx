@@ -228,7 +228,7 @@ export function AdminPage() {
   const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-16 sm:px-6">
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-16 sm:px-6 lg:px-8">
       {!tmdbConfigured ? (
         <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border-amber-500/25 p-4 glass-panel sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
