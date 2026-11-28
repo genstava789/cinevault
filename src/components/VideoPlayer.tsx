@@ -193,6 +193,17 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
       const defaultTrack = tracks.find((t) => t.isDefault) ?? tracks[0];
       const trackMap = new Map<string, HTMLTrackElement>();
 
+      // Set target default language/active state before appending <track> so addtrack update matches immediately
+      const plyrAny = plyr as unknown as {
+        currentTrack: number;
+        captions?: { active?: boolean; language?: string };
+        toggleCaptions: (input?: boolean) => void;
+      } | null;
+      if (plyrAny?.captions) {
+        plyrAny.captions.active = true;
+        plyrAny.captions.language = defaultTrack.srclang;
+      }
+
       for (const sub of tracks) {
         const trackEl = document.createElement('track');
         trackEl.kind = 'subtitles';
@@ -209,20 +220,11 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
       }
 
       // Activate default subtitle track in Plyr & show CC controls
-      if (plyr) {
+      if (plyr && plyrAny) {
         const targetIdx = Math.max(
           0,
           tracks.findIndex((t) => t.id === defaultTrack.id)
         );
-        const plyrAny = plyr as unknown as {
-          currentTrack: number;
-          captions?: { active?: boolean; language?: string };
-          toggleCaptions: (input?: boolean) => void;
-        };
-        if (plyrAny.captions) {
-          plyrAny.captions.active = true;
-          plyrAny.captions.language = defaultTrack.srclang;
-        }
         window.setTimeout(() => {
           if (disposed || !plyr) return;
           plyrAny.currentTrack = targetIdx;

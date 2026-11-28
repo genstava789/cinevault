@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   assToWebVtt,
+  computeMp4SubtitleSyncOffsetSec,
+  computeTrackElstOffsetSec,
+  decodeBatchCues,
   extractMkvSubtitleSessionFromBuffer,
   formatSubtitleTrackLabel,
+  sortExtractedSubtitleTracks,
   srtToWebVtt,
 } from '../src/lib/subtitles';
 import videoSourceWorker from '../video-source-worker/src/index';
@@ -636,5 +640,112 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
       isIndonesian: true,
       isDefault: true,
     });
+  });
+
+  it('sorts subtitle tracks so Indonesia and English appear first with Indonesia default', () => {
+    const sorted = sortExtractedSubtitleTracks([
+      {
+        id: '1',
+        label: 'Thai',
+        srclang: 'th',
+        isIndonesian: false,
+        isDefault: false,
+        format: 'vtt',
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+      {
+        id: '2',
+        label: 'English',
+        srclang: 'en',
+        isIndonesian: false,
+        isDefault: false,
+        format: 'vtt',
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+      {
+        id: '3',
+        label: 'Indonesia',
+        srclang: 'id',
+        isIndonesian: true,
+        isDefault: false,
+        format: 'vtt',
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+      {
+        id: '4',
+        label: 'Japanese',
+        srclang: 'ja',
+        isIndonesian: false,
+        isDefault: false,
+        format: 'vtt',
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+    ]);
+
+    expect(sorted.map((t) => t.label)).toEqual(['Indonesia', 'English', 'Thai', 'Japanese']);
+    expect(sorted.map((t) => t.isDefault)).toEqual([true, false, false, false]);
+  });
+
+  it('computes MP4 elst sync offset and decodes tx3g cues using absolute cts and empty-sample filtering', () => {
+    // emptyDelay = 1500 / 1000 = +1.5s on subtitle; video media_time = 2000 / 24000 -> -0.083333s -> net +1.583333s
+    const subOffset = computeTrackElstOffsetSec(
+      [
+        { segment_duration: 1500, media_time: -1 },
+        { segment_duration: 60000, media_time: 0 },
+      ],
+      1000,
+      1000
+    );
+    expect(subOffset).toBeCloseTo(1.5, 5);
+
+    const netSync = computeMp4SubtitleSyncOffsetSec({
+      movieTimescale: 1000,
+      videoEdits: [{ segment_duration: 60000, media_time: 12000 }],
+      videoTimescale: 24000, // 0.5s
+      subtitleEdits: [
+        { segment_duration: 2000, media_time: -1 }, // +2.0s
+        { segment_duration: 60000, media_time: 500 }, // -0.5s
+      ],
+      subtitleTimescale: 1000,
+    });
+    // subtitleOffset = +2.0 - 0.5 = +1.5s; videoOffset = -0.5s; subtitleOffset - videoOffset = +2.0s
+    expect(netSync).toBeCloseTo(2.0, 5);
+
+    // Build binary tx3g samples: sample 0 = empty 2 bytes (0x00, 0x00), sample 1 = "Halo" at cts=1000, dur=2500
+    const textBytes = new TextEncoder().encode('Halo');
+    const rawBuf = new Uint8Array(2 + 2 + textBytes.length);
+    rawBuf[0] = 0;
+    rawBuf[1] = 0;
+    rawBuf[2] = 0;
+    rawBuf[3] = textBytes.length;
+    rawBuf.set(textBytes, 4);
+
+    const cues = decodeBatchCues(
+      {
+        trackId: 3,
+        codec: 'tx3g',
+        trackTimescale: 1000,
+        syncOffsetSec: netSync,
+        start: 100,
+        end: 100 + rawBuf.length - 1,
+        samples: [
+          { offset: 100, size: 2, cts: 0, duration: 1000, timescale: 1000 },
+          { offset: 102, size: 2 + textBytes.length, cts: 1000, duration: 2500, timescale: 1000 },
+        ],
+      },
+      rawBuf.buffer
+    );
+
+    expect(cues).toEqual([
+      {
+        startSec: 3.0, // 1000/1000 + 2.0
+        endSec: 5.5, // (1000+2500)/1000 + 2.0
+        text: 'Halo',
+      },
+    ]);
   });
 });

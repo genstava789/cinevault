@@ -74,3 +74,28 @@
     overflow: hidden;
   }
 }
+
+/* Unlayered overrides so scroll rules beat plyr/dist/plyr.css regardless of chunk order */
+.plyr .plyr__menu__container {
+  display: flex;
+  flex-direction: column;
+}
+
+.plyr .plyr__menu__container > div {
+  max-height: min(170px, calc(56.25vw - 56px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (min-width: 640px) {
+  .plyr .plyr__menu__container > div {
+    max-height: 280px;
+  }
+}
+
+.plyr--fullscreen-active .plyr__menu__container > div,
+.plyr--fullscreen-fallback .plyr__menu__container > div {
+  max-height: min(360px, 60vh);
+}
