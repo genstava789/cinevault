@@ -898,8 +898,8 @@ async function injectVideoSchemaIntoHtml(
   assetResponse: Response,
   schemaPayload: Record<string, unknown>
 ): Promise<Response> {
-  const safeJson = JSON.stringify(schemaPayload).replace(/</g, '\\u003c');
-  const scriptTag = `<script type="application/ld+json" id="video-schema">${safeJson}</script>`;
+  const prettyJson = JSON.stringify(schemaPayload, null, 2).replace(/</g, '\\u003c');
+  const scriptTag = `\n  <script type="application/ld+json" id="video-schema">\n${prettyJson}\n  </script>\n`;
 
   const headers = new Headers(assetResponse.headers);
   headers.set('Content-Type', 'text/html; charset=utf-8');
@@ -908,7 +908,7 @@ async function injectVideoSchemaIntoHtml(
 
   if (typeof HTMLRewriter !== 'undefined') {
     const rewritten = new HTMLRewriter()
-      .on('head', {
+      .on('body', {
         element(el) {
           el.append(scriptTag, { html: true });
         },
@@ -924,9 +924,9 @@ async function injectVideoSchemaIntoHtml(
   }
 
   const html = await assetResponse.text();
-  const injectedHtml = /<\/head>/i.test(html)
-    ? html.replace(/<\/head>/i, `${scriptTag}</head>`)
-    : `${scriptTag}${html}`;
+  const injectedHtml = /<\/body>/i.test(html)
+    ? html.replace(/<\/body>/i, `${scriptTag}</body>`)
+    : `${html}${scriptTag}`;
   return new Response(injectedHtml, {
     status: assetResponse.status,
     statusText: assetResponse.statusText,
@@ -969,7 +969,6 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     toHighResTmdbUrl(post?.thumbnail_url) ||
     tmdbMeta?.posterUrl ||
     '';
-  const resolvedVideoUrl = (post?.video_url || post?.episodes?.[0]?.video_url || '').trim();
 
   const schemaPayload = {
     '@context': 'https://schema.org',
@@ -979,7 +978,7 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     uploadDate,
     duration,
     thumbnailUrl: thumbnail ? [thumbnail] : [],
-    contentUrl: resolvedVideoUrl || c.req.url,
+    contentUrl: c.req.url,
   };
 
   return injectVideoSchemaIntoHtml(assetResponse, schemaPayload);

@@ -287,7 +287,7 @@ describe('Hono Worker API Integration', () => {
     expect(await configAfterSave.json()).toEqual({ tmdb_api_key: 'd1-synced-tmdb-key' });
   });
 
-  it('injects server-side VideoObject JSON-LD into /watch/:type/:id using D1 video_url', async () => {
+  it('injects pretty-printed VideoObject JSON-LD into body with active watch page contentUrl', async () => {
     const mockDb = {
       prepare(sql: string) {
         return {
@@ -342,12 +342,17 @@ describe('Hono Worker API Integration', () => {
       ASSETS: mockAssets,
     };
 
-    const res = await app.request('https://cinevault.example.com/watch/movie/1034541', {}, ssrEnv);
+    const watchUrl = 'https://cinevault.example.com/watch/movie/1034541?post=terrifier-3';
+    const res = await app.request(watchUrl, {}, ssrEnv);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain('<script type="application/ld+json" id="video-schema">');
+    const headSection = html.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? '';
+    const bodySection = html.match(/<body>([\s\S]*?)<\/body>/)?.[1] ?? '';
+    expect(headSection).not.toContain('id="video-schema"');
+    expect(bodySection).toContain('<script type="application/ld+json" id="video-schema">\n{');
+    expect(bodySection).toContain('\n  "@context": "https://schema.org",');
 
-    const match = html.match(
+    const match = bodySection.match(
       /<script type="application\/ld\+json" id="video-schema">([\s\S]*?)<\/script>/
     );
     expect(match).not.toBeNull();
@@ -361,8 +366,6 @@ describe('Hono Worker API Integration', () => {
     expect(parsed.name).toBe('Terrifier 3 (2024)');
     expect(parsed.uploadDate).toBe('2026-11-28T08:00:00.000Z');
     expect(parsed.thumbnailUrl).toEqual(['https://image.tmdb.org/t/p/w1280/backdrop.jpg']);
-    expect(parsed.contentUrl).toBe(
-      'https://huggingface.co/buckets/nexus49rd/cloud/resolve/Terrifier.3.2024.1080p.BluRay.x264.AAC5.1.mp4'
-    );
+    expect(parsed.contentUrl).toBe(watchUrl);
   });
 });

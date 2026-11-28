@@ -238,7 +238,6 @@ export function WatchPage() {
     displayYear
   );
   const schemaDuration = formatIsoDuration(activeRuntimeMinutes);
-  const schemaCmsVideoUrl = (episodeVideoUrl || cmsPost?.video_url || '').trim();
 
   useEffect(() => {
     const existing = document.getElementById('video-schema');
@@ -250,7 +249,6 @@ export function WatchPage() {
       return;
     }
 
-    const currentUrl = `${window.location.origin}${location.pathname}${location.search}`;
     const schemaPayload = {
       '@context': 'https://schema.org',
       '@type': 'VideoObject',
@@ -262,7 +260,7 @@ export function WatchPage() {
       uploadDate: schemaUploadDate ?? new Date().toISOString(),
       duration: schemaDuration,
       thumbnailUrl: schemaThumbnail ? [schemaThumbnail] : [],
-      contentUrl: schemaCmsVideoUrl || currentUrl,
+      contentUrl: window.location.href,
     };
 
     let scriptEl = existing as HTMLScriptElement | null;
@@ -270,9 +268,11 @@ export function WatchPage() {
       scriptEl = document.createElement('script');
       scriptEl.id = 'video-schema';
       scriptEl.type = 'application/ld+json';
-      document.head.appendChild(scriptEl);
+      document.body.appendChild(scriptEl);
+    } else if (scriptEl.parentElement !== document.body) {
+      document.body.appendChild(scriptEl);
     }
-    scriptEl.textContent = JSON.stringify(schemaPayload, null, 2);
+    scriptEl.textContent = `\n${JSON.stringify(schemaPayload, null, 2)}\n`;
 
     return () => {
       document.getElementById('video-schema')?.remove();
@@ -284,7 +284,6 @@ export function WatchPage() {
     schemaUploadDate,
     schemaDuration,
     schemaThumbnail,
-    schemaCmsVideoUrl,
     location.pathname,
     location.search,
   ]);
