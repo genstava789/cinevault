@@ -148,6 +148,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const [uploadingS3, setUploadingS3] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryInitialTab, setGalleryInitialTab] = useState<'posters' | 'backdrops'>('posters');
+  const [galleryTarget, setGalleryTarget] = useState<'thumbnail' | 'backdrop'>('thumbnail');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -590,6 +591,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                   size="sm"
                   disabled={!hasValidTmdbId}
                   onClick={() => {
+                    setGalleryTarget('thumbnail');
                     setGalleryInitialTab('posters');
                     setGalleryOpen(true);
                   }}
@@ -650,28 +652,48 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-medium text-zinc-300">
-                URL Backdrop Lanskap <span className="text-zinc-500">(Hero & Player)</span>
+                URL Hero &amp; Player <span className="text-zinc-500">(Backdrop / Poster)</span>
               </label>
-              {hasValidTmdbId ? (
-                <button
+              <div className="flex items-center gap-2">
+                <Button
                   type="button"
+                  variant="glass"
+                  size="sm"
+                  disabled={!hasValidTmdbId}
                   onClick={() => {
+                    setGalleryTarget('backdrop');
+                    setGalleryInitialTab('posters');
+                    setGalleryOpen(true);
+                  }}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  <Images className="size-3.5 text-indigo-400" />
+                  Poster TMDB
+                </Button>
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  disabled={!hasValidTmdbId}
+                  onClick={() => {
+                    setGalleryTarget('backdrop');
                     setGalleryInitialTab('backdrops');
                     setGalleryOpen(true);
                   }}
-                  className="cursor-pointer text-[11px] font-medium text-indigo-300 transition-colors hover:text-indigo-200"
+                  className="h-7 px-2.5 text-xs"
                 >
-                  Pilih Backdrop TMDB
-                </button>
-              ) : null}
+                  <ImageIcon className="size-3.5 text-indigo-400" />
+                  Backdrop TMDB
+                </Button>
+              </div>
             </div>
             <div className="flex items-center gap-3">
               {backdropUrl ? (
                 <img
                   src={backdropUrl}
-                  alt="Preview Backdrop"
+                  alt="Preview Hero & Player"
                   className="h-10 w-18 shrink-0 rounded-lg border border-white/15 object-cover"
                 />
               ) : (
@@ -682,7 +704,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
               <Input
                 value={backdropUrl}
                 onChange={(e) => setBackdropUrl(e.target.value)}
-                placeholder="https://image.tmdb.org/t/p/w1280/..."
+                placeholder="https://image.tmdb.org/t/p/w1280/... atau URL poster TMDB"
               />
             </div>
           </div>
@@ -961,12 +983,14 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           mediaType={mediaType}
           tmdbId={parsedTmdbIdNum}
           initialTab={galleryInitialTab}
-          selectedPosterUrl={thumbnailUrl}
-          selectedBackdropUrl={backdropUrl}
-          onSelectPoster={(url) => setThumbnailUrl(url)}
-          onSelectBackdrop={(url) => {
-            setBackdropUrl(url);
-            if (!thumbnailUrl.trim()) {
+          targetLabel={
+            galleryTarget === 'backdrop' ? 'URL Hero & Player' : 'URL Gambar / Thumbnail'
+          }
+          selectedUrl={galleryTarget === 'backdrop' ? backdropUrl : thumbnailUrl}
+          onSelectImage={(url) => {
+            if (galleryTarget === 'backdrop') {
+              setBackdropUrl(url);
+            } else {
               setThumbnailUrl(url);
             }
           }}

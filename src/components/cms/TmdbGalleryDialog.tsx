@@ -19,10 +19,9 @@ interface TmdbGalleryDialogProps {
   mediaType: MediaType;
   tmdbId: number;
   initialTab?: 'posters' | 'backdrops';
-  selectedPosterUrl: string;
-  selectedBackdropUrl: string;
-  onSelectPoster: (url: string) => void;
-  onSelectBackdrop: (url: string) => void;
+  targetLabel: string;
+  selectedUrl: string;
+  onSelectImage: (url: string) => void;
 }
 
 function getTmdbFilePath(url: string): string | null {
@@ -36,24 +35,22 @@ export function TmdbGalleryDialog({
   mediaType,
   tmdbId,
   initialTab = 'posters',
-  selectedPosterUrl,
-  selectedBackdropUrl,
-  onSelectPoster,
-  onSelectBackdrop,
+  targetLabel,
+  selectedUrl,
+  onSelectImage,
 }: TmdbGalleryDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open ? (
         <TmdbGalleryDialogBody
-          key={`${mediaType}-${tmdbId}-${initialTab}`}
+          key={`${mediaType}-${tmdbId}-${initialTab}-${targetLabel}`}
           mediaType={mediaType}
           tmdbId={tmdbId}
           initialTab={initialTab}
-          selectedPosterUrl={selectedPosterUrl}
-          selectedBackdropUrl={selectedBackdropUrl}
+          targetLabel={targetLabel}
+          selectedUrl={selectedUrl}
           onClose={() => onOpenChange(false)}
-          onSelectPoster={onSelectPoster}
-          onSelectBackdrop={onSelectBackdrop}
+          onSelectImage={onSelectImage}
         />
       ) : null}
     </Dialog>
@@ -64,22 +61,20 @@ interface TmdbGalleryDialogBodyProps {
   mediaType: MediaType;
   tmdbId: number;
   initialTab: 'posters' | 'backdrops';
-  selectedPosterUrl: string;
-  selectedBackdropUrl: string;
+  targetLabel: string;
+  selectedUrl: string;
   onClose: () => void;
-  onSelectPoster: (url: string) => void;
-  onSelectBackdrop: (url: string) => void;
+  onSelectImage: (url: string) => void;
 }
 
 function TmdbGalleryDialogBody({
   mediaType,
   tmdbId,
   initialTab,
-  selectedPosterUrl,
-  selectedBackdropUrl,
+  targetLabel,
+  selectedUrl,
   onClose,
-  onSelectPoster,
-  onSelectBackdrop,
+  onSelectImage,
 }: TmdbGalleryDialogBodyProps) {
   const [activeTab, setActiveTab] = useState<'posters' | 'backdrops'>(initialTab);
 
@@ -91,8 +86,7 @@ function TmdbGalleryDialogBody({
   });
 
   const gallery = galleryQuery.data ?? { posters: [], backdrops: [] };
-  const activePosterPath = getTmdbFilePath(selectedPosterUrl);
-  const activeBackdropPath = getTmdbFilePath(selectedBackdropUrl);
+  const activePath = getTmdbFilePath(selectedUrl);
 
   return (
     <DialogContent className="max-h-[88vh] max-w-3xl overflow-y-auto">
@@ -102,7 +96,8 @@ function TmdbGalleryDialogBody({
           Galeri Gambar TMDB #{tmdbId}
         </DialogTitle>
         <DialogDescription>
-          Pilih poster (2:3) atau backdrop lanskap (16:9) beresolusi tinggi langsung dari TMDB.
+          Mengisi kolom <span className="font-medium text-zinc-200">{targetLabel}</span>. Pilih
+          poster (2:3) atau backdrop lanskap (16:9) beresolusi tinggi langsung dari TMDB.
         </DialogDescription>
       </DialogHeader>
 
@@ -135,15 +130,15 @@ function TmdbGalleryDialogBody({
                 <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
                   {gallery.posters.map((img) => {
                     const isSelected =
-                      selectedPosterUrl === img.fullUrl ||
-                      (activePosterPath !== null && activePosterPath === img.filePath);
+                      selectedUrl === img.fullUrl ||
+                      (activePath !== null && activePath === img.filePath);
 
                     return (
                       <button
                         key={img.filePath}
                         type="button"
                         onClick={() => {
-                          onSelectPoster(img.fullUrl);
+                          onSelectImage(img.fullUrl);
                           onClose();
                         }}
                         className={cn(
@@ -186,15 +181,15 @@ function TmdbGalleryDialogBody({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {gallery.backdrops.map((img) => {
                     const isSelected =
-                      selectedBackdropUrl === img.fullUrl ||
-                      (activeBackdropPath !== null && activeBackdropPath === img.filePath);
+                      selectedUrl === img.fullUrl ||
+                      (activePath !== null && activePath === img.filePath);
 
                     return (
                       <button
                         key={img.filePath}
                         type="button"
                         onClick={() => {
-                          onSelectBackdrop(img.fullUrl);
+                          onSelectImage(img.fullUrl);
                           onClose();
                         }}
                         className={cn(
