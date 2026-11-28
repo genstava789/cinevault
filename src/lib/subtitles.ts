@@ -644,7 +644,9 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
   const decoder = new TextDecoder('utf-8');
   const tracks: MkvSubtitleTrackMeta[] = [];
 
+  // Locate actual Tracks element (0x16 0x54 0xAE 0x6B), skipping SeekID references inside SeekHead
   let tracksOffset = -1;
+  let tracksSize: { value: number; length: number } | null = null;
   for (let i = 0; i < bytes.length - 8; i++) {
     if (
       bytes[i] === 0x16 &&
@@ -652,16 +654,25 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
       bytes[i + 2] === 0xae &&
       bytes[i + 3] === 0x6b
     ) {
-      tracksOffset = i + 4;
-      break;
+      // Skip 4-byte SeekID value preceded by SeekID tag (0x53 0xAB)
+      if (i >= 3 && bytes[i - 3] === 0x53 && bytes[i - 2] === 0xab) {
+        continue;
+      }
+      const candidateSize = readEbmlVint(bytes, i + 4, true);
+      if (!candidateSize || candidateSize.value <= 0 || candidateSize.value > bytes.length) {
+        continue;
+      }
+      const firstChildOffset = i + 4 + candidateSize.length;
+      if (firstChildOffset < bytes.length && bytes[firstChildOffset] === 0xae) {
+        tracksOffset = firstChildOffset;
+        tracksSize = candidateSize;
+        break;
+      }
     }
   }
-  if (tracksOffset < 0) return [];
+  if (tracksOffset < 0 || !tracksSize) return [];
 
-  const tracksSize = readEbmlVint(bytes, tracksOffset, true);
-  if (!tracksSize) return [];
-
-  let pos = tracksOffset + tracksSize.length;
+  let pos = tracksOffset;
   const tracksEnd = Math.min(bytes.length, pos + tracksSize.value);
 
   while (pos < tracksEnd - 2) {
@@ -696,7 +707,10 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
           trackNumber = slice.reduce((acc, b) => acc * 256 + b, 0);
         } else if (subId.value === 0x83 && slice.length > 0) {
           trackType = slice[0];
-        } else if ((subId.value === 0x22b59c || subId.value === 0x22b59d) && slice.length > 0) {
+        } else if (subId.value === 0x22b59c && slice.length > 0 && !language) {
+          language = decoder.decode(slice).replace(/\0/g, '').trim();
+        } else if (subId.value === 0x22b59d && slice.length > 0) {
+          // Prefer LanguageIETF when present
           language = decoder.decode(slice).replace(/\0/g, '').trim();
         } else if (subId.value === 0x536e && slice.length > 0) {
           name = decoder.decode(slice).replace(/\0/g, '').trim();
@@ -720,7 +734,181 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
   return tracks;
 }
 
-function extractMkvSubtitleSession(buffer: ArrayBuffer): SubtitleExtractionSession | null {
+function readUintBe(bytes: Uint8Array): number {
+  let val = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    val = val * 256 + bytes[i];
+  }
+  return val;
+}
+
+function parseMkvTimecodeScale(bytes: Uint8Array): number {
+  // Search Info TimecodeScale (0x2A 0xD7 0xB1)
+  for (let i = 0; i < Math.min(bytes.length - 12, 32_768); i++) {
+    if (bytes[i] === 0x2a && bytes[i + 1] === 0xd7 && bytes[i + 2] === 0xb1) {
+      if (i >= 3 && bytes[i - 3] === 0x53 && bytes[i - 2] === 0xab) continue;
+      const sz = readEbmlVint(bytes, i + 3, true);
+      if (sz && sz.value >= 1 && sz.value <= 8 && i + 3 + sz.length + sz.value <= bytes.length) {
+        return readUintBe(bytes.subarray(i + 3 + sz.length, i + 3 + sz.length + sz.value));
+      }
+    }
+  }
+  return 1_000_000;
+}
+
+function parseMkvBlockHeader(
+  slice: Uint8Array,
+  clusterTimecodeMs: number,
+  timecodeScaleNs: number
+): { trackNumber: number; startSec: number; payload: Uint8Array } | null {
+  const trackVint = readEbmlVint(slice, 0, true);
+  if (!trackVint || trackVint.length + 3 > slice.length) return null;
+  const off = trackVint.length;
+  const relRaw = (slice[off] << 8) | slice[off + 1];
+  const relTimecode = relRaw >= 0x8000 ? relRaw - 0x10000 : relRaw;
+  const startSec = Math.max(0, ((clusterTimecodeMs + relTimecode) * timecodeScaleNs) / 1_000_000_000);
+  return {
+    trackNumber: trackVint.value,
+    startSec,
+    payload: slice.subarray(off + 3),
+  };
+}
+
+function decodeMkvSubtitlePayload(payload: Uint8Array, codecId: string): string {
+  const raw = new TextDecoder('utf-8').decode(payload).replace(/\0/g, '').trim();
+  if (!raw) return '';
+  if (/S_TEXT\/(ASS|SSA)/i.test(codecId)) {
+    // MKV ASS block stores: ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+    const parts = raw.split(',');
+    const textPart = parts.length >= 9 ? parts.slice(8).join(',') : raw;
+    return textPart
+      .replace(/\{[^}]*\}/g, '')
+      .replace(/\\N|\\n/g, '\n')
+      .replace(/\\h/g, ' ')
+      .trim();
+  }
+  return raw.replace(/<[^>]+>/g, '').trim();
+}
+
+export function extractMkvClusterCues(
+  bytes: Uint8Array,
+  subtitleTracksByNum: Map<number, MkvSubtitleTrackMeta>,
+  timecodeScaleNs = 1_000_000
+): Map<number, SubtitleCue[]> {
+  const cuesByTrack = new Map<number, SubtitleCue[]>();
+  const decoder = new TextDecoder('utf-8');
+  void decoder;
+
+  let pos = 0;
+  while (pos < bytes.length - 8) {
+    // Find Cluster (0x1F 0x43 0xB6 0x75)
+    let clusterStart = -1;
+    for (let i = pos; i < bytes.length - 8; i++) {
+      if (
+        bytes[i] === 0x1f &&
+        bytes[i + 1] === 0x43 &&
+        bytes[i + 2] === 0xb6 &&
+        bytes[i + 3] === 0x75
+      ) {
+        if (i >= 3 && bytes[i - 3] === 0x53 && bytes[i - 2] === 0xab) continue;
+        clusterStart = i + 4;
+        break;
+      }
+    }
+    if (clusterStart < 0) break;
+
+    const clusterSize = readEbmlVint(bytes, clusterStart, true);
+    if (!clusterSize) break;
+    let cPos = clusterStart + clusterSize.length;
+    // Handle unknown-size Cluster (all 1s VINT) or bounded Cluster
+    const isUnknownSize = clusterSize.value === Math.pow(2, 7 * clusterSize.length) - 1;
+    const cEnd = isUnknownSize ? bytes.length : Math.min(bytes.length, cPos + clusterSize.value);
+    let clusterTimecodeMs = 0;
+
+    while (cPos < cEnd - 2) {
+      const elId = readEbmlVint(bytes, cPos, false);
+      if (!elId) break;
+      // Stop if we hit next Cluster on unknown-size cluster
+      if (elId.value === 0x1f43b675) break;
+      cPos += elId.length;
+      const elSize = readEbmlVint(bytes, cPos, true);
+      if (!elSize) break;
+      cPos += elSize.length;
+      const elEnd = Math.min(cEnd, cPos + elSize.value);
+      if (elEnd > bytes.length) break;
+
+      if (elId.value === 0xe7) {
+        clusterTimecodeMs = readUintBe(bytes.subarray(cPos, elEnd));
+      } else if (elId.value === 0xa3) {
+        const blk = parseMkvBlockHeader(
+          bytes.subarray(cPos, elEnd),
+          clusterTimecodeMs,
+          timecodeScaleNs
+        );
+        const meta = blk ? subtitleTracksByNum.get(blk.trackNumber) : undefined;
+        if (blk && meta) {
+          const text = decodeMkvSubtitlePayload(blk.payload, meta.codecId);
+          if (text) {
+            const list = cuesByTrack.get(blk.trackNumber) ?? [];
+            list.push({ startSec: blk.startSec, endSec: blk.startSec + 3.0, text });
+            cuesByTrack.set(blk.trackNumber, list);
+          }
+        }
+      } else if (elId.value === 0xa0) {
+        // BlockGroup: contains Block (0xA1) + optional BlockDuration (0x9B)
+        let gPos = cPos;
+        let blockInfo: { trackNumber: number; startSec: number; payload: Uint8Array } | null = null;
+        let durationSec = 3.0;
+        while (gPos < elEnd - 2) {
+          const gId = readEbmlVint(bytes, gPos, false);
+          if (!gId) break;
+          gPos += gId.length;
+          const gSize = readEbmlVint(bytes, gPos, true);
+          if (!gSize) break;
+          gPos += gSize.length;
+          const gEnd = Math.min(elEnd, gPos + gSize.value);
+          if (gId.value === 0xa1) {
+            blockInfo = parseMkvBlockHeader(
+              bytes.subarray(gPos, gEnd),
+              clusterTimecodeMs,
+              timecodeScaleNs
+            );
+          } else if (gId.value === 0x9b && gEnd > gPos) {
+            const rawDur = readUintBe(bytes.subarray(gPos, gEnd));
+            durationSec = Math.max(0.4, (rawDur * timecodeScaleNs) / 1_000_000_000);
+          }
+          gPos = gEnd;
+        }
+        const meta = blockInfo ? subtitleTracksByNum.get(blockInfo.trackNumber) : undefined;
+        if (blockInfo && meta) {
+          const text = decodeMkvSubtitlePayload(blockInfo.payload, meta.codecId);
+          if (text) {
+            const list = cuesByTrack.get(blockInfo.trackNumber) ?? [];
+            list.push({
+              startSec: blockInfo.startSec,
+              endSec: blockInfo.startSec + durationSec,
+              text,
+            });
+            cuesByTrack.set(blockInfo.trackNumber, list);
+          }
+        }
+      }
+
+      cPos = elEnd;
+    }
+
+    pos = cEnd;
+  }
+
+  return cuesByTrack;
+}
+
+export function extractMkvSubtitleSessionFromBuffer(
+  buffer: ArrayBuffer,
+  fetcher?: RangeFetchContext,
+  totalSize?: number | null,
+  signal?: AbortSignal
+): SubtitleExtractionSession | null {
   const bytes = new Uint8Array(buffer);
   if (
     bytes.length < 4 ||
@@ -735,6 +923,10 @@ function extractMkvSubtitleSession(buffer: ArrayBuffer): SubtitleExtractionSessi
   const mkvTracks = parseMkvTrackEntries(bytes);
   if (mkvTracks.length === 0) return null;
 
+  const timecodeScaleNs = parseMkvTimecodeScale(bytes);
+  const trackMetaMap = new Map(mkvTracks.map((t) => [t.trackNumber, t]));
+  const initialCuesMap = extractMkvClusterCues(bytes, trackMetaMap, timecodeScaleNs);
+
   const hasIndonesian = mkvTracks.some(
     (t, idx) => formatSubtitleTrackLabel(t.language, t.name, idx).isIndonesian
   );
@@ -742,21 +934,8 @@ function extractMkvSubtitleSession(buffer: ArrayBuffer): SubtitleExtractionSessi
   const tracks: ExtractedSubtitleTrack[] = mkvTracks.map((t, idx) => {
     const meta = formatSubtitleTrackLabel(t.language, t.name, idx);
     const isDefault = meta.isIndonesian || (!hasIndonesian && idx === 0);
-    const isAss = /S_TEXT\/(ASS|SSA)/i.test(t.codecId);
-    if (isAss && t.codecPrivate) {
-      return {
-        id: `mkv-sub-${t.trackNumber}`,
-        label: meta.label,
-        srclang: meta.srclang,
-        isIndonesian: meta.isIndonesian,
-        isDefault,
-        format: 'ass',
-        vttContent: assToWebVtt(t.codecPrivate),
-        assContent: t.codecPrivate,
-        initialCueKeys: [],
-      };
-    }
-
+    const cues = initialCuesMap.get(t.trackNumber) ?? [];
+    const vttContent = cues.length > 0 ? cuesToWebVtt(cues) : 'WEBVTT\n\n';
     return {
       id: `mkv-sub-${t.trackNumber}`,
       label: meta.label,
@@ -764,14 +943,41 @@ function extractMkvSubtitleSession(buffer: ArrayBuffer): SubtitleExtractionSessi
       isIndonesian: meta.isIndonesian,
       isDefault,
       format: 'vtt',
-      vttContent: 'WEBVTT\n\n',
-      initialCueKeys: [],
+      vttContent,
+      initialCueKeys: cues.map((c) => `${c.startSec.toFixed(3)}:${c.endSec.toFixed(3)}`),
     };
   });
 
+  const startBackgroundLoading = async (
+    onCue: (trackId: string, cue: SubtitleCue) => void
+  ) => {
+    if (!fetcher) return;
+    // Scan first 8 MB of Clusters in 1 MB steps so opening/early MKV cues populate progressively
+    let cursor = bytes.length;
+    const maxScanBytes = totalSize ? Math.min(totalSize, 8 * 1024 * 1024) : 8 * 1024 * 1024;
+    const step = 1024 * 1024;
+
+    while (cursor < maxScanBytes && !signal?.aborted) {
+      const end = Math.min(maxScanBytes - 1, cursor + step - 1);
+      const res = await fetcher.fetchRange(cursor, end, signal);
+      if (!res || res.buffer.byteLength === 0 || signal?.aborted) break;
+      const chunkCues = extractMkvClusterCues(
+        new Uint8Array(res.buffer),
+        trackMetaMap,
+        timecodeScaleNs
+      );
+      for (const [trackNum, cueList] of chunkCues.entries()) {
+        for (const cue of cueList) {
+          onCue(`mkv-sub-${trackNum}`, cue);
+        }
+      }
+      cursor += res.buffer.byteLength;
+    }
+  };
+
   return {
     tracks,
-    startBackgroundLoading: async () => undefined,
+    startBackgroundLoading,
   };
 }
 
@@ -785,7 +991,12 @@ export async function startEmbeddedSubtitleExtraction(
 
   const bytes = new Uint8Array(initial.buffer);
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
-    return extractMkvSubtitleSession(initial.buffer);
+    return extractMkvSubtitleSessionFromBuffer(
+      initial.buffer,
+      fetcher,
+      initial.totalSize,
+      signal
+    );
   }
 
   return extractMp4SubtitleSession(fetcher, initial, signal);

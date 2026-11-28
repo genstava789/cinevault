@@ -243,12 +243,48 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
       return trackMap;
     };
 
+    const isMkv = /\.mkv(\?.*)?$/i.test(url);
+    let retriedWebmFallback = false;
+
     const handleVideoError = () => {
-      if (!disposed) {
-        setPlayerError(
-          'Video tidak dapat dimuat di pemutar web (periksa format, CORS, atau coba buka tautan langsung).'
-        );
+      if (disposed) return;
+
+      // On browsers that reject video/x-matroska MIME but allow WebM/Matroska demuxing, retry once with video/webm
+      if (isMkv && !retriedWebmFallback && video.canPlayType('video/webm') !== '') {
+        retriedWebmFallback = true;
+        video.removeAttribute('src');
+        const sourceEl = document.createElement('source');
+        sourceEl.src = url;
+        sourceEl.type = 'video/webm';
+        video.appendChild(sourceEl);
+        video.load();
+        void Promise.resolve(plyr?.play()).catch(() => undefined);
+        return;
       }
+
+      const errCode = video.error?.code;
+      if (isMkv && (errCode === 4 || errCode === 3)) {
+        setPlayerError(
+          'Browser atau perangkat ini tidak mendukung pemutaran file .mkv secara langsung. Pilih Server cadangan (.mp4 / .m3u8) bila tersedia, gunakan Chrome/Edge Desktop, atau buka tautan video langsung di pemutar eksternal (VLC / MX Player).'
+        );
+        return;
+      }
+      if (errCode === 3) {
+        setPlayerError(
+          'Codec video/audio pada sumber ini tidak didukung oleh decoder browser (mis. HEVC/AC3/DTS). Coba Server lain atau buka tautan video langsung.'
+        );
+        return;
+      }
+      if (errCode === 2) {
+        setPlayerError(
+          'Gagal mengunduh stream video karena gangguan jaringan atau tautan sumber kedaluwarsa.'
+        );
+        return;
+      }
+
+      setPlayerError(
+        'Video tidak dapat dimuat di pemutar web (periksa format, CORS, atau coba buka tautan langsung).'
+      );
     };
 
     const handlePlaying = () => {
@@ -261,8 +297,16 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
 
     if (kind.type === 'html5') {
       video.addEventListener('error', handleVideoError);
-      video.src = url;
-      // Mount Plyr immediately so playback starts without delay, then attach softsubs as moov finishes
+      if (isMkv && !video.canPlayType('video/x-matroska') && video.canPlayType('video/webm') !== '') {
+        retriedWebmFallback = true;
+        const sourceEl = document.createElement('source');
+        sourceEl.src = url;
+        sourceEl.type = 'video/webm';
+        video.appendChild(sourceEl);
+      } else {
+        video.src = url;
+      }
+      // Mount Plyr immediately so playback starts without delay, then attach softsubs as moov/Tracks finishes
       mountPlyr(undefined, 'id', false);
 
       void (async () => {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { assToWebVtt, formatSubtitleTrackLabel, srtToWebVtt } from '../src/lib/subtitles';
+import {
+  assToWebVtt,
+  extractMkvSubtitleSessionFromBuffer,
+  formatSubtitleTrackLabel,
+  srtToWebVtt,
+} from '../src/lib/subtitles';
 import videoSourceWorker from '../video-source-worker/src/index';
 import app from '../worker/index';
 import { hashPasswordPBKDF2, signJwt, verifyAdminPassword, verifyJwt } from '../worker/lib/crypto';
@@ -604,5 +609,32 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
       {}
     );
     expect(privateNetRes.status).toBe(403);
+  });
+
+  it('parses MKV Tracks skipping SeekHead SeekID collisions and detects Indonesia subtitle', () => {
+    // Construct synthetic EBML header + SeekHead (containing 0x53 0xAB 0x84 0x16 0x54 0xAE 0x6B) + real Tracks
+    const bytes = new Uint8Array([
+      0x1a, 0x45, 0xdf, 0xa3, // EBML header magic
+      0x53, 0xab, 0x84, 0x16, 0x54, 0xae, 0x6b, // SeekID pointing to Tracks (collision!)
+      0x53, 0xac, 0x82, 0x00, 0x20, // SeekPosition
+      // Real Tracks element (0x16 0x54 0xAE 0x6B), size 22 (0x96)
+      0x16, 0x54, 0xae, 0x6b, 0x96,
+      // TrackEntry (0xAE), size 20 (0x94)
+      0xae, 0x94,
+      0xd7, 0x81, 0x03, // TrackNumber = 3
+      0x83, 0x81, 0x11, // TrackType = 0x11 (subtitle)
+      0x22, 0xb5, 0x9c, 0x83, 0x69, 0x6e, 0x64, // Language = 'ind'
+      0x86, 0x8b, 0x53, 0x5f, 0x54, 0x45, 0x58, 0x54, 0x2f, 0x55, 0x54, 0x46, 0x38, // CodecID = 'S_TEXT/UTF8'
+    ]);
+
+    const session = extractMkvSubtitleSessionFromBuffer(bytes.buffer);
+    expect(session).not.toBeNull();
+    expect(session?.tracks).toHaveLength(1);
+    expect(session?.tracks[0]).toMatchObject({
+      label: 'Indonesia',
+      srclang: 'id',
+      isIndonesian: true,
+      isDefault: true,
+    });
   });
 });
