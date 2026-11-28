@@ -79,6 +79,22 @@ function toIsoUploadDate(
   return null;
 }
 
+function inferVideoMimeType(url: string): string {
+  let pathname = url.toLowerCase();
+  try {
+    pathname = new URL(url).pathname.toLowerCase();
+  } catch {
+    // Fallback to raw url check
+  }
+  if (pathname.endsWith('.m3u8')) return 'application/x-mpegURL';
+  if (pathname.endsWith('.webm')) return 'video/webm';
+  if (pathname.endsWith('.mpd')) return 'application/dash+xml';
+  if (pathname.endsWith('.ogg') || pathname.endsWith('.ogv')) return 'video/ogg';
+  if (pathname.endsWith('.mov')) return 'video/quicktime';
+  if (pathname.endsWith('.mkv')) return 'video/x-matroska';
+  return 'video/mp4';
+}
+
 export function WatchPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -238,11 +254,14 @@ export function WatchPage() {
     displayYear
   );
   const schemaDuration = formatIsoDuration(activeRuntimeMinutes);
+  const cmsVideoSourceUrl = (episodeVideoUrl || cmsPost?.video_url || '').trim();
 
   useEffect(() => {
     const existing = document.getElementById('video-schema');
+    const existingVideo = document.getElementById('cms-video-source');
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
       existing?.remove();
+      existingVideo?.remove();
       return;
     }
     if (!readyForSchema) {
@@ -274,8 +293,37 @@ export function WatchPage() {
     }
     scriptEl.textContent = `\n${JSON.stringify(schemaPayload, null, 2)}\n`;
 
+    if (cmsVideoSourceUrl && /^https?:\/\//i.test(cmsVideoSourceUrl)) {
+      let videoEl = existingVideo as HTMLVideoElement | null;
+      if (!videoEl) {
+        videoEl = document.createElement('video');
+        videoEl.id = 'cms-video-source';
+        document.body.appendChild(videoEl);
+      } else if (videoEl.parentElement !== document.body) {
+        document.body.appendChild(videoEl);
+      }
+      videoEl.preload = 'none';
+      videoEl.hidden = true;
+      if (schemaThumbnail) {
+        videoEl.poster = schemaThumbnail;
+      } else {
+        videoEl.removeAttribute('poster');
+      }
+
+      let sourceEl = videoEl.querySelector('source');
+      if (!sourceEl) {
+        sourceEl = document.createElement('source');
+        videoEl.appendChild(sourceEl);
+      }
+      sourceEl.src = cmsVideoSourceUrl;
+      sourceEl.type = inferVideoMimeType(cmsVideoSourceUrl);
+    } else {
+      existingVideo?.remove();
+    }
+
     return () => {
       document.getElementById('video-schema')?.remove();
+      document.getElementById('cms-video-source')?.remove();
     };
   }, [
     tmdbId,
@@ -284,6 +332,7 @@ export function WatchPage() {
     schemaUploadDate,
     schemaDuration,
     schemaThumbnail,
+    cmsVideoSourceUrl,
     location.pathname,
     location.search,
   ]);

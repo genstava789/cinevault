@@ -10,7 +10,11 @@ import {
 } from './lib/crypto';
 import { checkRateLimit } from './lib/rateLimit';
 import { isS3Configured, uploadImageToS3 } from './lib/s3';
-import { type ValidatedEpisodeInput, validatePostPayload } from './lib/validation';
+import {
+  isSafeHttpUrl,
+  type ValidatedEpisodeInput,
+  validatePostPayload,
+} from './lib/validation';
 import type { Env, EpisodeRecord, MediaType, PostRecord } from './types';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -894,12 +898,81 @@ async function fetchSpaIndexHtml(c: Context<{ Bindings: Env }>): Promise<Respons
   return c.env.ASSETS.fetch(c.req.raw);
 }
 
-async function injectVideoSchemaIntoHtml(
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function inferVideoMimeType(url: string): string {
+  let pathname = url.toLowerCase();
+  try {
+    pathname = new URL(url).pathname.toLowerCase();
+  } catch {
+    // Fallback to raw url check
+  }
+  if (pathname.endsWith('.m3u8')) return 'application/x-mpegURL';
+  if (pathname.endsWith('.webm')) return 'video/webm';
+  if (pathname.endsWith('.mpd')) return 'application/dash+xml';
+  if (pathname.endsWith('.ogg') || pathname.endsWith('.ogv')) return 'video/ogg';
+  if (pathname.endsWith('.mov')) return 'video/quicktime';
+  if (pathname.endsWith('.mkv')) return 'video/x-matroska';
+  return 'video/mp4';
+}
+
+function resolveWatchVideoUrl(
+  post: PostRecord | null,
+  mediaType: MediaType,
+  seasonParam: string | null,
+  episodeParam: string | null
+): string | null {
+  if (!post) return null;
+
+  if (mediaType === 'tv') {
+    const episodes = post.episodes ?? [];
+    if (episodes.length > 0) {
+      const seasonNum = seasonParam ? Number.parseInt(seasonParam, 10) : Number.NaN;
+      const episodeNum = episodeParam ? Number.parseInt(episodeParam, 10) : Number.NaN;
+      const hasSeason = Number.isInteger(seasonNum) && seasonNum > 0;
+      const hasEpisode = Number.isInteger(episodeNum) && episodeNum > 0;
+
+      const matched =
+        (hasSeason && hasEpisode
+          ? episodes.find(
+              (ep) => ep.season_number === seasonNum && ep.episode_number === episodeNum
+            )
+          : hasSeason
+            ? episodes.find((ep) => ep.season_number === seasonNum)
+            : hasEpisode
+              ? episodes.find((ep) => ep.episode_number === episodeNum)
+              : undefined) ?? episodes[0];
+
+      if (matched?.video_url && isSafeHttpUrl(matched.video_url)) {
+        return matched.video_url.trim();
+      }
+    }
+  }
+
+  return isSafeHttpUrl(post.video_url) ? post.video_url.trim() : null;
+}
+
+async function injectWatchMetadataIntoHtml(
   assetResponse: Response,
-  schemaPayload: Record<string, unknown>
+  schemaPayload: Record<string, unknown>,
+  videoSource: { src: string; poster: string } | null
 ): Promise<Response> {
   const prettyJson = JSON.stringify(schemaPayload, null, 2).replace(/</g, '\\u003c');
-  const scriptTag = `\n  <script type="application/ld+json" id="video-schema">\n${prettyJson}\n  </script>\n`;
+  const scriptTag = `\n  <script type="application/ld+json" id="video-schema">\n${prettyJson}\n  </script>`;
+  const videoTag = videoSource
+    ? `\n  <video id="cms-video-source" preload="none"${
+        videoSource.poster ? ` poster="${escapeHtmlAttr(videoSource.poster)}"` : ''
+      } hidden>\n    <source src="${escapeHtmlAttr(videoSource.src)}" type="${escapeHtmlAttr(
+        inferVideoMimeType(videoSource.src)
+      )}" />\n  </video>`
+    : '';
+  const bodyAddition = `${scriptTag}${videoTag}\n`;
 
   const headers = new Headers(assetResponse.headers);
   headers.set('Content-Type', 'text/html; charset=utf-8');
@@ -910,7 +983,7 @@ async function injectVideoSchemaIntoHtml(
     const rewritten = new HTMLRewriter()
       .on('body', {
         element(el) {
-          el.append(scriptTag, { html: true });
+          el.append(bodyAddition, { html: true });
         },
       })
       .transform(
@@ -925,8 +998,8 @@ async function injectVideoSchemaIntoHtml(
 
   const html = await assetResponse.text();
   const injectedHtml = /<\/body>/i.test(html)
-    ? html.replace(/<\/body>/i, `${scriptTag}</body>`)
-    : `${html}${scriptTag}`;
+    ? html.replace(/<\/body>/i, `${bodyAddition}</body>`)
+    : `${html}${bodyAddition}`;
   return new Response(injectedHtml, {
     status: assetResponse.status,
     statusText: assetResponse.statusText,
@@ -948,6 +1021,8 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
 
   const mediaType: MediaType = rawType;
   const postParam = c.req.query('post')?.trim() || null;
+  const seasonParam = c.req.query('season')?.trim() || null;
+  const episodeParam = c.req.query('ep')?.trim() || null;
 
   const [post, tmdbMeta] = await Promise.all([
     c.env.DB ? findPublishedWatchPost(c.env.DB, mediaType, tmdbId, postParam) : Promise.resolve(null),
@@ -981,7 +1056,12 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     contentUrl: c.req.url,
   };
 
-  return injectVideoSchemaIntoHtml(assetResponse, schemaPayload);
+  const resolvedVideoUrl = resolveWatchVideoUrl(post, mediaType, seasonParam, episodeParam);
+  const videoSource = resolvedVideoUrl
+    ? { src: resolvedVideoUrl, poster: thumbnail }
+    : null;
+
+  return injectWatchMetadataIntoHtml(assetResponse, schemaPayload, videoSource);
 });
 
 app.all('/api/*', (c) => c.json({ error: 'Endpoint API tidak ditemukan.' }, 404));

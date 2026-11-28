@@ -367,5 +367,104 @@ describe('Hono Worker API Integration', () => {
     expect(parsed.uploadDate).toBe('2026-11-28T08:00:00.000Z');
     expect(parsed.thumbnailUrl).toEqual(['https://image.tmdb.org/t/p/w1280/backdrop.jpg']);
     expect(parsed.contentUrl).toBe(watchUrl);
+    expect(bodySection).toContain(
+      '<video id="cms-video-source" preload="none" poster="https://image.tmdb.org/t/p/w1280/backdrop.jpg" hidden>'
+    );
+    expect(bodySection).toContain(
+      '<source src="https://huggingface.co/buckets/nexus49rd/cloud/resolve/Terrifier.3.2024.1080p.BluRay.x264.AAC5.1.mp4" type="video/mp4" />'
+    );
+  });
+
+  it('injects hidden <video> & <source> for TV episodes based on ?season & ?ep query params', async () => {
+    const mockDb = {
+      prepare(sql: string) {
+        return {
+          bind() {
+            return this;
+          },
+          async first<T>() {
+            if (sql.includes('FROM posts')) {
+              return {
+                id: 99,
+                tmdb_id: 94605,
+                media_type: 'tv',
+                title: 'Arcane',
+                slug: 'arcane',
+                video_url: 'https://cdn.example.com/arcane/s1e1.m3u8',
+                thumbnail_url: 'https://image.tmdb.org/t/p/w342/arcane.jpg',
+                backdrop_url: 'https://image.tmdb.org/t/p/w1280/arcane-bg.jpg',
+                quality_label: 'WEB-DL 1080p',
+                release_type: 'WEB-DL',
+                resolution: '1080p',
+                series_status: 'Complete',
+                release_year: '2021',
+                original_language: 'en',
+                vote_average: 8.8,
+                markdown_content: null,
+                is_featured: 1,
+                is_trending: 1,
+                status: 'published',
+                published_at: '2026-11-28T08:00:00.000Z',
+                updated_at: '2026-11-28T08:00:00.000Z',
+              } as T;
+            }
+            return null;
+          },
+          async all<T>() {
+            if (sql.includes('FROM episodes')) {
+              return {
+                results: [
+                  {
+                    id: 1,
+                    post_id: 99,
+                    season_number: 1,
+                    episode_number: 1,
+                    title: 'Ep 1',
+                    video_url: 'https://cdn.example.com/arcane/s1e1.m3u8',
+                    created_at: '2026-11-28T08:00:00.000Z',
+                  },
+                  {
+                    id: 2,
+                    post_id: 99,
+                    season_number: 1,
+                    episode_number: 2,
+                    title: 'Ep 2',
+                    video_url: 'https://cdn.example.com/arcane/s1e2.m3u8',
+                    created_at: '2026-11-28T08:00:00.000Z',
+                  },
+                ] as T[],
+              };
+            }
+            return { results: [] as T[] };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const mockAssets = {
+      async fetch() {
+        return new Response(
+          '<!doctype html><html><head><title>LeviStream</title></head><body><div id="root"></div></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      },
+    } as unknown as Fetcher;
+
+    const ssrEnv: Env = {
+      ...baseEnv,
+      DB: mockDb,
+      ASSETS: mockAssets,
+    };
+
+    const res = await app.request(
+      'https://cinevault.example.com/watch/tv/94605?season=1&ep=2',
+      {},
+      ssrEnv
+    );
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain(
+      '<source src="https://cdn.example.com/arcane/s1e2.m3u8" type="application/x-mpegURL" />'
+    );
   });
 });
