@@ -68,6 +68,10 @@
     --plyr-video-background: #06070b;
     --plyr-menu-background: rgba(13, 16, 24, 0.94);
     --plyr-menu-color: #f4f4f5;
+    /* Progress bar height: bigger for easier scrubbing */
+    --plyr-range-track-height: 5px;
+    --plyr-range-thumb-height: 16px;
+    --plyr-range-thumb-width: 16px;
     width: 100%;
     height: 100%;
     border-radius: 0.75rem;
@@ -98,4 +102,57 @@
 .plyr--fullscreen-active .plyr__menu__container > div,
 .plyr--fullscreen-fallback .plyr__menu__container > div {
   max-height: min(360px, 60vh);
+}
+
+/* ── Progress / seek bar: larger track + thumb for easier scrubbing ── */
+.plyr__progress {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+
+.plyr__progress input[type='range'] {
+  /* Increase the invisible touch-target height so users can tap more easily */
+  height: 20px !important;
+  cursor: pointer;
+}
+
+/* Visible track bar */
+.plyr__progress input[type='range']::-webkit-slider-runnable-track {
+  height: 5px !important;
+}
+.plyr__progress input[type='range']::-moz-range-track {
+  height: 5px !important;
+}
+
+/* Thumb dot */
+.plyr__progress input[type='range']::-webkit-slider-thumb {
+  width: 16px !important;
+  height: 16px !important;
+  margin-top: -5.5px !important; /* (16-5)/2 to center thumb on track */
+}
+.plyr__progress input[type='range']::-moz-range-thumb {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+/* Coloured fill overlay that Plyr uses */
+.plyr__progress .plyr__progress__buffer,
+.plyr__progress .plyr__tooltip {
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+}
+
+/* Controls row: give the progress bar room to grow */
+.plyr__controls {
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 10px 10px 8px !important;
+}
+
+/* On small screens keep controls usable */
+@media (max-width: 480px) {
+  .plyr__controls {
+    padding: 8px 6px 6px !important;
+    gap: 4px !important;
+  }
 }

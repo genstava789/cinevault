@@ -219,17 +219,40 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
         trackMap.set(sub.id, trackEl);
       }
 
+      // Helper: prevent TextTrack from being fully 'disabled' by Plyr's caption overlay.
+      // When Plyr manages captions itself (its own DOM overlay), it sets the native TextTrack
+      // mode to 'hidden' so the browser doesn't double-render. That is fine — 'hidden' still
+      // fires cuechange events and allows addCue() to work. 'disabled' prevents both and breaks
+      // background-loaded cues. We only guard against 'disabled'.
+      const guardTrackModes = () => {
+        for (let i = 0; i < video.textTracks.length; i++) {
+          if (video.textTracks[i].mode === 'disabled') {
+            video.textTracks[i].mode = 'hidden';
+          }
+        }
+      };
+
       // Activate default subtitle track in Plyr & show CC controls
       if (plyr && plyrAny) {
         const targetIdx = Math.max(
           0,
           tracks.findIndex((t) => t.id === defaultTrack.id)
         );
+        // Wait for Plyr to process the addtrack events before activating captions.
         window.setTimeout(() => {
           if (disposed || !plyr) return;
           plyrAny.currentTrack = targetIdx;
           plyrAny.toggleCaptions(true);
-        }, 60);
+          guardTrackModes();
+        }, 80);
+
+        // Additional guard after Plyr fully initialises its caption system.
+        window.setTimeout(() => {
+          if (!disposed) guardTrackModes();
+        }, 600);
+
+        // On seek: Plyr may touch track modes — keep them accessible for addCue().
+        video.addEventListener('seeked', guardTrackModes);
       }
 
       if (tracks.some((t) => t.format === 'ass') && plyr) {
@@ -340,6 +363,12 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
               textTrack.addCue(new window.VTTCue(cue.startSec, cue.endSec, cue.text));
             } catch {
               // Ignore malformed cue range
+            }
+
+            // After adding cue, ensure the active text track mode stays 'showing'
+            // so the browser actually renders the cue. Plyr may reset it to 'hidden'.
+            if (textTrack.mode === 'disabled') {
+              textTrack.mode = 'hidden';
             }
           },
           () => video.currentTime || 0
