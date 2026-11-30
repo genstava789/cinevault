@@ -1,11 +1,13 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Bookmark,
   Calendar,
   ChevronLeft,
   ChevronRight,
   Clock,
   Film,
+  History,
   LayoutGrid,
   List,
   Play,
@@ -14,7 +16,7 @@ import {
   Tv,
   Users,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { WatchDetailSkeleton } from '@/components/DetailSkeleton';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
@@ -23,10 +25,21 @@ import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { VideoPlayer } from '@/components/VideoPlayer';
-import { fetchPostBySlugOrId, fetchPostByTmdb, fetchPublicConfig, parseVideoServers } from '@/lib/api';
+import {
+  fetchAuthSession,
+  fetchBookmarks,
+  fetchPostBySlugOrId,
+  fetchPostByTmdb,
+  fetchPublicConfig,
+  fetchWatchHistory,
+  parseVideoServers,
+  removeBookmark,
+  saveBookmark,
+  saveWatchHistory,
+} from '@/lib/api';
 import { fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
-import { cn, formatFullDateTime } from '@/lib/utils';
-import type { MediaType } from '@/types/media';
+import { cn, formatFullDateTime, formatWatchMinuteLabel } from '@/lib/utils';
+import type { MediaType, WatchHistoryItem } from '@/types/media';
 
 interface DisplayEpisode {
   seasonNumber: number;
@@ -107,12 +120,16 @@ function buildVideoSourceContentUrl(
 export function WatchPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
   const { mediaType: rawType, tmdbId: rawId } = useParams<{
     mediaType: string;
     tmdbId: string;
   }>();
   const [searchParams] = useSearchParams();
   const postSlug = searchParams.get('post');
+  const seasonParam = Number.parseInt(searchParams.get('season') || '', 10);
+  const epParam = Number.parseInt(searchParams.get('ep') || '', 10);
+  const timeParam = Number.parseInt(searchParams.get('t') || '', 10);
 
   const mediaType: MediaType = rawType === 'tv' ? 'tv' : 'movie';
   const tmdbId = Number.parseInt(rawId || '0', 10);
@@ -122,6 +139,43 @@ export function WatchPage() {
   const [activeEpisodeKey, setActiveEpisodeKey] = useState<string | null>(null);
   const [episodeViewMode, setEpisodeViewMode] = useState<'list' | 'grid'>('list');
   const [episodePage, setEpisodePage] = useState<number>(1);
+  const [bookmarkPending, setBookmarkPending] = useState(false);
+
+  const authQuery = useQuery({
+    queryKey: ['auth'],
+    queryFn: fetchAuthSession,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const isAuthenticated = Boolean(authQuery.data?.authenticated);
+
+  const bookmarksQuery = useQuery({
+    queryKey: ['bookmarks', isAuthenticated],
+    queryFn: () => fetchBookmarks(isAuthenticated),
+    staleTime: 30_000,
+  });
+
+  const historyQuery = useQuery({
+    queryKey: ['watch-history', isAuthenticated],
+    queryFn: () => fetchWatchHistory(isAuthenticated),
+    staleTime: 30_000,
+  });
+
+  const isBookmarked = useMemo(
+    () =>
+      (bookmarksQuery.data ?? []).some(
+        (b) => b.media_type === mediaType && b.tmdb_id === tmdbId
+      ),
+    [bookmarksQuery.data, mediaType, tmdbId]
+  );
+
+  const savedHistoryItem = useMemo(
+    () =>
+      (historyQuery.data ?? []).find(
+        (h) => h.media_type === mediaType && h.tmdb_id === tmdbId
+      ) ?? null,
+    [historyQuery.data, mediaType, tmdbId]
+  );
 
   const handleBack = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx;
@@ -178,7 +232,11 @@ export function WatchPage() {
   const currentSeason =
     selectedSeason !== null && availableSeasons.includes(selectedSeason)
       ? selectedSeason
-      : (availableSeasons[0] ?? 1);
+      : Number.isInteger(seasonParam) && availableSeasons.includes(seasonParam)
+        ? seasonParam
+        : savedHistoryItem?.season_number && availableSeasons.includes(savedHistoryItem.season_number)
+          ? savedHistoryItem.season_number
+          : (availableSeasons[0] ?? 1);
 
   const seasonEpisodesQuery = useQuery({
     queryKey: ['tmdb-season', tmdbId, currentSeason],
@@ -236,8 +294,22 @@ export function WatchPage() {
       );
       if (found) return found;
     }
+    if (Number.isInteger(seasonParam) && Number.isInteger(epParam)) {
+      const fromUrl = displayEpisodes.find(
+        (ep) => ep.seasonNumber === seasonParam && ep.episodeNumber === epParam
+      );
+      if (fromUrl) return fromUrl;
+    }
+    if (savedHistoryItem?.season_number && savedHistoryItem?.episode_number) {
+      const fromHistory = displayEpisodes.find(
+        (ep) =>
+          ep.seasonNumber === savedHistoryItem.season_number &&
+          ep.episodeNumber === savedHistoryItem.episode_number
+      );
+      if (fromHistory) return fromHistory;
+    }
     return displayEpisodes.find((ep) => Boolean(ep.videoUrl)) ?? displayEpisodes[0];
-  }, [displayEpisodes, activeEpisodeKey]);
+  }, [displayEpisodes, activeEpisodeKey, seasonParam, epParam, savedHistoryItem]);
 
   // Wait for CMS post (and TMDB detail when CMS lacks backdrop_url) so thumbnail, backdrop (URL Hero),
   // and video URL render once cleanly without flickering from TMDB defaults to CMS values.
@@ -290,6 +362,105 @@ export function WatchPage() {
   const resolvedSlug = cmsPost?.slug || postSlug || null;
   const resolvedSeason = activeEpisode?.seasonNumber ?? currentSeason;
   const resolvedEpisode = activeEpisode?.episodeNumber ?? 1;
+
+  const initialWatchSeconds = useMemo(() => {
+    if (Number.isInteger(timeParam) && timeParam > 0) {
+      return timeParam;
+    }
+    if (!savedHistoryItem || savedHistoryItem.position_seconds <= 0) {
+      return 0;
+    }
+    if (mediaType === 'movie') {
+      return savedHistoryItem.position_seconds;
+    }
+    if (
+      savedHistoryItem.season_number === resolvedSeason &&
+      savedHistoryItem.episode_number === resolvedEpisode
+    ) {
+      return savedHistoryItem.position_seconds;
+    }
+    return 0;
+  }, [timeParam, savedHistoryItem, mediaType, resolvedSeason, resolvedEpisode]);
+
+  const handleToggleBookmark = async () => {
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0 || bookmarkPending) return;
+    setBookmarkPending(true);
+    try {
+      if (isBookmarked) {
+        await removeBookmark(isAuthenticated, mediaType, tmdbId);
+      } else {
+        await saveBookmark(isAuthenticated, {
+          tmdb_id: tmdbId,
+          media_type: mediaType,
+          post_slug: resolvedSlug,
+          title: displayTitle,
+          poster_url: displayPoster,
+          backdrop_url: displayBackdrop || null,
+          release_year: displayYear,
+          vote_average: displayRating,
+          release_type: cmsPost?.release_type ?? 'WEB-DL',
+          resolution: cmsPost?.resolution || cmsPost?.quality_label || '1080p',
+        });
+      }
+      await queryClient.invalidateQueries({ queryKey: ['bookmarks', isAuthenticated] });
+    } finally {
+      setBookmarkPending(false);
+    }
+  };
+
+  const handleWatchProgress = useCallback(
+    (positionSeconds: number, durationSeconds: number | null) => {
+      if (!Number.isInteger(tmdbId) || tmdbId <= 0 || isInitialLoading) return;
+      const payload = {
+        tmdb_id: tmdbId,
+        media_type: mediaType,
+        post_slug: resolvedSlug,
+        title: displayTitle,
+        poster_url: displayPoster,
+        backdrop_url: displayBackdrop || null,
+        release_year: displayYear,
+        vote_average: displayRating,
+        release_type: cmsPost?.release_type ?? 'WEB-DL',
+        resolution: cmsPost?.resolution || cmsPost?.quality_label || '1080p',
+        season_number: mediaType === 'tv' ? resolvedSeason : null,
+        episode_number: mediaType === 'tv' ? resolvedEpisode : null,
+        episode_title: mediaType === 'tv' ? (activeEpisode?.title ?? null) : null,
+        position_seconds: positionSeconds,
+        duration_seconds: durationSeconds,
+      };
+      void saveWatchHistory(isAuthenticated, payload, { keepalive: true }).then((saved) => {
+        if (!saved) return;
+        queryClient.setQueryData<WatchHistoryItem[]>(
+          ['watch-history', isAuthenticated],
+          (prev = []) => {
+            const filtered = prev.filter(
+              (item) => !(item.media_type === mediaType && item.tmdb_id === tmdbId)
+            );
+            return [saved, ...filtered].slice(0, 100);
+          }
+        );
+      });
+    },
+    [
+      tmdbId,
+      isInitialLoading,
+      mediaType,
+      resolvedSlug,
+      displayTitle,
+      displayPoster,
+      displayBackdrop,
+      displayYear,
+      displayRating,
+      cmsPost?.release_type,
+      cmsPost?.resolution,
+      cmsPost?.quality_label,
+      resolvedSeason,
+      resolvedEpisode,
+      activeEpisode?.title,
+      isAuthenticated,
+      queryClient,
+    ]
+  );
 
   useEffect(() => {
     const existing = document.getElementById('video-schema');
@@ -374,12 +545,26 @@ export function WatchPage() {
       ) : null}
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 pt-20 sm:px-6 lg:px-8">
-        {/* 1. History-aware Back button + Video source toggle */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <Button type="button" variant="glass" size="sm" onClick={handleBack}>
-            <ArrowLeft className="size-4" />
-            Kembali
-          </Button>
+        {/* 1. History-aware Back button + Bookmark + Video source toggle */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="glass" size="sm" onClick={handleBack}>
+              <ArrowLeft className="size-4" />
+              Kembali
+            </Button>
+
+            <Button
+              type="button"
+              variant={isBookmarked ? 'default' : 'glass'}
+              size="sm"
+              disabled={bookmarkPending}
+              onClick={() => void handleToggleBookmark()}
+              aria-pressed={isBookmarked}
+            >
+              <Bookmark className={cn('size-4', isBookmarked && 'fill-current')} />
+              {isBookmarked ? 'Tersimpan' : 'Bookmark'}
+            </Button>
+          </div>
 
           {serverList.length === 1 ? (
             <button
@@ -421,6 +606,8 @@ export function WatchPage() {
                   ? `${displayTitle} - S${activeEpisode.seasonNumber}E${activeEpisode.episodeNumber}`
                   : displayTitle
               }
+              initialTimeSeconds={initialWatchSeconds}
+              onProgress={handleWatchProgress}
             />
           ) : (
             <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-white/10 bg-[#12131a] p-6 text-center">
@@ -708,6 +895,13 @@ export function WatchPage() {
                     <Badge variant="muted">
                       <Clock className="size-3" />
                       {detail.runtimeMinutes} mnt
+                    </Badge>
+                  ) : null}
+
+                  {savedHistoryItem && savedHistoryItem.position_seconds > 0 ? (
+                    <Badge variant="accent">
+                      <History className="size-3" />
+                      Terakhir: {formatWatchMinuteLabel(savedHistoryItem.position_seconds)}
                     </Badge>
                   ) : null}
                 </div>

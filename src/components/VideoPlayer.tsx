@@ -11,11 +11,14 @@ import {
   hasDetectedSubtitleLanguage,
   startEmbeddedSubtitleExtraction,
 } from '@/lib/subtitles';
+import { formatWatchTimestamp } from '@/lib/utils';
 
 interface VideoPlayerProps {
   url: string;
   poster?: string | null;
   title?: string;
+  initialTimeSeconds?: number;
+  onProgress?: (positionSeconds: number, durationSeconds: number | null) => void;
 }
 
 const BASE_PLYR_CONTROLS = [
@@ -74,14 +77,48 @@ function isDirectVideoUrl(url: string): boolean {
   return /\.(mp4|m4v|webm|ogg|mov|mkv)(\?.*)?$/i.test(url);
 }
 
-export function VideoPlayer({ url, poster, title }: VideoPlayerProps) {
-  return <VideoPlayerInner key={url} url={url} poster={poster} title={title} />;
+export function VideoPlayer({
+  url,
+  poster,
+  title,
+  initialTimeSeconds = 0,
+  onProgress,
+}: VideoPlayerProps) {
+  return (
+    <VideoPlayerInner
+      key={url}
+      url={url}
+      poster={poster}
+      title={title}
+      initialTimeSeconds={initialTimeSeconds}
+      onProgress={onProgress}
+    />
+  );
 }
 
-function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
+function VideoPlayerInner({
+  url,
+  poster,
+  title,
+  initialTimeSeconds = 0,
+  onProgress,
+}: VideoPlayerProps) {
   const playerHostRef = useRef<HTMLDivElement | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [activated, setActivated] = useState(false);
+  const [activationStartSeconds, setActivationStartSeconds] = useState(0);
+
+  const onProgressRef = useRef(onProgress);
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
+
+  const initialSeekRef = useRef(Math.max(0, Math.floor(initialTimeSeconds || 0)));
+  useEffect(() => {
+    if (!activated) {
+      initialSeekRef.current = Math.max(0, Math.floor(initialTimeSeconds || 0));
+    }
+  }, [activated, initialTimeSeconds]);
 
   const kind = useMemo(() => {
     const yt = extractYouTubeId(url);
@@ -481,7 +518,67 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
       }
     };
 
+    let initialSeekApplied = false;
+    const targetInitialSeek = initialSeekRef.current;
+    let lastReportedAt = 0;
+    let lastReportedPos = -1;
+
+    const emitProgress = (force = false) => {
+      if (!onProgressRef.current) return;
+      const nowMs = Date.now();
+      if (!force && nowMs - lastReportedAt < 5000) return;
+
+      const rawCurrent = Number.isFinite(video.currentTime) ? Math.floor(video.currentTime) : 0;
+      const pos = !initialSeekApplied && targetInitialSeek > 0 ? targetInitialSeek : rawCurrent;
+      const dur =
+        Number.isFinite(video.duration) && video.duration > 0 ? Math.floor(video.duration) : null;
+
+      if (!force && pos === lastReportedPos) return;
+      lastReportedAt = nowMs;
+      lastReportedPos = pos;
+      onProgressRef.current(pos, dur);
+    };
+
+    const applyInitialSeekIfReady = () => {
+      if (initialSeekApplied || targetInitialSeek <= 0) {
+        initialSeekApplied = true;
+        return;
+      }
+      if (video.readyState >= 1) {
+        const maxSeek =
+          Number.isFinite(video.duration) && video.duration > 5
+            ? Math.max(0, Math.floor(video.duration) - 2)
+            : targetInitialSeek;
+        const nextTime = Math.min(targetInitialSeek, maxSeek);
+        if (nextTime > 0) {
+          try {
+            video.currentTime = nextTime;
+          } catch {
+            // Ignore seek failure before buffer ready
+          }
+        }
+        initialSeekApplied = true;
+      }
+    };
+
+    const handleTimeUpdate = () => emitProgress(false);
+    const handlePauseOrSeek = () => emitProgress(true);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        emitProgress(true);
+      }
+    };
+
     video.addEventListener('playing', handlePlaying);
+    video.addEventListener('loadedmetadata', applyInitialSeekIfReady);
+    video.addEventListener('canplay', applyInitialSeekIfReady);
+    video.addEventListener('timeupdate', handleTimeUpdate);
+    video.addEventListener('pause', handlePauseOrSeek);
+    video.addEventListener('seeked', handlePauseOrSeek);
+    video.addEventListener('ended', handlePauseOrSeek);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePauseOrSeek);
+    emitProgress(true);
 
     if (kind.type === 'html5') {
       video.addEventListener('error', handleVideoError);
@@ -638,10 +735,19 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
     }
 
     return () => {
+      emitProgress(true);
       disposed = true;
       abortController.abort();
       destroyJassub();
       video.removeEventListener('playing', handlePlaying);
+      video.removeEventListener('loadedmetadata', applyInitialSeekIfReady);
+      video.removeEventListener('canplay', applyInitialSeekIfReady);
+      video.removeEventListener('timeupdate', handleTimeUpdate);
+      video.removeEventListener('pause', handlePauseOrSeek);
+      video.removeEventListener('seeked', handlePauseOrSeek);
+      video.removeEventListener('ended', handlePauseOrSeek);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePauseOrSeek);
       video.removeEventListener('error', handleVideoError);
       plyr?.destroy();
       hls?.destroy();
@@ -655,12 +761,82 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
     };
   }, [activated, kind.type, previewPoster, url]);
 
+  // Track elapsed / YouTube postMessage progress for embedded players (YouTube / Vimeo / iframe)
+  useEffect(() => {
+    if (!activated || kind.type === 'html5' || kind.type === 'hls') return;
+
+    let currentSec = initialSeekRef.current;
+    let durationSec: number | null = null;
+    let lastKnownUpdateAt = Date.now();
+    let hasPlayerApiTimestamp = false;
+
+    onProgressRef.current?.(currentSec, durationSec);
+
+    const handleMessage = (event: MessageEvent) => {
+      if (kind.type !== 'youtube' || typeof event.data !== 'string') return;
+      if (!event.origin.includes('youtube')) return;
+      try {
+        const msg = JSON.parse(event.data) as {
+          event?: string;
+          info?: { currentTime?: number; duration?: number };
+        };
+        if (msg.event === 'infoDelivery' && msg.info) {
+          if (typeof msg.info.currentTime === 'number' && Number.isFinite(msg.info.currentTime)) {
+            currentSec = Math.max(0, Math.floor(msg.info.currentTime));
+            hasPlayerApiTimestamp = true;
+          }
+          if (
+            typeof msg.info.duration === 'number' &&
+            Number.isFinite(msg.info.duration) &&
+            msg.info.duration > 0
+          ) {
+            durationSec = Math.floor(msg.info.duration);
+          }
+        }
+      } catch {
+        // Ignore unrelated postMessages
+      }
+    };
+
+    const timerId = window.setInterval(() => {
+      const now = Date.now();
+      if (!hasPlayerApiTimestamp && document.visibilityState === 'visible') {
+        currentSec += Math.max(1, Math.round((now - lastKnownUpdateAt) / 1000));
+      }
+      lastKnownUpdateAt = now;
+      onProgressRef.current?.(currentSec, durationSec);
+    }, 5000);
+
+    const flush = () => {
+      const now = Date.now();
+      if (!hasPlayerApiTimestamp && document.visibilityState === 'visible') {
+        currentSec += Math.max(0, Math.round((now - lastKnownUpdateAt) / 1000));
+      }
+      lastKnownUpdateAt = now;
+      onProgressRef.current?.(currentSec, durationSec);
+    };
+
+    window.addEventListener('message', handleMessage);
+    window.addEventListener('pagehide', flush);
+
+    return () => {
+      flush();
+      window.clearInterval(timerId);
+      window.removeEventListener('message', handleMessage);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [activated, kind.type]);
+
   // Lite Facade Preview before mounting video player / YouTube iframe
   if (!activated) {
+    const resumeSeconds = Math.max(0, Math.floor(initialTimeSeconds || 0));
     return (
       <button
         type="button"
-        onClick={() => setActivated(true)}
+        onClick={() => {
+          setActivationStartSeconds(resumeSeconds);
+          setActivated(true);
+        }}
         aria-label={`Putar ${title || 'video'}`}
         className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-[#080a10] text-left shadow-2xl"
       >
@@ -676,7 +852,9 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
             <Play className="ml-1 size-7 fill-current sm:size-8" />
           </div>
           <span className="rounded-full border border-white/15 bg-black/75 px-3.5 py-1 text-xs font-medium text-zinc-100">
-            Putar Video
+            {resumeSeconds > 0
+              ? `Lanjutkan dari ${formatWatchTimestamp(resumeSeconds)}`
+              : 'Putar Video'}
           </span>
         </div>
       </button>
@@ -685,7 +863,8 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
 
   // Clean YouTube nocookie embed without overlapping Plyr controls
   if (kind.type === 'youtube') {
-    const embedSrc = `https://www.youtube-nocookie.com/embed/${kind.id}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+    const startParam = activationStartSeconds > 0 ? `&start=${activationStartSeconds}` : '';
+    const embedSrc = `https://www.youtube-nocookie.com/embed/${kind.id}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1${startParam}`;
     return (
       <div className="aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
         <iframe

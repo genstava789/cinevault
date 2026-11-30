@@ -12,6 +12,12 @@ const CatalogPage = lazy(() =>
 );
 const GenrePage = lazy(() => import('@/pages/GenrePage').then((m) => ({ default: m.GenrePage })));
 const WatchPage = lazy(() => import('@/pages/WatchPage').then((m) => ({ default: m.WatchPage })));
+const BookmarkPage = lazy(() =>
+  import('@/pages/BookmarkPage').then((m) => ({ default: m.BookmarkPage }))
+);
+const HistoryPage = lazy(() =>
+  import('@/pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
 const AdminPage = lazy(() => import('@/pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 
 const queryClient = new QueryClient({
@@ -62,6 +68,22 @@ export function App() {
                 element={
                   <Suspense fallback={<WatchDetailSkeleton />}>
                     <WatchPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/bookmark"
+                element={
+                  <Suspense fallback={<GridSkeleton />}>
+                    <BookmarkPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/history"
+                element={
+                  <Suspense fallback={<GridSkeleton />}>
+                    <HistoryPage />
                   </Suspense>
                 }
               />

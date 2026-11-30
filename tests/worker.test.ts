@@ -11,6 +11,11 @@ import {
   srtToWebVtt,
 } from '../src/lib/subtitles';
 import { selectCleanHeroAssets } from '../src/lib/tmdb';
+import {
+  formatDisplayUsername,
+  formatWatchMinuteLabel,
+  formatWatchTimestamp,
+} from '../src/lib/utils';
 import videoSourceWorker from '../video-source-worker/src/index';
 import app from '../worker/index';
 import { hashPasswordPBKDF2, signJwt, verifyAdminPassword, verifyJwt } from '../worker/lib/crypto';
@@ -1208,5 +1213,227 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
       logoUrl: null,
       suppressTitleOverlay: true,
     });
+  });
+});
+
+describe('Username Display, Bookmarks & Watch History', () => {
+  it('formats display username without @ and with capitalization and formats watch timestamps', () => {
+    expect(formatDisplayUsername('admin')).toBe('Admin');
+    expect(formatDisplayUsername('@budi_stream')).toBe('Budi_Stream');
+    expect(formatDisplayUsername('john.doe')).toBe('John.Doe');
+    expect(formatWatchTimestamp(45)).toBe('0:45');
+    expect(formatWatchTimestamp(754)).toBe('12:34');
+    expect(formatWatchTimestamp(3665)).toBe('1:01:05');
+    expect(formatWatchMinuteLabel(754)).toBe('Menit 12 (12:34)');
+  });
+
+  it('persists bookmarks and watch history timestamps per authenticated account', async () => {
+    const bookmarkRows: Record<string, unknown>[] = [];
+    const historyRows: Record<string, unknown>[] = [];
+
+    const mockLibraryDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async all<T>() {
+            if (sql.includes('FROM bookmarks')) {
+              const key = String(bound[0] ?? '');
+              return { results: bookmarkRows.filter((r) => r.account_key === key) as T[] };
+            }
+            if (sql.includes('FROM watch_history')) {
+              const key = String(bound[0] ?? '');
+              return { results: historyRows.filter((r) => r.account_key === key) as T[] };
+            }
+            return { results: [] as T[] };
+          },
+          async first<T>() {
+            if (sql.includes('INSERT INTO bookmarks')) {
+              const item = {
+                id: bookmarkRows.length + 1,
+                account_key: bound[0],
+                tmdb_id: bound[1],
+                media_type: bound[2],
+                post_slug: bound[3],
+                title: bound[4],
+                poster_url: bound[5],
+                backdrop_url: bound[6],
+                release_year: bound[7],
+                vote_average: bound[8],
+                release_type: bound[9],
+                resolution: bound[10],
+                created_at: bound[11],
+              };
+              const idx = bookmarkRows.findIndex(
+                (r) =>
+                  r.account_key === item.account_key &&
+                  r.media_type === item.media_type &&
+                  r.tmdb_id === item.tmdb_id
+              );
+              if (idx >= 0) bookmarkRows[idx] = item;
+              else bookmarkRows.unshift(item);
+              return item as T;
+            }
+            if (sql.includes('INSERT INTO watch_history')) {
+              const item = {
+                id: historyRows.length + 1,
+                account_key: bound[0],
+                tmdb_id: bound[1],
+                media_type: bound[2],
+                post_slug: bound[3],
+                title: bound[4],
+                poster_url: bound[5],
+                backdrop_url: bound[6],
+                release_year: bound[7],
+                vote_average: bound[8],
+                release_type: bound[9],
+                resolution: bound[10],
+                season_number: bound[11],
+                episode_number: bound[12],
+                episode_title: bound[13],
+                position_seconds: bound[14],
+                duration_seconds: bound[15],
+                watched_at: bound[16],
+              };
+              const idx = historyRows.findIndex(
+                (r) =>
+                  r.account_key === item.account_key &&
+                  r.media_type === item.media_type &&
+                  r.tmdb_id === item.tmdb_id
+              );
+              if (idx >= 0) historyRows[idx] = item;
+              else historyRows.unshift(item);
+              return item as T;
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes('DELETE FROM bookmarks')) {
+              const [key, mediaType, tmdbId] = bound;
+              for (let i = bookmarkRows.length - 1; i >= 0; i--) {
+                if (
+                  bookmarkRows[i].account_key === key &&
+                  bookmarkRows[i].media_type === mediaType &&
+                  bookmarkRows[i].tmdb_id === tmdbId
+                ) {
+                  bookmarkRows.splice(i, 1);
+                }
+              }
+            }
+            if (sql.includes('DELETE FROM watch_history')) {
+              const key = bound[0];
+              for (let i = historyRows.length - 1; i >= 0; i--) {
+                if (
+                  historyRows[i].account_key === key &&
+                  (bound.length === 1 ||
+                    (historyRows[i].media_type === bound[1] &&
+                      historyRows[i].tmdb_id === bound[2]))
+                ) {
+                  historyRows.splice(i, 1);
+                }
+              }
+            }
+            return { success: true, meta: { changes: 1 } };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const libEnv: Env = {
+      DB: mockLibraryDb,
+      ADMIN_USERNAME: 'admin',
+      ADMIN_PASSWORD: 'demo-admin-password',
+      JWT_SECRET: 'demo-jwt-secret-32-characters-minimum',
+    };
+
+    const unauthRes = await app.request('/api/user/bookmarks', {}, libEnv);
+    expect(unauthRes.status).toBe(401);
+
+    const { token } = await signJwt('admin', libEnv.JWT_SECRET!, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+
+    const saveBm = await app.request(
+      '/api/user/bookmarks',
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          tmdb_id: 157336,
+          media_type: 'movie',
+          post_slug: 'interstellar',
+          title: 'Interstellar',
+          poster_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+          release_year: '2014',
+          vote_average: 8.6,
+          release_type: 'BluRay',
+          resolution: '1080p',
+        }),
+      },
+      libEnv
+    );
+    expect(saveBm.status).toBe(201);
+
+    const listBm = await app.request(
+      '/api/user/bookmarks',
+      { headers: { Authorization: `Bearer ${token}` } },
+      libEnv
+    );
+    expect(listBm.status).toBe(200);
+    expect(((await listBm.json()) as { items: unknown[] }).items).toHaveLength(1);
+
+    const saveHist = await app.request(
+      '/api/user/history',
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          tmdb_id: 94605,
+          media_type: 'tv',
+          post_slug: 'arcane',
+          title: 'Arcane',
+          poster_url: 'https://image.tmdb.org/t/p/w342/arcane.jpg',
+          season_number: 1,
+          episode_number: 3,
+          episode_title: 'The Base Violence Necessary for Change',
+          position_seconds: 754,
+          duration_seconds: 2400,
+        }),
+      },
+      libEnv
+    );
+    expect(saveHist.status).toBe(200);
+    const histData = (await saveHist.json()) as {
+      ok: boolean;
+      item: { position_seconds: number; season_number: number; episode_number: number };
+    };
+    expect(histData.ok).toBe(true);
+    expect(histData.item.position_seconds).toBe(754);
+    expect(histData.item.season_number).toBe(1);
+    expect(histData.item.episode_number).toBe(3);
+
+    const delBm = await app.request(
+      '/api/user/bookmarks/movie/157336',
+      { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+      libEnv
+    );
+    expect(delBm.status).toBe(200);
+    expect(bookmarkRows).toHaveLength(0);
+
+    const clearHist = await app.request(
+      '/api/user/history',
+      { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+      libEnv
+    );
+    expect(clearHist.status).toBe(200);
+    expect(historyRows).toHaveLength(0);
   });
 });

@@ -29,6 +29,43 @@ export interface UserRecord {
   updated_at: string;
 }
 
+export interface BookmarkRecord {
+  id: number;
+  account_key: string;
+  tmdb_id: number;
+  media_type: MediaType;
+  post_slug: string | null;
+  title: string;
+  poster_url: string;
+  backdrop_url: string | null;
+  release_year: string | null;
+  vote_average: number | null;
+  release_type: string | null;
+  resolution: string | null;
+  created_at: string;
+}
+
+export interface WatchHistoryRecord {
+  id: number;
+  account_key: string;
+  tmdb_id: number;
+  media_type: MediaType;
+  post_slug: string | null;
+  title: string;
+  poster_url: string;
+  backdrop_url: string | null;
+  release_year: string | null;
+  vote_average: number | null;
+  release_type: string | null;
+  resolution: string | null;
+  season_number: number | null;
+  episode_number: number | null;
+  episode_title: string | null;
+  position_seconds: number;
+  duration_seconds: number | null;
+  watched_at: string;
+}
+
 export interface SettingRecord {
   key: string;
   value: string | null;

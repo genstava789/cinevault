@@ -17,11 +17,21 @@ import { isS3Configured, uploadImageToS3 } from './lib/s3';
 import {
   isSafeHttpUrl,
   type ValidatedEpisodeInput,
+  validateBookmarkPayload,
   validateLoginPayload,
   validatePostPayload,
   validateRegisterPayload,
+  validateWatchHistoryPayload,
 } from './lib/validation';
-import type { Env, EpisodeRecord, MediaType, PostRecord, UserRecord } from './types';
+import type {
+  BookmarkRecord,
+  Env,
+  EpisodeRecord,
+  MediaType,
+  PostRecord,
+  UserRecord,
+  WatchHistoryRecord,
+} from './types';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
@@ -139,6 +149,70 @@ async function ensureUsersTable(db: D1Database): Promise<void> {
 
 function isMissingUsersTableError(err: unknown): boolean {
   return err instanceof Error && /no such table:\s*users/i.test(err.message);
+}
+
+function getAccountKey(session: JwtPayload): string {
+  return session.role === 'admin' ? 'admin' : `user:${session.sub}`;
+}
+
+async function ensureLibraryTables(db: D1Database): Promise<void> {
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS bookmarks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_key TEXT NOT NULL,
+      tmdb_id INTEGER NOT NULL,
+      media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
+      post_slug TEXT,
+      title TEXT NOT NULL,
+      poster_url TEXT NOT NULL,
+      backdrop_url TEXT,
+      release_year TEXT,
+      vote_average REAL,
+      release_type TEXT,
+      resolution TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(account_key, media_type, tmdb_id)
+    )`),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_bookmarks_account_created ON bookmarks (account_key, created_at DESC)'
+    ),
+    db.prepare(`CREATE TABLE IF NOT EXISTS watch_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_key TEXT NOT NULL,
+      tmdb_id INTEGER NOT NULL,
+      media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
+      post_slug TEXT,
+      title TEXT NOT NULL,
+      poster_url TEXT NOT NULL,
+      backdrop_url TEXT,
+      release_year TEXT,
+      vote_average REAL,
+      release_type TEXT,
+      resolution TEXT,
+      season_number INTEGER,
+      episode_number INTEGER,
+      episode_title TEXT,
+      position_seconds INTEGER NOT NULL DEFAULT 0,
+      duration_seconds INTEGER,
+      watched_at TEXT NOT NULL,
+      UNIQUE(account_key, media_type, tmdb_id)
+    )`),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_watch_history_account_watched ON watch_history (account_key, watched_at DESC)'
+    ),
+  ]);
+}
+
+async function runWithLibraryTables<T>(db: D1Database, op: () => Promise<T>): Promise<T> {
+  try {
+    return await op();
+  } catch (err) {
+    if (err instanceof Error && /no such table:\s*(bookmarks|watch_history)/i.test(err.message)) {
+      await ensureLibraryTables(db);
+      return op();
+    }
+    throw err;
+  }
 }
 
 function isAllowedOrigin(c: Context<{ Bindings: Env }>): boolean {
@@ -783,6 +857,288 @@ app.get('/api/auth/me', async (c) => {
       role: session.role,
     },
   });
+});
+
+// ---------- User & Admin Bookmarks + Watch History Endpoints ----------
+
+app.get('/api/user/bookmarks', async (c) => {
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json({ error: 'Unauthorized. Silakan login terlebih dahulu.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const accountKey = getAccountKey(session);
+  const res = await runWithLibraryTables(c.env.DB, () =>
+    c.env.DB!.prepare(
+      `SELECT id, account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
+              release_year, vote_average, release_type, resolution, created_at
+       FROM bookmarks
+       WHERE account_key = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 200`
+    )
+      .bind(accountKey)
+      .all<BookmarkRecord>()
+  );
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ items: res.results ?? [] });
+});
+
+app.post('/api/user/bookmarks', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json({ error: 'Unauthorized. Silakan login terlebih dahulu.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawBody) {
+    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
+  }
+
+  const validated = validateBookmarkPayload(rawBody);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+
+  const d = validated.data;
+  const accountKey = getAccountKey(session);
+  const nowIso = new Date().toISOString();
+
+  const item = await runWithLibraryTables(c.env.DB, () =>
+    c.env.DB!.prepare(
+      `INSERT INTO bookmarks (
+        account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
+        release_year, vote_average, release_type, resolution, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(account_key, media_type, tmdb_id) DO UPDATE SET
+        post_slug = COALESCE(excluded.post_slug, bookmarks.post_slug),
+        title = excluded.title,
+        poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE bookmarks.poster_url END,
+        backdrop_url = COALESCE(excluded.backdrop_url, bookmarks.backdrop_url),
+        release_year = COALESCE(excluded.release_year, bookmarks.release_year),
+        vote_average = COALESCE(excluded.vote_average, bookmarks.vote_average),
+        release_type = COALESCE(excluded.release_type, bookmarks.release_type),
+        resolution = COALESCE(excluded.resolution, bookmarks.resolution)
+      RETURNING *`
+    )
+      .bind(
+        accountKey,
+        d.tmdb_id,
+        d.media_type,
+        d.post_slug,
+        d.title,
+        d.poster_url,
+        d.backdrop_url,
+        d.release_year,
+        d.vote_average,
+        d.release_type,
+        d.resolution,
+        nowIso
+      )
+      .first<BookmarkRecord>()
+  );
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true, item }, 201);
+});
+
+app.delete('/api/user/bookmarks/:mediaType/:tmdbId', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json({ error: 'Unauthorized. Silakan login terlebih dahulu.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawType = c.req.param('mediaType');
+  const tmdbId = Number.parseInt(c.req.param('tmdbId'), 10);
+  if ((rawType !== 'movie' && rawType !== 'tv') || !Number.isInteger(tmdbId) || tmdbId <= 0) {
+    return c.json({ error: 'Parameter mediaType atau tmdbId tidak valid.' }, 400);
+  }
+
+  const accountKey = getAccountKey(session);
+  await runWithLibraryTables(c.env.DB, () =>
+    c.env.DB!.prepare(
+      'DELETE FROM bookmarks WHERE account_key = ? AND media_type = ? AND tmdb_id = ?'
+    )
+      .bind(accountKey, rawType, tmdbId)
+      .run()
+  );
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true });
+});
+
+app.get('/api/user/history', async (c) => {
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json({ error: 'Unauthorized. Silakan login terlebih dahulu.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const accountKey = getAccountKey(session);
+  const res = await runWithLibraryTables(c.env.DB, () =>
+    c.env.DB!.prepare(
+      `SELECT id, account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
+              release_year, vote_average, release_type, resolution,
+              season_number, episode_number, episode_title,
+              position_seconds, duration_seconds, watched_at
+       FROM watch_history
+       WHERE account_key = ?
+       ORDER BY watched_at DESC, id DESC
+       LIMIT 100`
+    )
+      .bind(accountKey)
+      .all<WatchHistoryRecord>()
+  );
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ items: res.results ?? [] });
+});
+
+app.post('/api/user/history', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json({ error: 'Unauthorized. Silakan login terlebih dahulu.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawBody) {
+    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
+  }
+
+  const validated = validateWatchHistoryPayload(rawBody);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+
+  const d = validated.data;
+  const accountKey = getAccountKey(session);
+  const nowIso = new Date().toISOString();
+
+  const item = await runWithLibraryTables(c.env.DB, () =>
+    c.env.DB!.prepare(
+      `INSERT INTO watch_history (
+        account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
+        release_year, vote_average, release_type, resolution,
+        season_number, episode_number, episode_title,
+        position_seconds, duration_seconds, watched_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(account_key, media_type, tmdb_id) DO UPDATE SET
+        post_slug = COALESCE(excluded.post_slug, watch_history.post_slug),
+        title = excluded.title,
+        poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE watch_history.poster_url END,
+        backdrop_url = COALESCE(excluded.backdrop_url, watch_history.backdrop_url),
+        release_year = COALESCE(excluded.release_year, watch_history.release_year),
+        vote_average = COALESCE(excluded.vote_average, watch_history.vote_average),
+        release_type = COALESCE(excluded.release_type, watch_history.release_type),
+        resolution = COALESCE(excluded.resolution, watch_history.resolution),
+        season_number = excluded.season_number,
+        episode_number = excluded.episode_number,
+        episode_title = excluded.episode_title,
+        position_seconds = excluded.position_seconds,
+        duration_seconds = COALESCE(excluded.duration_seconds, watch_history.duration_seconds),
+        watched_at = excluded.watched_at
+      RETURNING *`
+    )
+      .bind(
+        accountKey,
+        d.tmdb_id,
+        d.media_type,
+        d.post_slug,
+        d.title,
+        d.poster_url,
+        d.backdrop_url,
+        d.release_year,
+        d.vote_average,
+        d.release_type,
+        d.resolution,
+        d.season_number,
+        d.episode_number,
+        d.episode_title,
+        d.position_seconds,
+        d.duration_seconds,
+        nowIso
+      )
+      .first<WatchHistoryRecord>()
+  );
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true, item });
+});
+
+app.delete('/api/user/history/:mediaType/:tmdbId', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json({ error: 'Unauthorized. Silakan login terlebih dahulu.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawType = c.req.param('mediaType');
+  const tmdbId = Number.parseInt(c.req.param('tmdbId'), 10);
+  if ((rawType !== 'movie' && rawType !== 'tv') || !Number.isInteger(tmdbId) || tmdbId <= 0) {
+    return c.json({ error: 'Parameter mediaType atau tmdbId tidak valid.' }, 400);
+  }
+
+  const accountKey = getAccountKey(session);
+  await runWithLibraryTables(c.env.DB, () =>
+    c.env.DB!.prepare(
+      'DELETE FROM watch_history WHERE account_key = ? AND media_type = ? AND tmdb_id = ?'
+    )
+      .bind(accountKey, rawType, tmdbId)
+      .run()
+  );
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true });
+});
+
+app.delete('/api/user/history', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json({ error: 'Unauthorized. Silakan login terlebih dahulu.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const accountKey = getAccountKey(session);
+  await runWithLibraryTables(c.env.DB, () =>
+    c.env.DB!.prepare('DELETE FROM watch_history WHERE account_key = ?').bind(accountKey).run()
+  );
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true });
 });
 
 // ---------- Protected Admin CMS Endpoints ----------

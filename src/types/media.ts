@@ -13,6 +13,62 @@ export interface AuthSession {
   authenticated: boolean;
   user: AuthUser | null;
 }
+
+export interface LibraryMediaInput {
+  tmdb_id: number;
+  media_type: MediaType;
+  post_slug?: string | null;
+  title: string;
+  poster_url: string;
+  backdrop_url?: string | null;
+  release_year?: string | null;
+  vote_average?: number | null;
+  release_type?: string | null;
+  resolution?: string | null;
+}
+
+export interface BookmarkItem {
+  id?: number;
+  tmdb_id: number;
+  media_type: MediaType;
+  post_slug: string | null;
+  title: string;
+  poster_url: string;
+  backdrop_url: string | null;
+  release_year: string | null;
+  vote_average: number | null;
+  release_type: string | null;
+  resolution: string | null;
+  created_at: string;
+}
+
+export interface WatchHistoryInput extends LibraryMediaInput {
+  season_number?: number | null;
+  episode_number?: number | null;
+  episode_title?: string | null;
+  position_seconds: number;
+  duration_seconds?: number | null;
+}
+
+export interface WatchHistoryItem {
+  id?: number;
+  tmdb_id: number;
+  media_type: MediaType;
+  post_slug: string | null;
+  title: string;
+  poster_url: string;
+  backdrop_url: string | null;
+  release_year: string | null;
+  vote_average: number | null;
+  release_type: string | null;
+  resolution: string | null;
+  season_number: number | null;
+  episode_number: number | null;
+  episode_title: string | null;
+  position_seconds: number;
+  duration_seconds: number | null;
+  watched_at: string;
+}
 export type HeroSourceTab = 'recent' | 'trending' | 'top_rated';
 export type ReleaseType = 'WEB-DL' | 'BluRay' | 'CAM';
 export type VideoResolution = '480p' | '720p' | '1080p' | '2160p';

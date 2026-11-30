@@ -55,6 +55,13 @@ export function AuthForm({
     }
   };
 
+  const invalidateSessionQueries = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['auth'] }),
+      queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
+      queryClient.invalidateQueries({ queryKey: ['watch-history'] }),
+    ]);
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -72,7 +79,7 @@ export function AuthForm({
         return;
       }
       setLoginPassword('');
-      await queryClient.invalidateQueries({ queryKey: ['auth'] });
+      await invalidateSessionQueries();
       onSuccess?.(res.user);
     } catch {
       setError('Gagal menghubungi server Workers.');
@@ -118,7 +125,7 @@ export function AuthForm({
       }
       setRegPassword('');
       setRegConfirmPassword('');
-      await queryClient.invalidateQueries({ queryKey: ['auth'] });
+      await invalidateSessionQueries();
       onSuccess?.(res.user);
     } catch {
       setError('Gagal menghubungi server Workers.');

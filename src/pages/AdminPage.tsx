@@ -41,7 +41,7 @@ import {
   isTmdbConfigured,
   setTmdbCredentialOverride,
 } from '@/lib/tmdb';
-import { formatFullDateTime } from '@/lib/utils';
+import { formatDisplayUsername, formatFullDateTime } from '@/lib/utils';
 import type { PostRecord, PostStatus } from '@/types/media';
 
 export function AdminPage() {
@@ -196,8 +196,10 @@ export function AdminPage() {
           <h1 className="text-xl font-bold text-white">Akses Khusus Admin</h1>
           <p className="mt-2 text-sm text-zinc-400">
             Anda saat ini masuk sebagai{' '}
-            <span className="font-semibold text-white">@{sessionUser.username}</span> (User).
-            Halaman CMS Studio hanya dapat diakses oleh akun Admin.
+            <span className="font-semibold text-white">
+              {formatDisplayUsername(sessionUser.username)}
+            </span>{' '}
+            (User). Halaman CMS Studio hanya dapat diakses oleh akun Admin.
           </p>
           <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
             <Button asChild variant="glass">

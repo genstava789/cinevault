@@ -373,3 +373,145 @@ export function validateLoginPayload(
     data: { identifier, password },
   };
 }
+
+export interface ValidatedLibraryMediaMeta {
+  tmdb_id: number;
+  media_type: MediaType;
+  post_slug: string | null;
+  title: string;
+  poster_url: string;
+  backdrop_url: string | null;
+  release_year: string | null;
+  vote_average: number | null;
+  release_type: string | null;
+  resolution: string | null;
+}
+
+export interface ValidatedWatchHistoryPayload extends ValidatedLibraryMediaMeta {
+  season_number: number | null;
+  episode_number: number | null;
+  episode_title: string | null;
+  position_seconds: number;
+  duration_seconds: number | null;
+}
+
+function validateLibraryMediaMeta(
+  body: Record<string, unknown>
+): { ok: true; data: ValidatedLibraryMediaMeta } | { ok: false; error: string } {
+  const tmdbId = Number(body.tmdb_id);
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+    return { ok: false, error: 'tmdb_id harus berupa angka positif.' };
+  }
+
+  const mediaType: MediaType = body.media_type === 'tv' ? 'tv' : 'movie';
+  const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+  if (!rawTitle) {
+    return { ok: false, error: 'title wajib diisi.' };
+  }
+
+  const posterUrl = isSafeHttpUrl(body.poster_url) ? body.poster_url.trim() : '';
+  const backdropUrl = isSafeHttpUrl(body.backdrop_url) ? body.backdrop_url.trim() : null;
+  const postSlug =
+    typeof body.post_slug === 'string' && body.post_slug.trim()
+      ? body.post_slug.trim().slice(0, 120)
+      : null;
+  const releaseYear =
+    typeof body.release_year === 'string' && /^\d{4}$/.test(body.release_year.trim())
+      ? body.release_year.trim()
+      : null;
+
+  const rawVote =
+    body.vote_average !== null && body.vote_average !== undefined
+      ? Number(body.vote_average)
+      : null;
+  const voteAverage =
+    rawVote !== null && Number.isFinite(rawVote) && rawVote >= 0 && rawVote <= 10
+      ? Math.round(rawVote * 10) / 10
+      : null;
+
+  const releaseType =
+    typeof body.release_type === 'string' && body.release_type.trim()
+      ? body.release_type.trim().slice(0, 32)
+      : null;
+  const resolution =
+    typeof body.resolution === 'string' && body.resolution.trim()
+      ? body.resolution.trim().slice(0, 32)
+      : null;
+
+  return {
+    ok: true,
+    data: {
+      tmdb_id: tmdbId,
+      media_type: mediaType,
+      post_slug: postSlug,
+      title: rawTitle.slice(0, 200),
+      poster_url: posterUrl,
+      backdrop_url: backdropUrl,
+      release_year: releaseYear,
+      vote_average: voteAverage,
+      release_type: releaseType,
+      resolution,
+    },
+  };
+}
+
+export function validateBookmarkPayload(
+  body: Record<string, unknown>
+): { ok: true; data: ValidatedLibraryMediaMeta } | { ok: false; error: string } {
+  return validateLibraryMediaMeta(body);
+}
+
+export function validateWatchHistoryPayload(
+  body: Record<string, unknown>
+): { ok: true; data: ValidatedWatchHistoryPayload } | { ok: false; error: string } {
+  const base = validateLibraryMediaMeta(body);
+  if (!base.ok) return base;
+
+  const rawSeason =
+    body.season_number !== null && body.season_number !== undefined
+      ? Number(body.season_number)
+      : null;
+  const rawEpisode =
+    body.episode_number !== null && body.episode_number !== undefined
+      ? Number(body.episode_number)
+      : null;
+
+  const seasonNumber =
+    rawSeason !== null && Number.isInteger(rawSeason) && rawSeason >= 0 && rawSeason <= 200
+      ? rawSeason
+      : null;
+  const episodeNumber =
+    rawEpisode !== null && Number.isInteger(rawEpisode) && rawEpisode > 0 && rawEpisode <= 5000
+      ? rawEpisode
+      : null;
+
+  const episodeTitle =
+    typeof body.episode_title === 'string' && body.episode_title.trim()
+      ? body.episode_title.trim().slice(0, 200)
+      : null;
+
+  const rawPos = Number(body.position_seconds ?? 0);
+  const positionSeconds =
+    Number.isFinite(rawPos) && rawPos >= 0 ? Math.min(86400, Math.floor(rawPos)) : 0;
+
+  const rawDuration =
+    body.duration_seconds !== null && body.duration_seconds !== undefined
+      ? Number(body.duration_seconds)
+      : null;
+  const durationSeconds =
+    rawDuration !== null && Number.isFinite(rawDuration) && rawDuration > 0
+      ? Math.min(86400, Math.floor(rawDuration))
+      : null;
+
+  return {
+    ok: true,
+    data: {
+      ...base.data,
+      season_number: base.data.media_type === 'tv' ? seasonNumber : null,
+      episode_number: base.data.media_type === 'tv' ? episodeNumber : null,
+      episode_title: base.data.media_type === 'tv' ? episodeTitle : null,
+      position_seconds: positionSeconds,
+      duration_seconds: durationSeconds,
+    },
+  };
+}

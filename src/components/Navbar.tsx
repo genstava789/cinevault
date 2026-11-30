@@ -3,9 +3,11 @@ import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
+  Bookmark,
   ChevronRight,
   Database,
   Film,
+  History,
   LayoutDashboard,
   LayoutGrid,
   LogIn,
@@ -25,7 +27,7 @@ import { SearchModal } from '@/components/SearchModal';
 import { Badge } from '@/components/ui/badge';
 import { fetchAuthSession, fetchCapabilities, logoutAccount } from '@/lib/api';
 import { hydrateRemoteTmdbConfig, isTmdbConfigured } from '@/lib/tmdb';
-import { cn } from '@/lib/utils';
+import { cn, formatDisplayUsername } from '@/lib/utils';
 
 export function Navbar() {
   const location = useLocation();
@@ -68,7 +70,11 @@ export function Navbar() {
 
   const handleLogout = async () => {
     await logoutAccount();
-    await queryClient.invalidateQueries({ queryKey: ['auth'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['auth'] }),
+      queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
+      queryClient.invalidateQueries({ queryKey: ['watch-history'] }),
+    ]);
   };
 
   const desktopNavItems = [
@@ -152,14 +158,15 @@ export function Navbar() {
                 <DropdownMenuPrimitive.Content
                   align="end"
                   sideOffset={10}
-                  className="z-50 w-64 rounded-2xl border border-white/10 bg-[#13141b] p-2 text-zinc-100 shadow-2xl focus:outline-none"
+                  collisionPadding={12}
+                  className="z-50 w-[min(15.5rem,calc(100vw-1.5rem))] rounded-2xl border border-white/10 bg-[#13141b] p-2 text-zinc-100 shadow-2xl focus:outline-none"
                 >
-                  {isAuthenticated && sessionUser ? (
-                    <div className="flex flex-col gap-1">
-                      <div className="mb-1 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2.5">
+                  <div className="flex flex-col gap-1">
+                    {isAuthenticated && sessionUser ? (
+                      <div className="mb-0.5 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2">
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-sm font-semibold text-white">
-                            @{sessionUser.username}
+                            {formatDisplayUsername(sessionUser.username)}
                           </span>
                           <Badge variant={isAdmin ? 'accent' : 'emerald'}>
                             {isAdmin ? (
@@ -178,51 +185,82 @@ export function Navbar() {
                           </p>
                         ) : null}
                       </div>
-
-                      {isAdmin ? (
-                        <DropdownMenuPrimitive.Item asChild>
-                          <Link
-                            to="/admin"
-                            className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
-                          >
-                            <LayoutDashboard className="size-4 text-indigo-400" />
-                            <span>CMS Studio</span>
-                          </Link>
-                        </DropdownMenuPrimitive.Item>
-                      ) : null}
-
-                      <DropdownMenuPrimitive.Item
-                        onSelect={() => void handleLogout()}
-                        className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-rose-400 transition-colors hover:bg-rose-500/10 focus:bg-rose-500/10 focus:outline-none"
-                      >
-                        <LogOut className="size-4" />
-                        <span>Logout</span>
-                      </DropdownMenuPrimitive.Item>
-                    </div>
-                  ) : (
-                    <div className="p-1.5">
-                      <div className="mb-3 space-y-1 px-1">
+                    ) : (
+                      <div className="px-2 pt-1 pb-1.5">
                         <p className="text-sm font-semibold text-white">Belum masuk</p>
-                        <p className="text-xs text-zinc-400">
-                          Masuk atau daftar akun LeviStream Anda.
+                        <p className="text-[11px] leading-snug text-zinc-400">
+                          Masuk untuk sinkronisasi bookmark &amp; riwayat.
                         </p>
                       </div>
+                    )}
 
+                    <DropdownMenuPrimitive.Item asChild>
+                      <Link
+                        to="/bookmark"
+                        className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <Bookmark className="size-4 shrink-0 text-indigo-400" />
+                          <span>Bookmark</span>
+                        </span>
+                        <ChevronRight className="size-3.5 text-zinc-500" />
+                      </Link>
+                    </DropdownMenuPrimitive.Item>
+
+                    <DropdownMenuPrimitive.Item asChild>
+                      <Link
+                        to="/history"
+                        className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <History className="size-4 shrink-0 text-indigo-400" />
+                          <span>History</span>
+                        </span>
+                        <ChevronRight className="size-3.5 text-zinc-500" />
+                      </Link>
+                    </DropdownMenuPrimitive.Item>
+
+                    {isAdmin ? (
+                      <DropdownMenuPrimitive.Item asChild>
+                        <Link
+                          to="/admin"
+                          className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+                        >
+                          <span className="inline-flex items-center gap-2.5">
+                            <LayoutDashboard className="size-4 shrink-0 text-indigo-400" />
+                            <span>CMS Studio</span>
+                          </span>
+                          <ChevronRight className="size-3.5 text-zinc-500" />
+                        </Link>
+                      </DropdownMenuPrimitive.Item>
+                    ) : null}
+
+                    <div className="my-1 h-px bg-white/8" />
+
+                    {isAuthenticated && sessionUser ? (
+                      <DropdownMenuPrimitive.Item
+                        onSelect={() => void handleLogout()}
+                        className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-rose-400 transition-colors hover:bg-rose-500/10 focus:bg-rose-500/10 focus:outline-none"
+                      >
+                        <LogOut className="size-4 shrink-0" />
+                        <span>Logout</span>
+                      </DropdownMenuPrimitive.Item>
+                    ) : (
                       <DropdownMenuPrimitive.Item asChild>
                         <button
                           type="button"
                           onClick={() => openAuthModal('login')}
-                          className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 focus:outline-none"
+                          className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 focus:outline-none"
                         >
-                          <span className="inline-flex items-center gap-2">
-                            <LogIn className="size-4" />
-                            Masuk
+                          <span className="inline-flex items-center gap-2.5">
+                            <LogIn className="size-4 shrink-0" />
+                            <span>Masuk</span>
                           </span>
-                          <ArrowRight className="size-4" />
+                          <ArrowRight className="size-4 shrink-0" />
                         </button>
                       </DropdownMenuPrimitive.Item>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </DropdownMenuPrimitive.Content>
               </DropdownMenuPrimitive.Portal>
             </DropdownMenuPrimitive.Root>

@@ -3,8 +3,10 @@ import type {
   AppConfigResponse,
   AuthSession,
   AuthUser,
+  BookmarkItem,
   CapabilitiesResponse,
   EpisodeRecord,
+  LibraryMediaInput,
   MediaCardItem,
   MediaType,
   PostRecord,
@@ -12,6 +14,8 @@ import type {
   ReleaseType,
   SeriesStatus,
   VideoResolution,
+  WatchHistoryInput,
+  WatchHistoryItem,
 } from '@/types/media';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
@@ -442,4 +446,225 @@ export async function uploadThumbnailToBucket(file: File): Promise<string> {
     throw new Error(data.error || 'Gagal mengunggah gambar ke bucket.');
   }
   return data.url;
+}
+
+// ---------- Bookmarks & Watch History (D1 when logged in, localStorage fallback for guests) ----------
+
+const GUEST_BOOKMARKS_KEY = 'cv_guest_bookmarks';
+const GUEST_HISTORY_KEY = 'cv_guest_history';
+
+function readLocalList<T>(key: string): T[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalList<T>(key: string, items: T[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchBookmarks(authenticated: boolean): Promise<BookmarkItem[]> {
+  if (!authenticated) {
+    return readLocalList<BookmarkItem>(GUEST_BOOKMARKS_KEY);
+  }
+  const res = await fetch(buildUrl('/api/user/bookmarks'), {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    return [];
+  }
+  const data = (await res.json().catch(() => ({}))) as { items?: BookmarkItem[] };
+  return data.items ?? [];
+}
+
+export async function saveBookmark(
+  authenticated: boolean,
+  input: LibraryMediaInput
+): Promise<BookmarkItem> {
+  const nowIso = new Date().toISOString();
+  if (!authenticated) {
+    const current = readLocalList<BookmarkItem>(GUEST_BOOKMARKS_KEY);
+    const nextItem: BookmarkItem = {
+      tmdb_id: input.tmdb_id,
+      media_type: input.media_type,
+      post_slug: input.post_slug ?? null,
+      title: input.title,
+      poster_url: input.poster_url,
+      backdrop_url: input.backdrop_url ?? null,
+      release_year: input.release_year ?? null,
+      vote_average: input.vote_average ?? null,
+      release_type: input.release_type ?? null,
+      resolution: input.resolution ?? null,
+      created_at: nowIso,
+    };
+    const filtered = current.filter(
+      (item) => !(item.media_type === input.media_type && item.tmdb_id === input.tmdb_id)
+    );
+    writeLocalList(GUEST_BOOKMARKS_KEY, [nextItem, ...filtered].slice(0, 200));
+    return nextItem;
+  }
+
+  const res = await fetch(buildUrl('/api/user/bookmarks'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as { item?: BookmarkItem; error?: string };
+  if (!res.ok || !data.item) {
+    throw new Error(data.error || 'Gagal menyimpan bookmark.');
+  }
+  return data.item;
+}
+
+export async function removeBookmark(
+  authenticated: boolean,
+  mediaType: MediaType,
+  tmdbId: number
+): Promise<void> {
+  if (!authenticated) {
+    const current = readLocalList<BookmarkItem>(GUEST_BOOKMARKS_KEY);
+    writeLocalList(
+      GUEST_BOOKMARKS_KEY,
+      current.filter((item) => !(item.media_type === mediaType && item.tmdb_id === tmdbId))
+    );
+    return;
+  }
+
+  const res = await fetch(buildUrl(`/api/user/bookmarks/${mediaType}/${tmdbId}`), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Gagal menghapus bookmark.');
+  }
+}
+
+export async function fetchWatchHistory(authenticated: boolean): Promise<WatchHistoryItem[]> {
+  if (!authenticated) {
+    return readLocalList<WatchHistoryItem>(GUEST_HISTORY_KEY);
+  }
+  const res = await fetch(buildUrl('/api/user/history'), {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    return [];
+  }
+  const data = (await res.json().catch(() => ({}))) as { items?: WatchHistoryItem[] };
+  return data.items ?? [];
+}
+
+export async function saveWatchHistory(
+  authenticated: boolean,
+  input: WatchHistoryInput,
+  options?: { keepalive?: boolean }
+): Promise<WatchHistoryItem | null> {
+  const nowIso = new Date().toISOString();
+  const safePos = Math.max(0, Math.floor(input.position_seconds || 0));
+  const safeDuration =
+    input.duration_seconds && input.duration_seconds > 0
+      ? Math.floor(input.duration_seconds)
+      : null;
+
+  if (!authenticated) {
+    const current = readLocalList<WatchHistoryItem>(GUEST_HISTORY_KEY);
+    const prev = current.find(
+      (item) => item.media_type === input.media_type && item.tmdb_id === input.tmdb_id
+    );
+    const nextItem: WatchHistoryItem = {
+      tmdb_id: input.tmdb_id,
+      media_type: input.media_type,
+      post_slug: input.post_slug ?? prev?.post_slug ?? null,
+      title: input.title,
+      poster_url: input.poster_url || prev?.poster_url || '',
+      backdrop_url: input.backdrop_url ?? prev?.backdrop_url ?? null,
+      release_year: input.release_year ?? prev?.release_year ?? null,
+      vote_average: input.vote_average ?? prev?.vote_average ?? null,
+      release_type: input.release_type ?? prev?.release_type ?? null,
+      resolution: input.resolution ?? prev?.resolution ?? null,
+      season_number: input.media_type === 'tv' ? (input.season_number ?? null) : null,
+      episode_number: input.media_type === 'tv' ? (input.episode_number ?? null) : null,
+      episode_title: input.media_type === 'tv' ? (input.episode_title ?? null) : null,
+      position_seconds: safePos,
+      duration_seconds: safeDuration ?? prev?.duration_seconds ?? null,
+      watched_at: nowIso,
+    };
+    const filtered = current.filter(
+      (item) => !(item.media_type === input.media_type && item.tmdb_id === input.tmdb_id)
+    );
+    writeLocalList(GUEST_HISTORY_KEY, [nextItem, ...filtered].slice(0, 100));
+    return nextItem;
+  }
+
+  const res = await fetch(buildUrl('/api/user/history'), {
+    method: 'POST',
+    credentials: 'include',
+    keepalive: options?.keepalive,
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({
+      ...input,
+      position_seconds: safePos,
+      duration_seconds: safeDuration,
+    }),
+  });
+  if (!res.ok) return null;
+  const data = (await res.json().catch(() => ({}))) as { item?: WatchHistoryItem };
+  return data.item ?? null;
+}
+
+export async function removeWatchHistory(
+  authenticated: boolean,
+  mediaType: MediaType,
+  tmdbId: number
+): Promise<void> {
+  if (!authenticated) {
+    const current = readLocalList<WatchHistoryItem>(GUEST_HISTORY_KEY);
+    writeLocalList(
+      GUEST_HISTORY_KEY,
+      current.filter((item) => !(item.media_type === mediaType && item.tmdb_id === tmdbId))
+    );
+    return;
+  }
+
+  const res = await fetch(buildUrl(`/api/user/history/${mediaType}/${tmdbId}`), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Gagal menghapus riwayat tonton.');
+  }
+}
+
+export async function clearWatchHistory(authenticated: boolean): Promise<void> {
+  if (!authenticated) {
+    writeLocalList(GUEST_HISTORY_KEY, []);
+    return;
+  }
+
+  const res = await fetch(buildUrl('/api/user/history'), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Gagal mengosongkan riwayat tonton.');
+  }
 }
