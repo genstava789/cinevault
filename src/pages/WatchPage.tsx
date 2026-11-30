@@ -239,10 +239,14 @@ export function WatchPage() {
     return displayEpisodes.find((ep) => Boolean(ep.videoUrl)) ?? displayEpisodes[0];
   }, [displayEpisodes, activeEpisodeKey]);
 
-  const isInitialLoading = detailQuery.isLoading || cmsPostQuery.isLoading;
+  // Wait for CMS post (and TMDB detail when CMS lacks backdrop_url) so thumbnail, backdrop (URL Hero),
+  // and video URL render once cleanly without flickering from TMDB defaults to CMS values.
+  const isInitialLoading =
+    cmsPostQuery.isLoading || (detailQuery.isLoading && (!cmsPost || !cmsPost.backdrop_url));
   const displayTitle = cmsPost?.title || detail?.title || `TMDB #${tmdbId}`;
   const displayPoster = cmsPost?.thumbnail_url || detail?.posterUrl || '';
   const displayBackdrop = cmsPost?.backdrop_url || detail?.backdropUrl || displayPoster;
+  const playerPoster = cmsPost?.backdrop_url || activeEpisode?.stillUrl || displayBackdrop;
   const displayRating = detail?.voteAverage ?? cmsPost?.vote_average ?? null;
   const displayYear = detail?.releaseYear || cmsPost?.release_year || null;
   const resolvedSeriesStatus = cmsPost?.series_status ?? detail?.seriesStatus ?? null;
@@ -269,8 +273,7 @@ export function WatchPage() {
     ? (serverList[safeServerIndex]?.url ?? '')
     : (detail?.trailerUrl ?? '');
 
-  const readyForSchema =
-    Number.isInteger(tmdbId) && tmdbId > 0 && !(isInitialLoading && !detail && !cmsPost);
+  const readyForSchema = Number.isInteger(tmdbId) && tmdbId > 0 && !isInitialLoading;
   const activeRuntimeMinutes =
     mediaType === 'tv'
       ? (activeEpisode?.runtimeMinutes ?? detail?.runtimeMinutes ?? null)
@@ -352,7 +355,7 @@ export function WatchPage() {
     location.search,
   ]);
 
-  if (isInitialLoading && !detail && !cmsPost) {
+  if (isInitialLoading) {
     return <WatchDetailSkeleton />;
   }
 
@@ -412,7 +415,7 @@ export function WatchPage() {
           {activeVideoUrl ? (
             <VideoPlayer
               url={activeVideoUrl}
-              poster={activeEpisode?.stillUrl || displayBackdrop}
+              poster={playerPoster}
               title={
                 activeEpisode
                   ? `${displayTitle} - S${activeEpisode.seasonNumber}E${activeEpisode.episodeNumber}`

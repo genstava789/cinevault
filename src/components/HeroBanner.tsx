@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import useEmblaCarousel from 'embla-carousel-react';
-import { ChevronLeft, ChevronRight, Play, Sparkles, Star } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, Star } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { getWatchUrl } from '@/components/MovieCard';
@@ -97,13 +97,6 @@ function HeroSlideCard({ item }: { item: MediaCardItem }) {
       {/* Bottom-Left Aligned Hero Content */}
       <div className="relative z-20 flex h-full flex-col items-start justify-end px-4 pb-11 text-left sm:px-6 sm:pb-12 lg:px-8">
         <div className="flex w-full max-w-xl flex-col items-start space-y-2 sm:space-y-3">
-          {item.isFeatured ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-400/25 bg-indigo-500/15 px-2.5 py-0.5 text-[10px] font-semibold tracking-wider text-indigo-200 uppercase backdrop-blur-md">
-              <Sparkles className="size-2.5 text-indigo-300" />
-              Featured
-            </span>
-          ) : null}
-
           {/* Official TMDB PNG Title Logo (suppressed automatically if backdrop already has baked-in title) */}
           {assets.suppressTitleOverlay ? (
             <h1 className="sr-only">{item.title}</h1>
