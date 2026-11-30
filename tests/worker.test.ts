@@ -748,4 +748,176 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
       },
     ]);
   });
+
+  it('extracts full MKV subtitle cues across SeekHead + Cues without dropping chunk boundaries', async () => {
+    // Helper to build EBML elements cleanly
+    const vIntSize = (len: number): Uint8Array => {
+      if (len < 0x7f) return new Uint8Array([0x80 | len]);
+      if (len < 0x3fff) return new Uint8Array([0x40 | (len >> 8), len & 0xff]);
+      return new Uint8Array([0x20 | (len >> 16), (len >> 8) & 0xff, len & 0xff]);
+    };
+    const ebmlEl = (idBytes: number[], payload: Uint8Array): Uint8Array => {
+      const sz = vIntSize(payload.length);
+      const out = new Uint8Array(idBytes.length + sz.length + payload.length);
+      out.set(idBytes, 0);
+      out.set(sz, idBytes.length);
+      out.set(payload, idBytes.length + sz.length);
+      return out;
+    };
+    const concat = (...parts: Uint8Array[]): Uint8Array => {
+      const total = parts.reduce((s, p) => s + p.length, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) {
+        out.set(p, off);
+        off += p.length;
+      }
+      return out;
+    };
+    const uintBytes = (val: number, bytesLen: number): Uint8Array => {
+      const out = new Uint8Array(bytesLen);
+      for (let i = bytesLen - 1; i >= 0; i--) {
+        out[i] = val & 0xff;
+        val = Math.floor(val / 256);
+      }
+      return out;
+    };
+    const txtBytes = (s: string) => new TextEncoder().encode(s);
+
+    const ebmlHeader = ebmlEl([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array([0x42, 0x86, 0x81, 0x01]));
+    const infoEl = ebmlEl([0x15, 0x49, 0xa9, 0x66], ebmlEl([0x2a, 0xd7, 0xb1], uintBytes(1_000_000, 3)));
+    const trackEntry = ebmlEl(
+      [0xae],
+      concat(
+        ebmlEl([0xd7], new Uint8Array([4])),
+        ebmlEl([0x83], new Uint8Array([0x11])),
+        ebmlEl([0x22, 0xb5, 0x9d], txtBytes('id')),
+        ebmlEl([0x86], txtBytes('S_TEXT/UTF8'))
+      )
+    );
+    const tracksEl = ebmlEl([0x16, 0x54, 0xae, 0x6b], trackEntry);
+
+    const makeSubBlockGroup = (trackNum: number, relMs: number, durMs: number, text: string) => {
+      const textBuf = txtBytes(text);
+      const blkPayload = new Uint8Array(4 + textBuf.length);
+      blkPayload[0] = 0x80 | trackNum;
+      blkPayload[1] = (relMs >> 8) & 0xff;
+      blkPayload[2] = relMs & 0xff;
+      blkPayload[3] = 0x00;
+      blkPayload.set(textBuf, 4);
+      return ebmlEl(
+        [0xa0],
+        concat(ebmlEl([0xa1], blkPayload), ebmlEl([0x9b], uintBytes(durMs, 2)))
+      );
+    };
+
+    // Place Cluster 1 early and Cluster 2 far past 512KB (600KB offset!) so only Cues can locate it immediately
+    const bg1 = makeSubBlockGroup(4, 1001, 1500, 'Kalimat pertama');
+    const c1Body = concat(ebmlEl([0xe7], uintBytes(0, 2)), bg1);
+    const cluster1 = ebmlEl([0x1f, 0x43, 0xb6, 0x75], c1Body);
+
+    const bg2 = makeSubBlockGroup(4, 250, 2200, '{\\an8}Kalimat jauh di menit 10');
+    const c2Timecode = ebmlEl([0xe7], uintBytes(600_000, 3));
+    const c2Body = concat(c2Timecode, bg2);
+    const cluster2 = ebmlEl([0x1f, 0x43, 0xb6, 0x75], c2Body);
+
+    // Construct SeekHead with fixed-size Seek entries so segment offsets are exact
+    const seekPlaceholder = new Uint8Array(40);
+    const paddingVoid = ebmlEl([0xec], new Uint8Array(600 * 1024));
+
+    const segDataPreSeekLen = seekPlaceholder.length + infoEl.length + tracksEl.length + cluster1.length + paddingVoid.length;
+    const cluster1PosInSeg = seekPlaceholder.length + infoEl.length + tracksEl.length;
+    const cluster2PosInSeg = segDataPreSeekLen;
+    const cuesPosInSeg = cluster2PosInSeg + cluster2.length;
+
+    const cluster1HdrLen = 4 + vIntSize(c1Body.length).length;
+    const cluster2HdrLen = 4 + vIntSize(c2Body.length).length;
+    const rel1 = c1Body.length - bg1.length;
+    const rel2 = c2Body.length - bg2.length;
+    void cluster1HdrLen;
+    void cluster2HdrLen;
+
+    const cuePoint1 = ebmlEl(
+      [0xbb],
+      concat(
+        ebmlEl([0xb3], uintBytes(1001, 2)),
+        ebmlEl(
+          [0xb7],
+          concat(
+            ebmlEl([0xf7], new Uint8Array([4])),
+            ebmlEl([0xf1], uintBytes(cluster1PosInSeg, 4)),
+            ebmlEl([0xf0], uintBytes(rel1, 4))
+          )
+        )
+      )
+    );
+    const cuePoint2 = ebmlEl(
+      [0xbb],
+      concat(
+        ebmlEl([0xb3], uintBytes(600_250, 3)),
+        ebmlEl(
+          [0xb7],
+          concat(
+            ebmlEl([0xf7], new Uint8Array([4])),
+            ebmlEl([0xf1], uintBytes(cluster2PosInSeg, 4)),
+            ebmlEl([0xf0], uintBytes(rel2, 4))
+          )
+        )
+      )
+    );
+    const cuesEl = ebmlEl([0x1c, 0x53, 0xbb, 0x6b], concat(cuePoint1, cuePoint2));
+
+    const seekEntry = ebmlEl(
+      [0x4d, 0xbb],
+      concat(
+        ebmlEl([0x53, 0xab], new Uint8Array([0x1c, 0x53, 0xbb, 0x6b])),
+        ebmlEl([0x53, 0xac], uintBytes(cuesPosInSeg, 4))
+      )
+    );
+    const seekHeadEl = ebmlEl(
+      [0x11, 0x4d, 0x9b, 0x74],
+      concat(seekEntry, ebmlEl([0xec], new Uint8Array(Math.max(0, seekPlaceholder.length - seekEntry.length - 8))))
+    );
+
+    const exactSegBody = concat(
+      seekHeadEl,
+      new Uint8Array(Math.max(0, seekPlaceholder.length - seekHeadEl.length)),
+      infoEl,
+      tracksEl,
+      cluster1,
+      paddingVoid,
+      cluster2,
+      cuesEl
+    );
+    const fullMkv = concat(ebmlHeader, ebmlEl([0x18, 0x53, 0x80, 0x67], exactSegBody));
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const rangeHeader = (init?.headers as Record<string, string> | undefined)?.Range ?? '';
+      const m = rangeHeader.match(/bytes=(\d+)-(\d+)/);
+      const start = m ? Number(m[1]) : 0;
+      const end = m ? Math.min(fullMkv.length - 1, Number(m[2])) : fullMkv.length - 1;
+      const slice = fullMkv.slice(start, end + 1);
+      return new Response(slice.buffer, {
+        status: 206,
+        headers: { 'Content-Range': `bytes ${start}-${end}/${fullMkv.length}` },
+      });
+    }) as typeof fetch;
+
+    try {
+      const { startEmbeddedSubtitleExtraction } = await import('../src/lib/subtitles');
+      const session = await startEmbeddedSubtitleExtraction('https://cdn.example.com/test.mkv');
+      expect(session).not.toBeNull();
+      expect(session?.tracks).toHaveLength(1);
+      expect(session?.tracks[0].label).toBe('Indonesia');
+      expect(session?.tracks[0].vttContent).toContain('00:00:01.001 --> 00:00:02.501');
+      expect(session?.tracks[0].vttContent).toContain('Kalimat pertama');
+      // Cue 2 at 600.250s (past 512KB) should be loaded immediately from Cues and cleaned of {\an8}
+      expect(session?.tracks[0].vttContent).toContain('00:10:00.250 --> 00:10:02.450');
+      expect(session?.tracks[0].vttContent).toContain('Kalimat jauh di menit 10');
+      expect(session?.tracks[0].vttContent).not.toContain('{\\an8}');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

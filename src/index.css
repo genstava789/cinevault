@@ -68,10 +68,9 @@
     --plyr-video-background: #06070b;
     --plyr-menu-background: rgba(13, 16, 24, 0.94);
     --plyr-menu-color: #f4f4f5;
-    /* Progress bar height: bigger for easier scrubbing */
-    --plyr-range-track-height: 5px;
-    --plyr-range-thumb-height: 16px;
-    --plyr-range-thumb-width: 16px;
+    --plyr-range-track-height: 6px;
+    --plyr-range-thumb-height: 15px;
+    --plyr-range-thumb-active-shadow-width: 4px;
     width: 100%;
     height: 100%;
     border-radius: 0.75rem;
@@ -79,7 +78,11 @@
   }
 }
 
-/* Unlayered overrides so scroll rules beat plyr/dist/plyr.css regardless of chunk order */
+/* Unlayered overrides so Plyr layout & menu rules beat plyr/dist/plyr.css regardless of chunk order */
+.plyr.plyr--menu-open {
+  overflow: visible;
+}
+
 .plyr .plyr__menu__container {
   display: flex;
   flex-direction: column;
@@ -104,55 +107,84 @@
   max-height: min(360px, 60vh);
 }
 
-/* ── Progress / seek bar: larger track + thumb for easier scrubbing ── */
-.plyr__progress {
-  flex: 1 1 auto !important;
-  min-width: 0 !important;
-}
-
-.plyr__progress input[type='range'] {
-  /* Increase the invisible touch-target height so users can tap more easily */
-  height: 20px !important;
+/* Progress / seek bar: generous touch/click area and responsive width */
+.plyr .plyr__progress input[type='range'] {
+  height: 24px;
   cursor: pointer;
 }
 
-/* Visible track bar */
-.plyr__progress input[type='range']::-webkit-slider-runnable-track {
-  height: 5px !important;
-}
-.plyr__progress input[type='range']::-moz-range-track {
-  height: 5px !important;
+.plyr.plyr--video .plyr__progress__buffer {
+  background-color: rgba(255, 255, 255, 0.28);
 }
 
-/* Thumb dot */
-.plyr__progress input[type='range']::-webkit-slider-thumb {
-  width: 16px !important;
-  height: 16px !important;
-  margin-top: -5.5px !important; /* (16-5)/2 to center thumb on track */
-}
-.plyr__progress input[type='range']::-moz-range-thumb {
-  width: 16px !important;
-  height: 16px !important;
+@media (min-width: 768px) {
+  .plyr.plyr--video .plyr__controls .plyr__controls__item.plyr__progress__container {
+    flex: 1 1 auto;
+    min-width: 160px;
+  }
+
+  .plyr.plyr--video .plyr__volume input[type='range'] {
+    min-width: 48px;
+    max-width: 76px;
+  }
 }
 
-/* Coloured fill overlay that Plyr uses */
-.plyr__progress .plyr__progress__buffer,
-.plyr__progress .plyr__tooltip {
-  top: 50% !important;
-  transform: translateY(-50%) !important;
+/* Mobile & small screens: give the seek bar its own full-width row above control buttons */
+@media (max-width: 767px) {
+  .plyr.plyr--video .plyr__controls {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 4px;
+    padding: 18px 10px 8px;
+  }
+
+  .plyr.plyr--video .plyr__controls .plyr__controls__item.plyr__progress__container {
+    order: -1;
+    flex: 1 0 100%;
+    width: 100%;
+    margin-left: 0;
+    padding-left: 0;
+  }
+
+  .plyr.plyr--video .plyr__time + .plyr__time {
+    display: inline-block;
+    padding-left: 2px;
+  }
+
+  .plyr.plyr--video .plyr__time + .plyr__time::before {
+    margin-right: 4px;
+  }
+
+  .plyr.plyr--video .plyr__volume input[type='range'] {
+    min-width: 44px;
+    max-width: 64px;
+  }
+
+  .plyr:not(.plyr--hide-controls) .plyr__controls:not(:empty) ~ .plyr__captions {
+    transform: translateY(-68px);
+  }
 }
 
-/* Controls row: give the progress bar room to grow */
-.plyr__controls {
-  align-items: center !important;
-  gap: 6px !important;
-  padding: 10px 10px 8px !important;
+@media (max-width: 479px) {
+  .plyr.plyr--video .plyr__controls {
+    padding: 14px 8px 6px;
+  }
+
+  .plyr.plyr--video .plyr__control {
+    padding: 5px;
+  }
+
+  .plyr.plyr--video .plyr__volume input[type='range'] {
+    display: none;
+  }
+
+  .plyr.plyr--video .plyr__time {
+    font-size: 12px;
+  }
 }
 
-/* On small screens keep controls usable */
-@media (max-width: 480px) {
-  .plyr__controls {
-    padding: 8px 6px 6px !important;
-    gap: 4px !important;
+@media (max-width: 359px) {
+  .plyr.plyr--video .plyr__time + .plyr__time {
+    display: none;
   }
 }

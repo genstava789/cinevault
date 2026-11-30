@@ -22,6 +22,7 @@ const BASE_PLYR_CONTROLS = [
   'play',
   'progress',
   'current-time',
+  'duration',
   'mute',
   'volume',
   'captions',
@@ -176,6 +177,7 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
       plyr = new Plyr(video, {
         autoplay: true,
         ratio: '16:9',
+        invertTime: false,
         controls: BASE_PLYR_CONTROLS,
         captions: {
           active: hasSubtitles,
@@ -188,15 +190,100 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
     };
 
     const attachExtractedTracksToPlayer = (tracks: ExtractedSubtitleTrack[]) => {
-      if (disposed || tracks.length === 0) return new Map<string, HTMLTrackElement>();
+      if (disposed || tracks.length === 0) {
+        return {
+          trackMap: new Map<string, HTMLTrackElement>(),
+          enqueueCue: (_trackId: string, _cue: { startSec: number; endSec: number; text: string }) =>
+            undefined,
+          getActiveTrackId: () => null as string | null,
+        };
+      }
 
       const defaultTrack = tracks.find((t) => t.isDefault) ?? tracks[0];
       const trackMap = new Map<string, HTMLTrackElement>();
+      const trackLoaded = new Map<string, boolean>();
+      const pendingCues = new Map<
+        string,
+        { startSec: number; endSec: number; text: string }[]
+      >();
+      const seenCueKeys = new Map<string, Set<string>>();
+      for (const sub of tracks) {
+        seenCueKeys.set(sub.id, new Set(sub.initialCueKeys));
+      }
+
+      const flushPendingCues = (trackId: string) => {
+        if (disposed) return;
+        const trackEl = trackMap.get(trackId);
+        const textTrack = trackEl?.track;
+        if (!textTrack || typeof window.VTTCue === 'undefined') return;
+        const queued = pendingCues.get(trackId);
+        if (!queued || queued.length === 0) return;
+        pendingCues.set(trackId, []);
+
+        let addedCurrent = false;
+        const now = video.currentTime || 0;
+        for (const cue of queued) {
+          try {
+            textTrack.addCue(new window.VTTCue(cue.startSec, cue.endSec, cue.text));
+            if (cue.startSec <= now + 0.25 && now <= cue.endSec + 0.25) {
+              addedCurrent = true;
+            }
+          } catch {
+            // Ignore malformed cue range
+          }
+        }
+
+        if (addedCurrent && textTrack.mode !== 'disabled') {
+          try {
+            textTrack.dispatchEvent(new Event('cuechange'));
+          } catch {
+            // Ignore if browser forbids synthetic cuechange
+          }
+        }
+      };
+
+      const enqueueCue = (
+        trackId: string,
+        cue: { startSec: number; endSec: number; text: string }
+      ) => {
+        if (disposed || typeof window.VTTCue === 'undefined') return;
+        const key = `${cue.startSec.toFixed(3)}:${cue.endSec.toFixed(3)}:${cue.text}`;
+        const seen = seenCueKeys.get(trackId);
+        if (seen?.has(key)) return;
+        seen?.add(key);
+
+        const trackEl = trackMap.get(trackId);
+        const textTrack = trackEl?.track;
+        if (!trackEl || !textTrack) return;
+
+        // Wait until the <track src="blob:..."> finishes loading so blob parsing never races addCue()
+        if (!trackLoaded.get(trackId) && trackEl.readyState < 2) {
+          const list = pendingCues.get(trackId) ?? [];
+          list.push(cue);
+          pendingCues.set(trackId, list);
+          return;
+        }
+
+        try {
+          textTrack.addCue(new window.VTTCue(cue.startSec, cue.endSec, cue.text));
+          const now = video.currentTime || 0;
+          if (
+            textTrack.mode !== 'disabled' &&
+            cue.startSec <= now + 0.25 &&
+            now <= cue.endSec + 0.25
+          ) {
+            textTrack.dispatchEvent(new Event('cuechange'));
+          }
+        } catch {
+          // Ignore malformed cue range
+        }
+      };
 
       // Set target default language/active state before appending <track> so addtrack update matches immediately
       const plyrAny = plyr as unknown as {
-        currentTrack: number;
-        captions?: { active?: boolean; language?: string };
+        language?: string;
+        currentTrack?: number;
+        captions?: { active?: boolean; language?: string; currentTrack?: number; toggled?: boolean };
         toggleCaptions: (input?: boolean) => void;
       } | null;
       if (plyrAny?.captions) {
@@ -215,44 +302,67 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
         if (sub.id === defaultTrack.id) {
           trackEl.default = true;
         }
+        trackLoaded.set(sub.id, false);
+        trackEl.addEventListener('load', () => {
+          trackLoaded.set(sub.id, true);
+          flushPendingCues(sub.id);
+          if (trackEl.track && trackEl.track.mode !== 'disabled') {
+            try {
+              trackEl.track.dispatchEvent(new Event('cuechange'));
+            } catch {
+              // Ignore
+            }
+          }
+        });
+        trackEl.addEventListener('error', () => {
+          trackLoaded.set(sub.id, true);
+          flushPendingCues(sub.id);
+        });
         video.appendChild(trackEl);
         trackMap.set(sub.id, trackEl);
       }
 
-      // Helper: prevent TextTrack from being fully 'disabled' by Plyr's caption overlay.
-      // When Plyr manages captions itself (its own DOM overlay), it sets the native TextTrack
-      // mode to 'hidden' so the browser doesn't double-render. That is fine — 'hidden' still
-      // fires cuechange events and allows addCue() to work. 'disabled' prevents both and breaks
-      // background-loaded cues. We only guard against 'disabled'.
-      const guardTrackModes = () => {
-        for (let i = 0; i < video.textTracks.length; i++) {
-          if (video.textTracks[i].mode === 'disabled') {
-            video.textTracks[i].mode = 'hidden';
-          }
-        }
-      };
-
-      // Activate default subtitle track in Plyr & show CC controls
+      // Activate default subtitle track cleanly WITHOUT assigning plyr.currentTrack
+      // (Plyr's currentTrack setter calls captions.setup() which resets toggled state & re-reads localStorage)
       if (plyr && plyrAny) {
-        const targetIdx = Math.max(
-          0,
-          tracks.findIndex((t) => t.id === defaultTrack.id)
-        );
-        // Wait for Plyr to process the addtrack events before activating captions.
-        window.setTimeout(() => {
+        const ensureDefaultTrackActive = () => {
           if (disposed || !plyr) return;
-          plyrAny.currentTrack = targetIdx;
+          plyrAny.language = defaultTrack.srclang;
           plyrAny.toggleCaptions(true);
-          guardTrackModes();
-        }, 80);
+          const defaultEl = trackMap.get(defaultTrack.id);
+          if (defaultEl?.track && defaultEl.track.mode === 'disabled') {
+            defaultEl.track.mode = 'hidden';
+          }
+          if (defaultEl && defaultEl.readyState >= 2) {
+            trackLoaded.set(defaultTrack.id, true);
+            flushPendingCues(defaultTrack.id);
+          }
+        };
 
-        // Additional guard after Plyr fully initialises its caption system.
+        window.setTimeout(ensureDefaultTrackActive, 60);
+        // Fallback flush in case the browser loaded the blob synchronously without firing 'load'
         window.setTimeout(() => {
-          if (!disposed) guardTrackModes();
-        }, 600);
+          if (disposed) return;
+          const defaultEl = trackMap.get(defaultTrack.id);
+          if (defaultEl?.track && defaultEl.track.mode === 'disabled') {
+            defaultEl.track.mode = 'hidden';
+          }
+          if (defaultEl && (defaultEl.readyState >= 2 || defaultEl.readyState === 0)) {
+            trackLoaded.set(defaultTrack.id, true);
+            flushPendingCues(defaultTrack.id);
+          }
+        }, 400);
 
-        // On seek: Plyr may touch track modes — keep them accessible for addCue().
-        video.addEventListener('seeked', guardTrackModes);
+        plyr.on('languagechange', () => {
+          if (disposed) return;
+          for (const sub of tracks) {
+            const el = trackMap.get(sub.id);
+            if (el?.track && el.track.mode !== 'disabled' && el.readyState >= 2) {
+              trackLoaded.set(sub.id, true);
+              flushPendingCues(sub.id);
+            }
+          }
+        });
       }
 
       if (tracks.some((t) => t.format === 'ass') && plyr) {
@@ -265,7 +375,17 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
         void syncAssRenderer(tracks);
       }
 
-      return trackMap;
+      const getActiveTrackId = () => {
+        for (const sub of tracks) {
+          const el = trackMap.get(sub.id);
+          if (el?.track && el.track.mode !== 'disabled') {
+            return sub.id;
+          }
+        }
+        return defaultTrack.id;
+      };
+
+      return { trackMap, enqueueCue, getActiveTrackId };
     };
 
     const isMkv = /\.mkv(\?.*)?$/i.test(url);
@@ -340,38 +460,15 @@ function VideoPlayerInner({ url, poster, title }: VideoPlayerProps) {
         );
         if (disposed || !session || session.tracks.length === 0) return;
 
-        const trackElements = attachExtractedTracksToPlayer(session.tracks);
-        const seenCueKeys = new Map<string, Set<string>>();
-        for (const t of session.tracks) {
-          seenCueKeys.set(t.id, new Set(t.initialCueKeys));
-        }
+        const { enqueueCue, getActiveTrackId } = attachExtractedTracksToPlayer(session.tracks);
 
         // Stream remaining subtitle cues across the full video duration into TextTrack
         void session.startBackgroundLoading(
           (trackId, cue) => {
-            if (disposed) return;
-            const trackEl = trackElements.get(trackId);
-            const textTrack = trackEl?.track;
-            if (!textTrack || typeof window.VTTCue === 'undefined') return;
-
-            const key = `${cue.startSec.toFixed(3)}:${cue.endSec.toFixed(3)}`;
-            const seen = seenCueKeys.get(trackId);
-            if (seen?.has(key)) return;
-            seen?.add(key);
-
-            try {
-              textTrack.addCue(new window.VTTCue(cue.startSec, cue.endSec, cue.text));
-            } catch {
-              // Ignore malformed cue range
-            }
-
-            // After adding cue, ensure the active text track mode stays 'showing'
-            // so the browser actually renders the cue. Plyr may reset it to 'hidden'.
-            if (textTrack.mode === 'disabled') {
-              textTrack.mode = 'hidden';
-            }
+            enqueueCue(trackId, cue);
           },
-          () => video.currentTime || 0
+          () => video.currentTime || 0,
+          () => getActiveTrackId()
         );
       })();
     } else if (Hls.isSupported()) {

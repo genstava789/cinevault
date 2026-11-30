@@ -22,7 +22,8 @@ export interface SubtitleExtractionSession {
   tracks: ExtractedSubtitleTrack[];
   startBackgroundLoading: (
     onCue: (trackId: string, cue: SubtitleCue) => void,
-    getCurrentTime: () => number
+    getCurrentTime: () => number,
+    getActiveTrackId?: () => string | null
   ) => Promise<void>;
 }
 
@@ -33,6 +34,10 @@ const LANGUAGE_NAME_MAP: Record<string, { label: string; srclang: string }> = {
   ja: { label: 'Japanese', srclang: 'ja' },
   kor: { label: 'Korean', srclang: 'ko' },
   ko: { label: 'Korean', srclang: 'ko' },
+  'zh-hans': { label: 'Chinese (Simplified)', srclang: 'zh-Hans' },
+  'zh-cn': { label: 'Chinese (Simplified)', srclang: 'zh-Hans' },
+  'zh-hant': { label: 'Chinese (Traditional)', srclang: 'zh-Hant' },
+  'zh-tw': { label: 'Chinese (Traditional)', srclang: 'zh-Hant' },
   zho: { label: 'Chinese', srclang: 'zh' },
   chi: { label: 'Chinese', srclang: 'zh' },
   zh: { label: 'Chinese', srclang: 'zh' },
@@ -664,7 +669,7 @@ async function extractMp4SubtitleSession(
     const cues = (initialCuesByEntry.get(i) ?? []).sort((a, b) => a.startSec - b.startSec);
     trackEntries[i].trackMeta.vttContent = cuesToWebVtt(cues);
     trackEntries[i].trackMeta.initialCueKeys = cues.map(
-      (c) => `${c.startSec.toFixed(3)}:${c.endSec.toFixed(3)}`
+      (c) => `${c.startSec.toFixed(3)}:${c.endSec.toFixed(3)}:${c.text}`
     );
   }
 
@@ -672,15 +677,22 @@ async function extractMp4SubtitleSession(
 
   const startBackgroundLoading = async (
     onCue: (trackId: string, cue: SubtitleCue) => void,
-    getCurrentTime: () => number
+    getCurrentTime: () => number,
+    getActiveTrackId?: () => string | null
   ) => {
     const pending = [...remainingBatches];
     const BG_CONCURRENCY = 10;
 
     while (pending.length > 0 && !signal?.aborted) {
       const nowSec = getCurrentTime();
-      // Prioritize subtitle batches near current playback time (forward window first)
+      const activeTrackId = getActiveTrackId?.() || null;
+      // Prioritize active track + subtitle batches near current playback time (forward window first)
       pending.sort((a, b) => {
+        if (activeTrackId) {
+          const aMatch = trackEntries[a.entryIdx].trackMeta.id === activeTrackId ? 0 : 1;
+          const bMatch = trackEntries[b.entryIdx].trackMeta.id === activeTrackId ? 0 : 1;
+          if (aMatch !== bMatch) return aMatch - bMatch;
+        }
         const da = a.approxSec >= nowSec - 5 ? a.approxSec - nowSec : nowSec - a.approxSec + 3600;
         const db = b.approxSec >= nowSec - 5 ? b.approxSec - nowSec : nowSec - b.approxSec + 3600;
         return da - db;
@@ -737,49 +749,41 @@ interface MkvSubtitleTrackMeta {
   codecPrivate: string;
 }
 
-function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
+function isEbmlUnknownSize(bytes: Uint8Array, sizeOffset: number, sizeLength: number): boolean {
+  if (sizeLength < 1 || sizeLength > 8 || sizeOffset + sizeLength > bytes.length) return false;
+  const mask = 0x80 >> (sizeLength - 1);
+  if ((bytes[sizeOffset] & (mask - 1)) !== mask - 1) return false;
+  for (let i = 1; i < sizeLength; i++) {
+    if (bytes[sizeOffset + i] !== 0xff) return false;
+  }
+  return true;
+}
+
+function readUintBe(bytes: Uint8Array): number {
+  let val = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    val = val * 256 + bytes[i];
+  }
+  return val;
+}
+
+function parseTracksElementBody(
+  bytes: Uint8Array,
+  start: number,
+  end: number
+): MkvSubtitleTrackMeta[] {
   const decoder = new TextDecoder('utf-8');
   const tracks: MkvSubtitleTrackMeta[] = [];
+  let pos = start;
 
-  // Locate actual Tracks element (0x16 0x54 0xAE 0x6B), skipping SeekID references inside SeekHead
-  let tracksOffset = -1;
-  let tracksSize: { value: number; length: number } | null = null;
-  for (let i = 0; i < bytes.length - 8; i++) {
-    if (
-      bytes[i] === 0x16 &&
-      bytes[i + 1] === 0x54 &&
-      bytes[i + 2] === 0xae &&
-      bytes[i + 3] === 0x6b
-    ) {
-      // Skip 4-byte SeekID value preceded by SeekID tag (0x53 0xAB)
-      if (i >= 3 && bytes[i - 3] === 0x53 && bytes[i - 2] === 0xab) {
-        continue;
-      }
-      const candidateSize = readEbmlVint(bytes, i + 4, true);
-      if (!candidateSize || candidateSize.value <= 0 || candidateSize.value > bytes.length) {
-        continue;
-      }
-      const firstChildOffset = i + 4 + candidateSize.length;
-      if (firstChildOffset < bytes.length && bytes[firstChildOffset] === 0xae) {
-        tracksOffset = firstChildOffset;
-        tracksSize = candidateSize;
-        break;
-      }
-    }
-  }
-  if (tracksOffset < 0 || !tracksSize) return [];
-
-  let pos = tracksOffset;
-  const tracksEnd = Math.min(bytes.length, pos + tracksSize.value);
-
-  while (pos < tracksEnd - 2) {
+  while (pos < end - 2) {
     const elId = readEbmlVint(bytes, pos, false);
     if (!elId) break;
     pos += elId.length;
     const elSize = readEbmlVint(bytes, pos, true);
     if (!elSize) break;
     pos += elSize.length;
-    const elEnd = Math.min(tracksEnd, pos + elSize.value);
+    const elEnd = Math.min(end, pos + elSize.value);
 
     if (elId.value === 0xae) {
       let trackNumber = 0;
@@ -801,7 +805,7 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
         const slice = bytes.subarray(subPos, subEnd);
 
         if (subId.value === 0xd7 && slice.length > 0) {
-          trackNumber = slice.reduce((acc, b) => acc * 256 + b, 0);
+          trackNumber = readUintBe(slice);
         } else if (subId.value === 0x83 && slice.length > 0) {
           trackType = slice[0];
         } else if (subId.value === 0x22b59c && slice.length > 0 && !language) {
@@ -831,17 +835,63 @@ function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
   return tracks;
 }
 
-function readUintBe(bytes: Uint8Array): number {
-  let val = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    val = val * 256 + bytes[i];
+function parseMkvTrackEntries(bytes: Uint8Array): MkvSubtitleTrackMeta[] {
+  // Locate actual Tracks element (0x16 0x54 0xAE 0x6B), skipping SeekID references inside SeekHead
+  let tracksOffset = -1;
+  let tracksSize: { value: number; length: number } | null = null;
+  for (let i = 0; i < bytes.length - 8; i++) {
+    if (
+      bytes[i] === 0x16 &&
+      bytes[i + 1] === 0x54 &&
+      bytes[i + 2] === 0xae &&
+      bytes[i + 3] === 0x6b
+    ) {
+      // Skip 4-byte SeekID value preceded by SeekID tag (0x53 0xAB)
+      if (i >= 3 && bytes[i - 3] === 0x53 && bytes[i - 2] === 0xab) {
+        continue;
+      }
+      const candidateSize = readEbmlVint(bytes, i + 4, true);
+      if (!candidateSize || candidateSize.value <= 0 || candidateSize.value > bytes.length) {
+        continue;
+      }
+      const firstChildOffset = i + 4 + candidateSize.length;
+      if (firstChildOffset < bytes.length && bytes[firstChildOffset] === 0xae) {
+        tracksOffset = firstChildOffset;
+        tracksSize = candidateSize;
+        break;
+      }
+    }
   }
-  return val;
+  if (tracksOffset < 0 || !tracksSize) return [];
+  return parseTracksElementBody(
+    bytes,
+    tracksOffset,
+    Math.min(bytes.length, tracksOffset + tracksSize.value)
+  );
+}
+
+function parseMkvInfoTimecodeScale(bytes: Uint8Array, start: number, end: number): number | null {
+  let pos = start;
+  const limit = Math.min(bytes.length, end);
+  while (pos < limit - 3) {
+    const id = readEbmlVint(bytes, pos, false);
+    if (!id) break;
+    pos += id.length;
+    const sz = readEbmlVint(bytes, pos, true);
+    if (!sz) break;
+    pos += sz.length;
+    const elEnd = Math.min(limit, pos + sz.value);
+    if (id.value === 0x2ad7b1 && elEnd > pos && elEnd - pos <= 8) {
+      return readUintBe(bytes.subarray(pos, elEnd));
+    }
+    pos = elEnd;
+  }
+  return null;
 }
 
 function parseMkvTimecodeScale(bytes: Uint8Array): number {
   // Search Info TimecodeScale (0x2A 0xD7 0xB1)
-  for (let i = 0; i < Math.min(bytes.length - 12, 32_768); i++) {
+  for (let i = 0; i < Math.min(bytes.length - 12, 65_536); i++) {
     if (bytes[i] === 0x2a && bytes[i + 1] === 0xd7 && bytes[i + 2] === 0xb1) {
       if (i >= 3 && bytes[i - 3] === 0x53 && bytes[i - 2] === 0xab) continue;
       const sz = readEbmlVint(bytes, i + 3, true);
@@ -851,6 +901,149 @@ function parseMkvTimecodeScale(bytes: Uint8Array): number {
     }
   }
   return 1_000_000;
+}
+
+interface MkvSegmentHeaderInfo {
+  segmentDataStart: number;
+  infoOffset: number | null;
+  tracksOffset: number | null;
+  cuesOffset: number | null;
+  firstClusterOffset: number | null;
+  timecodeScaleNs: number | null;
+  tracks: MkvSubtitleTrackMeta[];
+}
+
+function parseSeekHeadBody(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  segmentDataStart: number
+): { infoOffset: number | null; tracksOffset: number | null; cuesOffset: number | null } {
+  let infoOffset: number | null = null;
+  let tracksOffset: number | null = null;
+  let cuesOffset: number | null = null;
+  let pos = start;
+  const limit = Math.min(bytes.length, end);
+
+  while (pos < limit - 2) {
+    const id = readEbmlVint(bytes, pos, false);
+    if (!id) break;
+    pos += id.length;
+    const sz = readEbmlVint(bytes, pos, true);
+    if (!sz) break;
+    pos += sz.length;
+    const elEnd = Math.min(limit, pos + sz.value);
+
+    if (id.value === 0x4dbb) {
+      let sq = pos;
+      let seekId = 0;
+      let seekPos: number | null = null;
+      while (sq < elEnd - 2) {
+        const sid = readEbmlVint(bytes, sq, false);
+        if (!sid) break;
+        sq += sid.length;
+        const ssz = readEbmlVint(bytes, sq, true);
+        if (!ssz) break;
+        sq += ssz.length;
+        const sEnd = Math.min(elEnd, sq + ssz.value);
+        if (sid.value === 0x53ab && sEnd > sq && sEnd - sq <= 8) {
+          seekId = readUintBe(bytes.subarray(sq, sEnd));
+        } else if (sid.value === 0x53ac && sEnd > sq && sEnd - sq <= 8) {
+          seekPos = readUintBe(bytes.subarray(sq, sEnd));
+        }
+        sq = sEnd;
+      }
+      if (seekPos !== null) {
+        const abs = segmentDataStart + seekPos;
+        if (seekId === 0x1549a966 && infoOffset === null) infoOffset = abs;
+        else if (seekId === 0x1654ae6b && tracksOffset === null) tracksOffset = abs;
+        else if (seekId === 0x1c53bb6b && cuesOffset === null) cuesOffset = abs;
+      }
+    }
+
+    pos = elEnd;
+  }
+
+  return { infoOffset, tracksOffset, cuesOffset };
+}
+
+function parseMkvSegmentHeader(bytes: Uint8Array): MkvSegmentHeaderInfo | null {
+  let pos = 0;
+  if (bytes.length < 12) return null;
+
+  const ebmlId = readEbmlVint(bytes, pos, false);
+  if (!ebmlId || ebmlId.value !== 0x1a45dfa3) return null;
+  pos += ebmlId.length;
+  const ebmlSz = readEbmlVint(bytes, pos, true);
+  if (!ebmlSz) return null;
+  pos += ebmlSz.length + ebmlSz.value;
+  if (pos >= bytes.length - 4) return null;
+
+  const segId = readEbmlVint(bytes, pos, false);
+  if (!segId || segId.value !== 0x18538067) return null;
+  pos += segId.length;
+  const segSz = readEbmlVint(bytes, pos, true);
+  if (!segSz) return null;
+  const segmentDataStart = pos + segSz.length;
+
+  let infoOffset: number | null = null;
+  let tracksOffset: number | null = null;
+  let cuesOffset: number | null = null;
+  let firstClusterOffset: number | null = null;
+  let timecodeScaleNs: number | null = null;
+  let tracks: MkvSubtitleTrackMeta[] = [];
+
+  let cursor = segmentDataStart;
+  while (cursor < bytes.length - 4) {
+    const id = readEbmlVint(bytes, cursor, false);
+    if (!id) break;
+    const sizeOff = cursor + id.length;
+    const sz = readEbmlVint(bytes, sizeOff, true);
+    if (!sz) break;
+    const dataStart = sizeOff + sz.length;
+    const unknown = isEbmlUnknownSize(bytes, sizeOff, sz.length);
+    const elEnd = unknown ? bytes.length : dataStart + sz.value;
+
+    if (id.value === 0x114d9b74 && elEnd <= bytes.length) {
+      const found = parseSeekHeadBody(bytes, dataStart, elEnd, segmentDataStart);
+      if (found.infoOffset !== null && infoOffset === null) infoOffset = found.infoOffset;
+      if (found.tracksOffset !== null && tracksOffset === null) tracksOffset = found.tracksOffset;
+      if (found.cuesOffset !== null && cuesOffset === null) cuesOffset = found.cuesOffset;
+    } else if (id.value === 0x1549a966) {
+      infoOffset = cursor;
+      if (elEnd <= bytes.length) {
+        timecodeScaleNs = parseMkvInfoTimecodeScale(bytes, dataStart, elEnd);
+      }
+    } else if (id.value === 0x1654ae6b) {
+      tracksOffset = cursor;
+      if (elEnd <= bytes.length) {
+        tracks = parseTracksElementBody(bytes, dataStart, elEnd);
+      }
+    } else if (id.value === 0x1c53bb6b) {
+      cuesOffset = cursor;
+    } else if (id.value === 0x1f43b675) {
+      if (firstClusterOffset === null) {
+        firstClusterOffset = cursor;
+      }
+      // Stop scanning top-level once we reach Clusters unless we still haven't seen Cues/Tracks
+      if (cuesOffset !== null || tracks.length > 0) {
+        break;
+      }
+    }
+
+    if (unknown || elEnd <= cursor || elEnd > bytes.length) break;
+    cursor = elEnd;
+  }
+
+  return {
+    segmentDataStart,
+    infoOffset,
+    tracksOffset,
+    cuesOffset,
+    firstClusterOffset,
+    timecodeScaleNs,
+    tracks,
+  };
 }
 
 function parseMkvBlockHeader(
@@ -884,22 +1077,33 @@ function decodeMkvSubtitlePayload(payload: Uint8Array, codecId: string): string 
       .replace(/\\h/g, ' ')
       .trim();
   }
-  return raw.replace(/<[^>]+>/g, '').trim();
+  return raw
+    .replace(/\{\\[^}]*\}/g, '')
+    .replace(/\\N|\\n/g, '\n')
+    .replace(/\\h/g, ' ')
+    .replace(/<[^>]+>/g, '')
+    .trim();
 }
 
-export function extractMkvClusterCues(
+interface ClusterWalkResult {
+  cuesByTrack: Map<number, SubtitleCue[]>;
+  incompleteClusterStart: number | null;
+  incompleteClusterNeededSize: number | null;
+}
+
+function walkMkvClustersInBuffer(
   bytes: Uint8Array,
   subtitleTracksByNum: Map<number, MkvSubtitleTrackMeta>,
   timecodeScaleNs = 1_000_000
-): Map<number, SubtitleCue[]> {
+): ClusterWalkResult {
   const cuesByTrack = new Map<number, SubtitleCue[]>();
-  const decoder = new TextDecoder('utf-8');
-  void decoder;
+  let incompleteClusterStart: number | null = null;
+  let incompleteClusterNeededSize: number | null = null;
 
   let pos = 0;
   while (pos < bytes.length - 8) {
     // Find Cluster (0x1F 0x43 0xB6 0x75)
-    let clusterStart = -1;
+    let clusterHeaderOffset = -1;
     for (let i = pos; i < bytes.length - 8; i++) {
       if (
         bytes[i] === 0x1f &&
@@ -908,18 +1112,32 @@ export function extractMkvClusterCues(
         bytes[i + 3] === 0x75
       ) {
         if (i >= 3 && bytes[i - 3] === 0x53 && bytes[i - 2] === 0xab) continue;
-        clusterStart = i + 4;
+        clusterHeaderOffset = i;
         break;
       }
     }
-    if (clusterStart < 0) break;
+    if (clusterHeaderOffset < 0) break;
 
-    const clusterSize = readEbmlVint(bytes, clusterStart, true);
-    if (!clusterSize) break;
-    let cPos = clusterStart + clusterSize.length;
-    // Handle unknown-size Cluster (all 1s VINT) or bounded Cluster
-    const isUnknownSize = clusterSize.value === Math.pow(2, 7 * clusterSize.length) - 1;
-    const cEnd = isUnknownSize ? bytes.length : Math.min(bytes.length, cPos + clusterSize.value);
+    const sizeOffset = clusterHeaderOffset + 4;
+    const clusterSize = readEbmlVint(bytes, sizeOffset, true);
+    if (!clusterSize) {
+      incompleteClusterStart = clusterHeaderOffset;
+      break;
+    }
+
+    let cPos = sizeOffset + clusterSize.length;
+    const isUnknownSize = isEbmlUnknownSize(bytes, sizeOffset, clusterSize.length);
+    const fullClusterEnd = isUnknownSize ? bytes.length : cPos + clusterSize.value;
+
+    // If a bounded Cluster extends past the end of this chunk, stop cleanly at this Cluster
+    // so the caller can re-fetch starting from clusterHeaderOffset without skipping mid-Cluster cues.
+    if (!isUnknownSize && fullClusterEnd > bytes.length) {
+      incompleteClusterStart = clusterHeaderOffset;
+      incompleteClusterNeededSize = fullClusterEnd - clusterHeaderOffset;
+      break;
+    }
+
+    const cEnd = Math.min(bytes.length, fullClusterEnd);
     let clusterTimecodeMs = 0;
 
     while (cPos < cEnd - 2) {
@@ -994,10 +1212,318 @@ export function extractMkvClusterCues(
       cPos = elEnd;
     }
 
-    pos = cEnd;
+    pos = isUnknownSize ? cPos : cEnd;
   }
 
-  return cuesByTrack;
+  return { cuesByTrack, incompleteClusterStart, incompleteClusterNeededSize };
+}
+
+export function extractMkvClusterCues(
+  bytes: Uint8Array,
+  subtitleTracksByNum: Map<number, MkvSubtitleTrackMeta>,
+  timecodeScaleNs = 1_000_000
+): Map<number, SubtitleCue[]> {
+  return walkMkvClustersInBuffer(bytes, subtitleTracksByNum, timecodeScaleNs).cuesByTrack;
+}
+
+interface MkvCueRef {
+  trackNumber: number;
+  cueTimeTicks: number;
+  startSec: number;
+  clusterPos: number;
+  relativePos: number | null;
+}
+
+function parseMkvCuesBody(
+  bytes: Uint8Array,
+  dataStart: number,
+  dataEnd: number,
+  timecodeScaleNs: number
+): MkvCueRef[] {
+  const refs: MkvCueRef[] = [];
+  let q = dataStart;
+  const limit = Math.min(bytes.length, dataEnd);
+
+  while (q < limit - 2) {
+    const pid = readEbmlVint(bytes, q, false);
+    if (!pid) break;
+    q += pid.length;
+    const psz = readEbmlVint(bytes, q, true);
+    if (!psz) break;
+    q += psz.length;
+    const pEnd = Math.min(limit, q + psz.value);
+
+    if (pid.value === 0xbb) {
+      let cq = q;
+      let cueTimeTicks = 0;
+      const trackEntries: { trackNumber: number; clusterPos: number; relativePos: number | null }[] =
+        [];
+
+      while (cq < pEnd - 2) {
+        const cid = readEbmlVint(bytes, cq, false);
+        if (!cid) break;
+        cq += cid.length;
+        const csz = readEbmlVint(bytes, cq, true);
+        if (!csz) break;
+        cq += csz.length;
+        const cEnd = Math.min(pEnd, cq + csz.value);
+
+        if (cid.value === 0xb3 && cEnd > cq && cEnd - cq <= 8) {
+          cueTimeTicks = readUintBe(bytes.subarray(cq, cEnd));
+        } else if (cid.value === 0xb7) {
+          let tq = cq;
+          let trackNumber = 0;
+          let clusterPos: number | null = null;
+          let relativePos: number | null = null;
+          while (tq < cEnd - 1) {
+            const tid = readEbmlVint(bytes, tq, false);
+            if (!tid) break;
+            tq += tid.length;
+            const tsz = readEbmlVint(bytes, tq, true);
+            if (!tsz) break;
+            tq += tsz.length;
+            const tEnd = Math.min(cEnd, tq + tsz.value);
+            if (tid.value === 0xf7 && tEnd > tq && tEnd - tq <= 8) {
+              trackNumber = readUintBe(bytes.subarray(tq, tEnd));
+            } else if (tid.value === 0xf1 && tEnd > tq && tEnd - tq <= 8) {
+              clusterPos = readUintBe(bytes.subarray(tq, tEnd));
+            } else if (tid.value === 0xf0 && tEnd > tq && tEnd - tq <= 8) {
+              relativePos = readUintBe(bytes.subarray(tq, tEnd));
+            }
+            tq = tEnd;
+          }
+          if (trackNumber > 0 && clusterPos !== null) {
+            trackEntries.push({ trackNumber, clusterPos, relativePos });
+          }
+        }
+        cq = cEnd;
+      }
+
+      const startSec = Math.max(0, (cueTimeTicks * timecodeScaleNs) / 1_000_000_000);
+      for (const te of trackEntries) {
+        refs.push({
+          trackNumber: te.trackNumber,
+          cueTimeTicks,
+          startSec,
+          clusterPos: te.clusterPos,
+          relativePos: te.relativePos,
+        });
+      }
+    }
+
+    q = pEnd;
+  }
+
+  return refs;
+}
+
+const CLUSTER_HEADER_LEN_CANDIDATES = [7, 8, 6, 12, 5, 9, 10, 11];
+
+function decodeMkvCueRefFromSlice(
+  bytes: Uint8Array,
+  bufStartAbs: number,
+  segmentDataStart: number,
+  ref: MkvCueRef,
+  meta: MkvSubtitleTrackMeta,
+  timecodeScaleNs: number
+): { cue: SubtitleCue } | { truncatedAt: number; neededBytes: number } | null {
+  if (ref.relativePos === null) return null;
+  const baseAbs = segmentDataStart + ref.clusterPos + ref.relativePos;
+  let pendingTruncated: { truncatedAt: number; neededBytes: number } | null = null;
+
+  for (const hdrLen of CLUSTER_HEADER_LEN_CANDIDATES) {
+    const elemAbs = baseAbs + hdrLen;
+    const rel = elemAbs - bufStartAbs;
+    if (rel < 0 || rel + 4 > bytes.length) continue;
+    const tag = bytes[rel];
+    if (tag !== 0xa0 && tag !== 0xa3) continue;
+
+    const elSize = readEbmlVint(bytes, rel + 1, true);
+    if (!elSize || elSize.value <= 2 || elSize.value > 262_144) continue;
+    const bodyStart = rel + 1 + elSize.length;
+    const bodyEnd = bodyStart + elSize.value;
+
+    if (bodyEnd > bytes.length) {
+      if (!pendingTruncated) {
+        pendingTruncated = { truncatedAt: elemAbs, neededBytes: 1 + elSize.length + elSize.value };
+      }
+      continue;
+    }
+
+    if (tag === 0xa3) {
+      const trackVint = readEbmlVint(bytes, bodyStart, true);
+      if (!trackVint || trackVint.value !== ref.trackNumber) continue;
+      if (bodyStart + trackVint.length + 3 > bodyEnd) continue;
+      const payload = bytes.subarray(bodyStart + trackVint.length + 3, bodyEnd);
+      const text = decodeMkvSubtitlePayload(payload, meta.codecId);
+      if (!text) return null;
+      return { cue: { startSec: ref.startSec, endSec: ref.startSec + 3.0, text } };
+    }
+
+    // BlockGroup (0xA0): verify child elements cleanly align and trackNumber matches
+    let gPos = bodyStart;
+    let matchedPayload: Uint8Array | null = null;
+    let durationSec = 3.0;
+    let cleanStructure = true;
+
+    while (gPos < bodyEnd) {
+      const gId = readEbmlVint(bytes, gPos, false);
+      if (!gId) {
+        cleanStructure = false;
+        break;
+      }
+      gPos += gId.length;
+      const gSize = readEbmlVint(bytes, gPos, true);
+      if (!gSize) {
+        cleanStructure = false;
+        break;
+      }
+      gPos += gSize.length;
+      const gEnd = gPos + gSize.value;
+      if (gEnd > bodyEnd) {
+        cleanStructure = false;
+        break;
+      }
+      if (gId.value === 0xa1) {
+        const blockSlice = bytes.subarray(gPos, gEnd);
+        const trackVint = readEbmlVint(blockSlice, 0, true);
+        if (!trackVint || trackVint.value !== ref.trackNumber || trackVint.length + 3 > blockSlice.length) {
+          cleanStructure = false;
+          break;
+        }
+        matchedPayload = blockSlice.subarray(trackVint.length + 3);
+      } else if (gId.value === 0x9b && gEnd > gPos && gEnd - gPos <= 8) {
+        const rawDur = readUintBe(bytes.subarray(gPos, gEnd));
+        durationSec = Math.max(0.4, (rawDur * timecodeScaleNs) / 1_000_000_000);
+      }
+      gPos = gEnd;
+    }
+
+    if (cleanStructure && gPos === bodyEnd && matchedPayload) {
+      const text = decodeMkvSubtitlePayload(matchedPayload, meta.codecId);
+      if (!text) return null;
+      return { cue: { startSec: ref.startSec, endSec: ref.startSec + durationSec, text } };
+    }
+  }
+
+  return pendingTruncated;
+}
+
+interface MkvCueBatch {
+  start: number;
+  end: number;
+  approxSec: number;
+  trackNumbers: Set<number>;
+  refs: MkvCueRef[];
+}
+
+function buildMkvCueBatches(refs: MkvCueRef[], segmentDataStart: number): MkvCueBatch[] {
+  const withRel = refs.filter((r) => r.relativePos !== null);
+  const sorted = [...withRel].sort((a, b) => {
+    const aOff = segmentDataStart + a.clusterPos + (a.relativePos ?? 0);
+    const bOff = segmentDataStart + b.clusterPos + (b.relativePos ?? 0);
+    return aOff - bOff;
+  });
+
+  const batches: MkvCueBatch[] = [];
+  const MAX_GAP = 16_384;
+  const MAX_BATCH_BYTES = 262_144;
+
+  for (const ref of sorted) {
+    const baseAbs = segmentDataStart + ref.clusterPos + (ref.relativePos ?? 0);
+    const s = Math.max(0, baseAbs + 5);
+    const e = baseAbs + 12 + 511;
+    const last = batches[batches.length - 1];
+    if (last && s <= last.end + MAX_GAP && e - last.start + 1 <= MAX_BATCH_BYTES) {
+      last.end = Math.max(last.end, e);
+      last.trackNumbers.add(ref.trackNumber);
+      last.refs.push(ref);
+    } else {
+      batches.push({
+        start: s,
+        end: e,
+        approxSec: ref.startSec,
+        trackNumbers: new Set([ref.trackNumber]),
+        refs: [ref],
+      });
+    }
+  }
+
+  return batches;
+}
+
+async function fetchAndDecodeMkvCueBatch(
+  fetcher: RangeFetchContext,
+  batch: MkvCueBatch,
+  segmentDataStart: number,
+  trackMetaMap: Map<number, MkvSubtitleTrackMeta>,
+  timecodeScaleNs: number,
+  signal?: AbortSignal
+): Promise<{ trackNumber: number; cue: SubtitleCue }[]> {
+  const res = await fetcher.fetchRange(batch.start, batch.end, signal);
+  if (!res || res.buffer.byteLength === 0 || signal?.aborted) return [];
+
+  const buf = new Uint8Array(res.buffer);
+  const out: { trackNumber: number; cue: SubtitleCue }[] = [];
+
+  for (const ref of batch.refs) {
+    const meta = trackMetaMap.get(ref.trackNumber);
+    if (!meta) continue;
+    let decoded = decodeMkvCueRefFromSlice(
+      buf,
+      batch.start,
+      segmentDataStart,
+      ref,
+      meta,
+      timecodeScaleNs
+    );
+    if (decoded && 'truncatedAt' in decoded) {
+      const extra = await fetcher.fetchRange(
+        decoded.truncatedAt,
+        decoded.truncatedAt + decoded.neededBytes + 16,
+        signal
+      );
+      if (extra && extra.buffer.byteLength > 0 && !signal?.aborted) {
+        decoded = decodeMkvCueRefFromSlice(
+          new Uint8Array(extra.buffer),
+          decoded.truncatedAt,
+          segmentDataStart,
+          ref,
+          meta,
+          timecodeScaleNs
+        );
+      }
+    }
+    if (decoded && 'cue' in decoded) {
+      out.push({ trackNumber: ref.trackNumber, cue: decoded.cue });
+    }
+  }
+
+  return out;
+}
+
+function formatMkvTracksSummary(
+  mkvTracks: MkvSubtitleTrackMeta[],
+  initialCuesMap: Map<number, SubtitleCue[]>
+): ExtractedSubtitleTrack[] {
+  const rawTracks: ExtractedSubtitleTrack[] = mkvTracks.map((t, idx) => {
+    const meta = formatSubtitleTrackLabel(t.language, t.name, idx);
+    const cues = [...(initialCuesMap.get(t.trackNumber) ?? [])].sort(
+      (a, b) => a.startSec - b.startSec
+    );
+    const vttContent = cues.length > 0 ? cuesToWebVtt(cues) : 'WEBVTT\n\n';
+    return {
+      id: `mkv-sub-${t.trackNumber}`,
+      label: meta.label,
+      srclang: meta.srclang,
+      isIndonesian: meta.isIndonesian,
+      isDefault: false,
+      format: 'vtt',
+      vttContent,
+      initialCueKeys: cues.map((c) => `${c.startSec.toFixed(3)}:${c.endSec.toFixed(3)}:${c.text}`),
+    };
+  });
+  return sortExtractedSubtitleTracks(rawTracks);
 }
 
 export function extractMkvSubtitleSessionFromBuffer(
@@ -1017,54 +1543,47 @@ export function extractMkvSubtitleSessionFromBuffer(
     return null;
   }
 
-  const mkvTracks = parseMkvTrackEntries(bytes);
+  const segHeader = parseMkvSegmentHeader(bytes);
+  const mkvTracks =
+    segHeader && segHeader.tracks.length > 0 ? segHeader.tracks : parseMkvTrackEntries(bytes);
   if (mkvTracks.length === 0) return null;
 
-  const timecodeScaleNs = parseMkvTimecodeScale(bytes);
+  const timecodeScaleNs = segHeader?.timecodeScaleNs ?? parseMkvTimecodeScale(bytes);
   const trackMetaMap = new Map(mkvTracks.map((t) => [t.trackNumber, t]));
-  const initialCuesMap = extractMkvClusterCues(bytes, trackMetaMap, timecodeScaleNs);
+  const walkInitial = walkMkvClustersInBuffer(bytes, trackMetaMap, timecodeScaleNs);
+  const tracks = formatMkvTracksSummary(mkvTracks, walkInitial.cuesByTrack);
 
-  const rawTracks: ExtractedSubtitleTrack[] = mkvTracks.map((t, idx) => {
-    const meta = formatSubtitleTrackLabel(t.language, t.name, idx);
-    const cues = initialCuesMap.get(t.trackNumber) ?? [];
-    const vttContent = cues.length > 0 ? cuesToWebVtt(cues) : 'WEBVTT\n\n';
-    return {
-      id: `mkv-sub-${t.trackNumber}`,
-      label: meta.label,
-      srclang: meta.srclang,
-      isIndonesian: meta.isIndonesian,
-      isDefault: false,
-      format: 'vtt',
-      vttContent,
-      initialCueKeys: cues.map((c) => `${c.startSec.toFixed(3)}:${c.endSec.toFixed(3)}`),
-    };
-  });
-  const tracks = sortExtractedSubtitleTracks(rawTracks);
-
-  const startBackgroundLoading = async (
-    onCue: (trackId: string, cue: SubtitleCue) => void
-  ) => {
+  const startBackgroundLoading = async (onCue: (trackId: string, cue: SubtitleCue) => void) => {
     if (!fetcher) return;
-    // Scan first 8 MB of Clusters in 1 MB steps so opening/early MKV cues populate progressively
-    let cursor = bytes.length;
-    const maxScanBytes = totalSize ? Math.min(totalSize, 8 * 1024 * 1024) : 8 * 1024 * 1024;
-    const step = 1024 * 1024;
+    let cursor = walkInitial.incompleteClusterStart ?? bytes.length;
+    let nextMinStep = walkInitial.incompleteClusterNeededSize ?? 1024 * 1024;
+    const defaultStep = 1024 * 1024;
 
-    while (cursor < maxScanBytes && !signal?.aborted) {
-      const end = Math.min(maxScanBytes - 1, cursor + step - 1);
+    while (!signal?.aborted) {
+      if (totalSize && cursor >= totalSize) break;
+      const step = Math.min(4 * 1024 * 1024, Math.max(defaultStep, nextMinStep + 1024));
+      const end = totalSize ? Math.min(totalSize - 1, cursor + step - 1) : cursor + step - 1;
       const res = await fetcher.fetchRange(cursor, end, signal);
       if (!res || res.buffer.byteLength === 0 || signal?.aborted) break;
-      const chunkCues = extractMkvClusterCues(
+
+      const walk = walkMkvClustersInBuffer(
         new Uint8Array(res.buffer),
         trackMetaMap,
         timecodeScaleNs
       );
-      for (const [trackNum, cueList] of chunkCues.entries()) {
+      for (const [trackNum, cueList] of walk.cuesByTrack.entries()) {
         for (const cue of cueList) {
           onCue(`mkv-sub-${trackNum}`, cue);
         }
       }
-      cursor += res.buffer.byteLength;
+
+      if (walk.incompleteClusterStart !== null && walk.incompleteClusterStart > 0) {
+        cursor += walk.incompleteClusterStart;
+        nextMinStep = walk.incompleteClusterNeededSize ?? defaultStep;
+      } else {
+        cursor += res.buffer.byteLength;
+        nextMinStep = defaultStep;
+      }
     }
   };
 
@@ -1072,6 +1591,298 @@ export function extractMkvSubtitleSessionFromBuffer(
     tracks,
     startBackgroundLoading,
   };
+}
+
+async function fetchMkvElementByOffset(
+  fetcher: RangeFetchContext,
+  absOffset: number,
+  initialFetchBytes: number,
+  signal?: AbortSignal
+): Promise<{ buf: Uint8Array; dataStart: number; dataEnd: number } | null> {
+  const first = await fetcher.fetchRange(absOffset, absOffset + initialFetchBytes - 1, signal);
+  if (!first || first.buffer.byteLength < 8 || signal?.aborted) return null;
+  let buf = new Uint8Array(first.buffer);
+  const id = readEbmlVint(buf, 0, false);
+  if (!id) return null;
+  const sz = readEbmlVint(buf, id.length, true);
+  if (!sz) return null;
+  const dataStart = id.length + sz.length;
+  const needed = dataStart + sz.value;
+  if (needed > buf.length && needed <= 4 * 1024 * 1024) {
+    const full = await fetcher.fetchRange(absOffset, absOffset + needed - 1, signal);
+    if (full && full.buffer.byteLength >= buf.length && !signal?.aborted) {
+      buf = new Uint8Array(full.buffer);
+    }
+  }
+  return { buf, dataStart, dataEnd: Math.min(buf.length, needed) };
+}
+
+async function extractMkvSubtitleSessionAsync(
+  initial: ByteRangeResult,
+  fetcher: RangeFetchContext,
+  signal?: AbortSignal
+): Promise<SubtitleExtractionSession | null> {
+  const bytes = new Uint8Array(initial.buffer);
+  if (
+    bytes.length < 4 ||
+    bytes[0] !== 0x1a ||
+    bytes[1] !== 0x45 ||
+    bytes[2] !== 0xdf ||
+    bytes[3] !== 0xa3
+  ) {
+    return null;
+  }
+
+  const segHeader = parseMkvSegmentHeader(bytes);
+  if (!segHeader) {
+    return extractMkvSubtitleSessionFromBuffer(initial.buffer, fetcher, initial.totalSize, signal);
+  }
+
+  let timecodeScaleNs = segHeader.timecodeScaleNs ?? parseMkvTimecodeScale(bytes);
+  if (segHeader.timecodeScaleNs === null && segHeader.infoOffset !== null) {
+    const infoEl = await fetchMkvElementByOffset(fetcher, segHeader.infoOffset, 16_384, signal);
+    if (infoEl) {
+      timecodeScaleNs =
+        parseMkvInfoTimecodeScale(infoEl.buf, infoEl.dataStart, infoEl.dataEnd) ?? timecodeScaleNs;
+    }
+  }
+
+  let mkvTracks =
+    segHeader.tracks.length > 0 ? segHeader.tracks : parseMkvTrackEntries(bytes);
+  if (mkvTracks.length === 0 && segHeader.tracksOffset !== null) {
+    const tracksEl = await fetchMkvElementByOffset(fetcher, segHeader.tracksOffset, 65_536, signal);
+    if (tracksEl) {
+      mkvTracks = parseTracksElementBody(tracksEl.buf, tracksEl.dataStart, tracksEl.dataEnd);
+    }
+  }
+  if (mkvTracks.length === 0) return null;
+
+  const trackMetaMap = new Map(mkvTracks.map((t) => [t.trackNumber, t]));
+  const walkInitial = walkMkvClustersInBuffer(bytes, trackMetaMap, timecodeScaleNs);
+  const initialCuesMap = new Map<number, SubtitleCue[]>(walkInitial.cuesByTrack);
+
+  // Locate Cues via SeekHead, or scan trailing 256 KB if totalSize is known
+  let cuesRefs: MkvCueRef[] = [];
+  let cuesAbsOffset = segHeader.cuesOffset;
+  if (cuesAbsOffset === null && initial.totalSize && initial.totalSize > bytes.length) {
+    const tailStart = Math.max(bytes.length, initial.totalSize - 262_144);
+    const tailRes = await fetcher.fetchRange(tailStart, initial.totalSize - 1, signal);
+    if (tailRes && !signal?.aborted) {
+      const tail = new Uint8Array(tailRes.buffer);
+      for (let i = 0; i < tail.length - 8; i++) {
+        if (
+          tail[i] === 0x1c &&
+          tail[i + 1] === 0x53 &&
+          tail[i + 2] === 0xbb &&
+          tail[i + 3] === 0x6b
+        ) {
+          if (i >= 3 && tail[i - 3] === 0x53 && tail[i - 2] === 0xab) continue;
+          const cSz = readEbmlVint(tail, i + 4, true);
+          if (cSz && cSz.value > 0 && i + 4 + cSz.length < tail.length && tail[i + 4 + cSz.length] === 0xbb) {
+            cuesAbsOffset = tailStart + i;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (cuesAbsOffset !== null && !signal?.aborted) {
+    const cuesEl = await fetchMkvElementByOffset(fetcher, cuesAbsOffset, 262_144, signal);
+    if (cuesEl) {
+      cuesRefs = parseMkvCuesBody(cuesEl.buf, cuesEl.dataStart, cuesEl.dataEnd, timecodeScaleNs);
+    }
+  }
+
+  const subCueRefs = cuesRefs.filter(
+    (r) => trackMetaMap.has(r.trackNumber) && r.relativePos !== null
+  );
+
+  // Case A: MKV Cues explicitly index subtitle blocks across the entire video!
+  if (subCueRefs.length > 0) {
+    // Identify default track first so opening minutes load immediately before player tracks mount
+    const preliminarySorted = formatMkvTracksSummary(mkvTracks, initialCuesMap);
+    const defaultTrackMeta = preliminarySorted.find((t) => t.isDefault) ?? preliminarySorted[0];
+    const defaultTrackNum = Number.parseInt(defaultTrackMeta.id.replace('mkv-sub-', ''), 10);
+
+    const existingDefaultKeys = new Set(
+      (initialCuesMap.get(defaultTrackNum) ?? []).map((c) => `${c.startSec.toFixed(3)}:${c.text}`)
+    );
+    const defaultTrackRefs = subCueRefs
+      .filter((r) => r.trackNumber === defaultTrackNum)
+      .sort((a, b) => a.startSec - b.startSec);
+
+    const initialDefaultRefs: MkvCueRef[] = [];
+    const loadedDefaultRefSet = new Set<MkvCueRef>();
+    for (const ref of defaultTrackRefs) {
+      if (initialDefaultRefs.length >= 24) break;
+      initialDefaultRefs.push(ref);
+      loadedDefaultRefSet.add(ref);
+    }
+
+    const initBatches = buildMkvCueBatches(initialDefaultRefs, segHeader.segmentDataStart);
+    const INIT_CONCURRENCY = 12;
+    for (let i = 0; i < initBatches.length && !signal?.aborted; i += INIT_CONCURRENCY) {
+      const slice = initBatches.slice(i, i + INIT_CONCURRENCY);
+      const results = await Promise.all(
+        slice.map((b) =>
+          fetchAndDecodeMkvCueBatch(
+            fetcher,
+            b,
+            segHeader.segmentDataStart,
+            trackMetaMap,
+            timecodeScaleNs,
+            signal
+          )
+        )
+      );
+      for (const decodedList of results) {
+        for (const item of decodedList) {
+          const dedupKey = `${item.cue.startSec.toFixed(3)}:${item.cue.text}`;
+          if (item.trackNumber === defaultTrackNum && existingDefaultKeys.has(dedupKey)) continue;
+          existingDefaultKeys.add(dedupKey);
+          const list = initialCuesMap.get(item.trackNumber) ?? [];
+          list.push(item.cue);
+          initialCuesMap.set(item.trackNumber, list);
+        }
+      }
+    }
+
+    const tracks = formatMkvTracksSummary(mkvTracks, initialCuesMap);
+    const remainingRefs = subCueRefs.filter((r) => !loadedDefaultRefSet.has(r));
+    const remainingBatches = buildMkvCueBatches(remainingRefs, segHeader.segmentDataStart);
+
+    const startBackgroundLoading = async (
+      onCue: (trackId: string, cue: SubtitleCue) => void,
+      getCurrentTime: () => number,
+      getActiveTrackId?: () => string | null
+    ) => {
+      const pending = [...remainingBatches];
+      const BG_CONCURRENCY = 12;
+
+      while (pending.length > 0 && !signal?.aborted) {
+        const nowSec = getCurrentTime();
+        const activeTrackId = getActiveTrackId?.() || null;
+        const activeTrackNum =
+          activeTrackId && activeTrackId.startsWith('mkv-sub-')
+            ? Number.parseInt(activeTrackId.slice(8), 10)
+            : defaultTrackNum;
+
+        pending.sort((a, b) => {
+          const aHasActive = a.trackNumbers.has(activeTrackNum) ? 0 : 1;
+          const bHasActive = b.trackNumbers.has(activeTrackNum) ? 0 : 1;
+          if (aHasActive !== bHasActive) return aHasActive - bHasActive;
+          const da = a.approxSec >= nowSec - 5 ? a.approxSec - nowSec : nowSec - a.approxSec + 3600;
+          const db = b.approxSec >= nowSec - 5 ? b.approxSec - nowSec : nowSec - b.approxSec + 3600;
+          return da - db;
+        });
+
+        const chunk = pending.splice(0, BG_CONCURRENCY);
+        const results = await Promise.all(
+          chunk.map((b) =>
+            fetchAndDecodeMkvCueBatch(
+              fetcher,
+              b,
+              segHeader.segmentDataStart,
+              trackMetaMap,
+              timecodeScaleNs,
+              signal
+            )
+          )
+        );
+        if (signal?.aborted) break;
+        for (const decodedList of results) {
+          for (const item of decodedList) {
+            onCue(`mkv-sub-${item.trackNumber}`, item.cue);
+          }
+        }
+      }
+    };
+
+    return { tracks, startBackgroundLoading };
+  }
+
+  // Case B: Cues only index video/cluster positions (no subtitle CuePoints) -> jump by Cluster near currentTime
+  const clusterMap = new Map<number, number>();
+  for (const r of cuesRefs) {
+    if (!clusterMap.has(r.clusterPos)) {
+      clusterMap.set(r.clusterPos, r.startSec);
+    }
+  }
+  const clusterList = Array.from(clusterMap.entries())
+    .map(([clusterPos, startSec]) => ({
+      absStart: segHeader.segmentDataStart + clusterPos,
+      startSec,
+    }))
+    .sort((a, b) => a.absStart - b.absStart);
+
+  if (clusterList.length > 0) {
+    const tracks = formatMkvTracksSummary(mkvTracks, initialCuesMap);
+    const clusterRanges = clusterList
+      .map((c, idx) => {
+        const nextStart =
+          idx + 1 < clusterList.length
+            ? clusterList[idx + 1].absStart - 1
+            : initial.totalSize
+              ? initial.totalSize - 1
+              : c.absStart + 2 * 1024 * 1024 - 1;
+        return {
+          start: c.absStart,
+          end: nextStart,
+          approxSec: c.startSec,
+        };
+      })
+      .filter((c) => c.start >= (walkInitial.incompleteClusterStart ?? bytes.length));
+
+    const startBackgroundLoading = async (
+      onCue: (trackId: string, cue: SubtitleCue) => void,
+      getCurrentTime: () => number
+    ) => {
+      const pending = [...clusterRanges];
+      const BG_CONCURRENCY = 4;
+
+      while (pending.length > 0 && !signal?.aborted) {
+        const nowSec = getCurrentTime();
+        pending.sort((a, b) => {
+          const da = a.approxSec >= nowSec - 5 ? a.approxSec - nowSec : nowSec - a.approxSec + 3600;
+          const db = b.approxSec >= nowSec - 5 ? b.approxSec - nowSec : nowSec - b.approxSec + 3600;
+          return da - db;
+        });
+
+        const chunk = pending.splice(0, BG_CONCURRENCY);
+        await Promise.all(
+          chunk.map(async (cRange) => {
+            let cur = cRange.start;
+            while (cur <= cRange.end && !signal?.aborted) {
+              const fetchEnd = Math.min(cRange.end, cur + 2 * 1024 * 1024 - 1);
+              const res = await fetcher.fetchRange(cur, fetchEnd, signal);
+              if (!res || res.buffer.byteLength === 0 || signal?.aborted) break;
+              const walk = walkMkvClustersInBuffer(
+                new Uint8Array(res.buffer),
+                trackMetaMap,
+                timecodeScaleNs
+              );
+              for (const [trackNum, cueList] of walk.cuesByTrack.entries()) {
+                for (const cue of cueList) {
+                  onCue(`mkv-sub-${trackNum}`, cue);
+                }
+              }
+              if (walk.incompleteClusterStart !== null && walk.incompleteClusterStart > 0) {
+                cur += walk.incompleteClusterStart;
+              } else {
+                cur += res.buffer.byteLength;
+              }
+            }
+          })
+        );
+      }
+    };
+
+    return { tracks, startBackgroundLoading };
+  }
+
+  // Case C: No Cues in MKV -> continuous full-file Cluster walk without boundary drops
+  return extractMkvSubtitleSessionFromBuffer(initial.buffer, fetcher, initial.totalSize, signal);
 }
 
 export async function startEmbeddedSubtitleExtraction(
@@ -1084,12 +1895,7 @@ export async function startEmbeddedSubtitleExtraction(
 
   const bytes = new Uint8Array(initial.buffer);
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
-    return extractMkvSubtitleSessionFromBuffer(
-      initial.buffer,
-      fetcher,
-      initial.totalSize,
-      signal
-    );
+    return extractMkvSubtitleSessionAsync(initial, fetcher, signal);
   }
 
   return extractMp4SubtitleSession(fetcher, initial, signal);
