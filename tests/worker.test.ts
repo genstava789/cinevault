@@ -126,14 +126,29 @@ describe('Web Crypto Auth & JWT', () => {
     expect(await verifyAdminPassword('nope', hashed)).toBe(false);
   });
 
-  it('signs and verifies HS256 JWT tokens', async () => {
+  it('signs and verifies HS256 JWT tokens for admin and user roles', async () => {
     const secret = 'test-jwt-secret-at-least-32-chars-long';
-    const { token } = await signJwt('admin', secret, 3600);
-    const payload = await verifyJwt(token, secret);
-    expect(payload?.sub).toBe('admin');
-    expect(payload?.role).toBe('admin');
+    const { token: adminToken } = await signJwt('admin', secret, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+    const adminPayload = await verifyJwt(adminToken, secret);
+    expect(adminPayload?.sub).toBe('admin');
+    expect(adminPayload?.role).toBe('admin');
+    expect(adminPayload?.username).toBe('admin');
 
-    expect(await verifyJwt(token, 'wrong-secret')).toBeNull();
+    const { token: userToken } = await signJwt('7', secret, 3600, {
+      role: 'user',
+      username: 'johndoe',
+      email: 'john@example.com',
+    });
+    const userPayload = await verifyJwt(userToken, secret);
+    expect(userPayload?.sub).toBe('7');
+    expect(userPayload?.role).toBe('user');
+    expect(userPayload?.username).toBe('johndoe');
+    expect(userPayload?.email).toBe('john@example.com');
+
+    expect(await verifyJwt(adminToken, 'wrong-secret')).toBeNull();
   });
 });
 
@@ -160,6 +175,7 @@ describe('Optional S3 & Rate Limiter', () => {
 
 describe('Hono Worker API Integration', () => {
   const baseEnv: Env = {
+    ADMIN_USERNAME: 'admin',
     ADMIN_PASSWORD: 'demo-admin-password',
     JWT_SECRET: 'demo-jwt-secret-32-characters-minimum',
   };
@@ -177,20 +193,37 @@ describe('Hono Worker API Integration', () => {
     expect(res.status).toBe(401);
   });
 
-  it('logs in admin and returns 501 on /api/upload when S3 is not configured', async () => {
+  it('logs in admin with username + password and returns 501 on /api/upload when S3 is not configured', async () => {
     const loginRes = await app.request(
       '/api/auth/login',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: 'demo-admin-password' }),
+        body: JSON.stringify({ identifier: 'admin', password: 'demo-admin-password' }),
       },
       baseEnv
     );
     expect(loginRes.status).toBe(200);
-    const loginJson = (await loginRes.json()) as { ok: boolean; token: string };
+    const loginJson = (await loginRes.json()) as {
+      ok: boolean;
+      token: string;
+      user: { username: string; role: string };
+    };
     expect(loginJson.ok).toBe(true);
     expect(loginJson.token).toBeTruthy();
+    expect(loginJson.user.username).toBe('admin');
+    expect(loginJson.user.role).toBe('admin');
+
+    const meRes = await app.request(
+      '/api/auth/me',
+      { headers: { Authorization: `Bearer ${loginJson.token}` } },
+      baseEnv
+    );
+    expect(meRes.status).toBe(200);
+    expect(await meRes.json()).toMatchObject({
+      authenticated: true,
+      user: { username: 'admin', role: 'admin' },
+    });
 
     const uploadRes = await app.request(
       '/api/upload',
@@ -201,6 +234,149 @@ describe('Hono Worker API Integration', () => {
       baseEnv
     );
     expect(uploadRes.status).toBe(501);
+  });
+
+  it('registers user with username, email, password, allows login, and blocks user from admin endpoints', async () => {
+    const usersStore: {
+      id: number;
+      username: string;
+      email: string;
+      password_hash: string;
+      role: 'user' | 'admin';
+      created_at: string;
+      updated_at: string;
+    }[] = [];
+
+    const mockUsersDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async first<T>() {
+            if (sql.includes('FROM users')) {
+              const firstArg = String(bound[0] ?? '').toLowerCase();
+              const secondArg = String(bound[1] ?? '').toLowerCase();
+              const found = usersStore.find(
+                (u) => u.username.toLowerCase() === firstArg || u.email.toLowerCase() === secondArg
+              );
+              if (found && sql.includes('INSERT INTO users')) {
+                return null;
+              }
+              return (found ?? null) as T | null;
+            }
+            if (sql.includes('INSERT INTO users')) {
+              const row = {
+                id: usersStore.length + 1,
+                username: String(bound[0] ?? ''),
+                email: String(bound[1] ?? ''),
+                password_hash: String(bound[2] ?? ''),
+                role: 'user' as const,
+                created_at: String(bound[3] ?? ''),
+                updated_at: String(bound[4] ?? ''),
+              };
+              usersStore.push(row);
+              return row as T;
+            }
+            return null;
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const dbEnv: Env = { ...baseEnv, DB: mockUsersDb };
+
+    // Reject reserved admin username
+    const reservedRes = await app.request(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'admin',
+          email: 'fakeadmin@example.com',
+          password: 'password123',
+        }),
+      },
+      dbEnv
+    );
+    expect(reservedRes.status).toBe(409);
+
+    // Register normal user
+    const regRes = await app.request(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'budi_stream',
+          email: 'Budi@Example.com',
+          password: 'password123',
+        }),
+      },
+      dbEnv
+    );
+    expect(regRes.status).toBe(201);
+    const regJson = (await regRes.json()) as {
+      ok: boolean;
+      token: string;
+      user: { id: number; username: string; email: string; role: string };
+    };
+    expect(regJson.ok).toBe(true);
+    expect(regJson.user).toEqual({
+      id: 1,
+      username: 'budi_stream',
+      email: 'budi@example.com',
+      role: 'user',
+    });
+
+    // Duplicate email rejected
+    const dupRes = await app.request(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'budi2',
+          email: 'budi@example.com',
+          password: 'password123',
+        }),
+      },
+      dbEnv
+    );
+    expect(dupRes.status).toBe(409);
+
+    // Login using email
+    const userLoginRes = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'budi@example.com',
+          password: 'password123',
+        }),
+      },
+      dbEnv
+    );
+    expect(userLoginRes.status).toBe(200);
+    const userLoginJson = (await userLoginRes.json()) as {
+      ok: boolean;
+      token: string;
+      user: { username: string; role: string };
+    };
+    expect(userLoginJson.user.username).toBe('budi_stream');
+    expect(userLoginJson.user.role).toBe('user');
+
+    // Regular user cannot access admin endpoints (403)
+    const adminRes = await app.request(
+      '/api/admin/posts',
+      { headers: { Authorization: `Bearer ${userLoginJson.token}` } },
+      dbEnv
+    );
+    expect(adminRes.status).toBe(403);
   });
 
   it('returns fallback TMDB_API_KEY and VIDEO_SOURCE_WORKER_URL from /api/config', async () => {
@@ -279,7 +455,7 @@ describe('Hono Worker API Integration', () => {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: 'demo-admin-password' }),
+        body: JSON.stringify({ identifier: 'admin', password: 'demo-admin-password' }),
       },
       dbEnv
     );

@@ -8,30 +8,23 @@ import {
   Film,
   LayoutDashboard,
   LayoutGrid,
-  Lock,
   LogIn,
   LogOut,
   Menu,
   Search,
   Shapes,
+  ShieldCheck,
   Tv,
   User,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import { AuthModal, type AuthModalMode } from '@/components/AuthModal';
 import { SearchModal } from '@/components/SearchModal';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { checkAdminSession, fetchCapabilities, loginAdmin, logoutAdmin } from '@/lib/api';
+import { fetchAuthSession, fetchCapabilities, logoutAccount } from '@/lib/api';
 import { hydrateRemoteTmdbConfig, isTmdbConfigured } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 
@@ -41,15 +34,12 @@ export function Navbar() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [loginModalOpen, setLoginModalOpen] = useState(false);
-
-  const [adminPassword, setAdminPassword] = useState('');
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loggingIn, setLoggingIn] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
 
   const authQuery = useQuery({
-    queryKey: ['admin-auth'],
-    queryFn: checkAdminSession,
+    queryKey: ['auth'],
+    queryFn: fetchAuthSession,
     staleTime: 60_000,
     retry: false,
   });
@@ -66,33 +56,20 @@ export function Navbar() {
     staleTime: 60_000,
   });
 
-  const isAuthenticated = authQuery.data === true;
+  const sessionUser = authQuery.data?.authenticated ? authQuery.data.user : null;
+  const isAuthenticated = Boolean(sessionUser);
+  const isAdmin = sessionUser?.role === 'admin';
   const dbReady = Boolean(capabilitiesQuery.data?.dbConfigured);
   const tmdbReady = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError(null);
-    setLoggingIn(true);
-    try {
-      const res = await loginAdmin(adminPassword);
-      if (!res.ok) {
-        setLoginError(res.error || 'Password admin salah.');
-        return;
-      }
-      setAdminPassword('');
-      setLoginModalOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ['admin-auth'] });
-    } catch {
-      setLoginError('Gagal menghubungi server Workers.');
-    } finally {
-      setLoggingIn(false);
-    }
+  const openAuthModal = (mode: AuthModalMode) => {
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
   };
 
   const handleLogout = async () => {
-    await logoutAdmin();
-    await queryClient.invalidateQueries({ queryKey: ['admin-auth'] });
+    await logoutAccount();
+    await queryClient.invalidateQueries({ queryKey: ['auth'] });
   };
 
   const desktopNavItems = [
@@ -165,10 +142,18 @@ export function Navbar() {
               <DropdownMenuPrimitive.Trigger asChild>
                 <button
                   type="button"
-                  aria-label="Menu profil admin"
+                  aria-label="Menu akun"
                   className="relative cursor-pointer border-0 bg-transparent p-2 text-neutral-300 transition-all hover:text-white focus:outline-none active:scale-95"
                 >
                   <User className="h-5 w-5" strokeWidth={1.75} />
+                  {isAuthenticated ? (
+                    <span
+                      className={cn(
+                        'absolute top-1.5 right-1.5 size-2 rounded-full ring-2 ring-[#0b0c10]',
+                        isAdmin ? 'bg-indigo-400' : 'bg-emerald-400'
+                      )}
+                    />
+                  ) : null}
                 </button>
               </DropdownMenuPrimitive.Trigger>
 
@@ -178,17 +163,42 @@ export function Navbar() {
                   sideOffset={10}
                   className="z-50 w-64 rounded-2xl border border-white/10 bg-[#13141b] p-2 text-zinc-100 shadow-2xl focus:outline-none"
                 >
-                  {isAuthenticated ? (
+                  {isAuthenticated && sessionUser ? (
                     <div className="flex flex-col gap-1">
-                      <DropdownMenuPrimitive.Item asChild>
-                        <Link
-                          to="/admin"
-                          className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
-                        >
-                          <LayoutDashboard className="size-4 text-indigo-400" />
-                          <span>CMS Studio</span>
-                        </Link>
-                      </DropdownMenuPrimitive.Item>
+                      <div className="mb-1 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-semibold text-white">
+                            @{sessionUser.username}
+                          </span>
+                          <Badge variant={isAdmin ? 'accent' : 'emerald'}>
+                            {isAdmin ? (
+                              <span className="inline-flex items-center gap-1">
+                                <ShieldCheck className="size-3" />
+                                Admin
+                              </span>
+                            ) : (
+                              'User'
+                            )}
+                          </Badge>
+                        </div>
+                        {sessionUser.email ? (
+                          <p className="mt-0.5 truncate text-xs text-zinc-400">
+                            {sessionUser.email}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      {isAdmin ? (
+                        <DropdownMenuPrimitive.Item asChild>
+                          <Link
+                            to="/admin"
+                            className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+                          >
+                            <LayoutDashboard className="size-4 text-indigo-400" />
+                            <span>CMS Studio</span>
+                          </Link>
+                        </DropdownMenuPrimitive.Item>
+                      ) : null}
 
                       <DropdownMenuPrimitive.Item
                         onSelect={() => void handleLogout()}
@@ -202,25 +212,37 @@ export function Navbar() {
                     <div className="p-1.5">
                       <div className="mb-3 space-y-1 px-1">
                         <p className="text-sm font-semibold text-white">Belum masuk</p>
-                        <p className="text-xs text-zinc-400">Masuk untuk mengelola katalog CMS.</p>
+                        <p className="text-xs text-zinc-400">
+                          Masuk atau daftar akun LeviStream Anda.
+                        </p>
                       </div>
 
-                      <DropdownMenuPrimitive.Item asChild>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLoginError(null);
-                            setLoginModalOpen(true);
-                          }}
-                          className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 focus:outline-none"
-                        >
-                          <span className="inline-flex items-center gap-2">
-                            <LogIn className="size-4" />
-                            Masuk
-                          </span>
-                          <ArrowRight className="size-4" />
-                        </button>
-                      </DropdownMenuPrimitive.Item>
+                      <div className="space-y-2">
+                        <DropdownMenuPrimitive.Item asChild>
+                          <button
+                            type="button"
+                            onClick={() => openAuthModal('login')}
+                            className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 focus:outline-none"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <LogIn className="size-4" />
+                              Masuk
+                            </span>
+                            <ArrowRight className="size-4" />
+                          </button>
+                        </DropdownMenuPrimitive.Item>
+
+                        <DropdownMenuPrimitive.Item asChild>
+                          <button
+                            type="button"
+                            onClick={() => openAuthModal('register')}
+                            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus:outline-none"
+                          >
+                            <UserPlus className="size-3.5 text-indigo-400" />
+                            Daftar Akun Baru
+                          </button>
+                        </DropdownMenuPrimitive.Item>
+                      </div>
                     </div>
                   )}
                 </DropdownMenuPrimitive.Content>
@@ -240,46 +262,13 @@ export function Navbar() {
         </nav>
       </header>
 
-      {/* Admin Credential Login Modal */}
-      <Dialog open={loginModalOpen} onOpenChange={setLoginModalOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Lock className="size-4 text-indigo-400" />
-              Masuk Admin CMS
-            </DialogTitle>
-            <DialogDescription>
-              Masukkan kredensial admin untuk mengelola katalog dan postingan LeviStream.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleLoginSubmit} className="space-y-4">
-            {loginError ? (
-              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200">
-                {loginError}
-              </div>
-            ) : null}
-
-            <Input
-              type="password"
-              value={adminPassword}
-              onChange={(e) => setAdminPassword(e.target.value)}
-              placeholder="Password admin..."
-              required
-              autoFocus
-            />
-
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setLoginModalOpen(false)}>
-                Batal
-              </Button>
-              <Button type="submit" disabled={loggingIn}>
-                {loggingIn ? 'Memverifikasi...' : 'Masuk'}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified User & Admin Login / Register Modal */}
+      <AuthModal
+        open={authModalOpen}
+        onOpenChange={setAuthModalOpen}
+        mode={authModalMode}
+        onModeChange={setAuthModalMode}
+      />
 
       {/* Command Search Modal */}
       <SearchModal open={searchOpen} onOpenChange={setSearchOpen} />

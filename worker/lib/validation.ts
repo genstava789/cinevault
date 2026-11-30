@@ -313,3 +313,63 @@ export function validatePostPayload(
     },
   };
 }
+
+export interface ValidatedRegisterPayload {
+  username: string;
+  email: string;
+  password: string;
+}
+
+export interface ValidatedLoginPayload {
+  identifier: string;
+  password: string;
+}
+
+export function validateRegisterPayload(
+  body: Record<string, unknown>
+): { ok: true; data: ValidatedRegisterPayload } | { ok: false; error: string } {
+  const username = typeof body.username === 'string' ? body.username.trim() : '';
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+
+  if (username.length < 3 || username.length > 30) {
+    return { ok: false, error: 'Username harus terdiri dari 3 hingga 30 karakter.' };
+  }
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*[a-zA-Z0-9]$/.test(username)) {
+    return {
+      ok: false,
+      error: 'Username hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung.',
+    };
+  }
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: 'Format email tidak valid.' };
+  }
+  if (password.length < 6 || password.length > 128) {
+    return { ok: false, error: 'Password minimal 6 karakter (maksimal 128 karakter).' };
+  }
+
+  return {
+    ok: true,
+    data: { username, email, password },
+  };
+}
+
+export function validateLoginPayload(
+  body: Record<string, unknown>
+): { ok: true; data: ValidatedLoginPayload } | { ok: false; error: string } {
+  const rawIdentifier = body.identifier ?? body.username ?? body.email;
+  const identifier = typeof rawIdentifier === 'string' ? rawIdentifier.trim() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+
+  if (!identifier) {
+    return { ok: false, error: 'Username atau email wajib diisi.' };
+  }
+  if (!password) {
+    return { ok: false, error: 'Password wajib diisi.' };
+  }
+
+  return {
+    ok: true,
+    data: { identifier, password },
+  };
+}

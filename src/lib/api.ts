@@ -1,6 +1,8 @@
 import { FALLBACK_SAMPLE_POSTS } from '@/lib/fallbackData';
 import type {
   AppConfigResponse,
+  AuthSession,
+  AuthUser,
   CapabilitiesResponse,
   EpisodeRecord,
   MediaCardItem,
@@ -13,7 +15,7 @@ import type {
 } from '@/types/media';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
-const TOKEN_STORAGE_KEY = 'cv_admin_bearer_token';
+const TOKEN_STORAGE_KEY = 'cv_auth_bearer_token';
 
 function buildUrl(path: string): string {
   return `${API_BASE}${path}`;
@@ -237,45 +239,86 @@ export async function fetchPostByTmdb(
   }
 }
 
-// ---------- Admin Auth & CMS API ----------
+// ---------- User & Admin Auth + CMS API ----------
 
-export async function checkAdminSession(): Promise<boolean> {
+export async function fetchAuthSession(): Promise<AuthSession> {
   try {
     const res = await fetch(buildUrl('/api/auth/me'), {
       credentials: 'include',
       headers: getAuthHeaders(),
     });
-    if (!res.ok) return false;
-    const data = (await res.json()) as { authenticated?: boolean };
-    return Boolean(data.authenticated);
+    if (!res.ok) return { authenticated: false, user: null };
+    const data = (await res.json()) as { authenticated?: boolean; user?: AuthUser | null };
+    if (!data.authenticated || !data.user) {
+      return { authenticated: false, user: null };
+    }
+    return { authenticated: true, user: data.user };
   } catch {
-    return false;
+    return { authenticated: false, user: null };
   }
 }
 
-export async function loginAdmin(password: string): Promise<{ ok: boolean; error?: string }> {
+export async function loginAccount(input: {
+  identifier: string;
+  password: string;
+}): Promise<{ ok: boolean; user?: AuthUser; error?: string }> {
   const res = await fetch(buildUrl('/api/auth/login'), {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({
+      identifier: input.identifier.trim(),
+      password: input.password,
+    }),
   });
 
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     token?: string;
+    user?: AuthUser;
     error?: string;
   };
   if (!res.ok || !data.ok) {
-    return { ok: false, error: data.error || 'Gagal login sebagai admin.' };
+    return { ok: false, error: data.error || 'Gagal masuk ke akun.' };
   }
   if (data.token && typeof window !== 'undefined') {
     window.sessionStorage.setItem(TOKEN_STORAGE_KEY, data.token);
   }
-  return { ok: true };
+  return { ok: true, user: data.user };
 }
 
-export async function logoutAdmin(): Promise<void> {
+export async function registerAccount(input: {
+  username: string;
+  email: string;
+  password: string;
+}): Promise<{ ok: boolean; user?: AuthUser; error?: string }> {
+  const res = await fetch(buildUrl('/api/auth/register'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: input.username.trim(),
+      email: input.email.trim(),
+      password: input.password,
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    token?: string;
+    user?: AuthUser;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    return { ok: false, error: data.error || 'Gagal mendaftar akun baru.' };
+  }
+  if (data.token && typeof window !== 'undefined') {
+    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, data.token);
+  }
+  return { ok: true, user: data.user };
+}
+
+export async function logoutAccount(): Promise<void> {
   if (typeof window !== 'undefined') {
     window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
   }

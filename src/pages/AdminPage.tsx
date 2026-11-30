@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeft,
   CalendarClock,
   Edit3,
   ExternalLink,
@@ -8,11 +9,12 @@ import {
   LogOut,
   Plus,
   Search,
-  ShieldCheck,
+  ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { AuthForm, type AuthModalMode } from '@/components/AuthModal';
 import { PostFormDialog } from '@/components/cms/PostFormDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -25,13 +27,12 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
-  checkAdminSession,
   deleteAdminPost,
   fetchAdminPosts,
+  fetchAuthSession,
   fetchCapabilities,
   fetchPublicConfig,
-  loginAdmin,
-  logoutAdmin,
+  logoutAccount,
   saveAppSettings,
 } from '@/lib/api';
 import {
@@ -46,9 +47,7 @@ import type { PostRecord, PostStatus } from '@/types/media';
 export function AdminPage() {
   const queryClient = useQueryClient();
 
-  const [password, setPassword] = useState('');
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loggingIn, setLoggingIn] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthModalMode>('login');
 
   const [statusFilter, setStatusFilter] = useState<PostStatus | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -64,10 +63,13 @@ export function AdminPage() {
   const [nowIso] = useState(() => new Date().toISOString());
 
   const authQuery = useQuery({
-    queryKey: ['admin-auth'],
-    queryFn: checkAdminSession,
+    queryKey: ['auth'],
+    queryFn: fetchAuthSession,
     retry: false,
   });
+
+  const sessionUser = authQuery.data?.authenticated ? authQuery.data.user : null;
+  const isAdmin = sessionUser?.role === 'admin';
 
   const capabilitiesQuery = useQuery({
     queryKey: ['capabilities'],
@@ -89,31 +91,12 @@ export function AdminPage() {
   const postsQuery = useQuery({
     queryKey: ['admin-posts', statusFilter, searchQuery],
     queryFn: () => fetchAdminPosts({ page: 1, limit: 40, status: statusFilter, q: searchQuery }),
-    enabled: authQuery.data === true,
+    enabled: isAdmin,
   });
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError(null);
-    setLoggingIn(true);
-    try {
-      const res = await loginAdmin(password);
-      if (!res.ok) {
-        setLoginError(res.error || 'Password salah.');
-        return;
-      }
-      setPassword('');
-      await queryClient.invalidateQueries({ queryKey: ['admin-auth'] });
-    } catch {
-      setLoginError('Gagal menghubungi server Workers API.');
-    } finally {
-      setLoggingIn(false);
-    }
-  };
-
   const handleLogout = async () => {
-    await logoutAdmin();
-    await queryClient.invalidateQueries({ queryKey: ['admin-auth'] });
+    await logoutAccount();
+    await queryClient.invalidateQueries({ queryKey: ['auth'] });
   };
 
   const handleDelete = async (post: PostRecord) => {
@@ -165,13 +148,13 @@ export function AdminPage() {
     return (
       <main className="flex flex-1 items-center justify-center px-4 pt-24">
         <div className="rounded-2xl px-6 py-4 text-sm text-zinc-300 glass-panel">
-          Memeriksa sesi admin...
+          Memeriksa sesi akun...
         </div>
       </main>
     );
   }
 
-  if (!authQuery.data) {
+  if (!sessionUser) {
     return (
       <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12">
         <div className="w-full max-w-md rounded-3xl p-7 glass-panel">
@@ -181,42 +164,52 @@ export function AdminPage() {
             </div>
             <div>
               <h1 className="text-xl font-bold text-white">LeviStream CMS Studio</h1>
-              <p className="text-xs text-zinc-400">Autentikasi Admin Cloudflare Workers</p>
+              <p className="text-xs text-zinc-400">Masuk dengan akun Admin atau Pengguna</p>
             </div>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4">
-            {loginError ? (
-              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
-                {loginError}
-              </div>
-            ) : null}
-
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                Password Admin
-              </label>
-              <Input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Masukkan ADMIN_PASSWORD..."
-                required
-                autoFocus
-              />
-            </div>
-
-            <Button type="submit" className="w-full" disabled={loggingIn}>
-              <ShieldCheck className="size-4" />
-              {loggingIn ? 'Memverifikasi...' : 'Masuk ke Dashboard CMS'}
-            </Button>
-          </form>
+          <AuthForm
+            mode={authMode}
+            onModeChange={setAuthMode}
+            loginIdentifierPlaceholder="Username admin (mis. admin)..."
+          />
 
           <div className="mt-5 border-t border-white/10 pt-4 text-xs text-zinc-500">
-            Atur <code className="text-zinc-300">ADMIN_PASSWORD</code> dan{' '}
-            <code className="text-zinc-300">JWT_SECRET</code> pada{' '}
-            <code className="text-zinc-300">.dev.vars</code> (lokal) atau{' '}
-            <code className="text-zinc-300">wrangler secret put</code> (produksi).
+            Kredensial admin (<code className="text-zinc-300">ADMIN_USERNAME</code> &amp;{' '}
+            <code className="text-zinc-300">ADMIN_PASSWORD</code>) serta{' '}
+            <code className="text-zinc-300">JWT_SECRET</code> disimpan di{' '}
+            <code className="text-zinc-300">.env</code> /{' '}
+            <code className="text-zinc-300">.dev.vars</code>.
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12">
+        <div className="w-full max-w-md rounded-3xl p-7 text-center glass-panel">
+          <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-amber-500/15 ring-1 ring-amber-400/35">
+            <ShieldAlert className="size-6 text-amber-300" />
+          </div>
+          <h1 className="text-xl font-bold text-white">Akses Khusus Admin</h1>
+          <p className="mt-2 text-sm text-zinc-400">
+            Anda saat ini masuk sebagai{' '}
+            <span className="font-semibold text-white">@{sessionUser.username}</span> (User).
+            Halaman CMS Studio hanya dapat diakses oleh akun Admin.
+          </p>
+          <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
+            <Button asChild variant="glass">
+              <Link to="/">
+                <ArrowLeft className="size-4" />
+                Kembali ke Beranda
+              </Link>
+            </Button>
+            <Button type="button" variant="outline" onClick={() => void handleLogout()}>
+              <LogOut className="size-4" />
+              Keluar &amp; Masuk Admin
+            </Button>
           </div>
         </div>
       </main>

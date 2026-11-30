@@ -50,7 +50,7 @@ export async function hashPasswordPBKDF2(password: string, saltHex?: string): Pr
   return `pbkdf2$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(derivedBits))}`;
 }
 
-export async function verifyAdminPassword(
+export async function verifyPassword(
   input: string,
   configuredSecret: string
 ): Promise<boolean> {
@@ -73,9 +73,15 @@ export async function verifyAdminPassword(
   return timingSafeEqual(new Uint8Array(inputDigest), new Uint8Array(expectedDigest));
 }
 
+export const verifyAdminPassword = verifyPassword;
+
+export type JwtRole = 'admin' | 'user';
+
 export interface JwtPayload {
   sub: string;
-  role: 'admin';
+  role: JwtRole;
+  username?: string;
+  email?: string | null;
   iat: number;
   exp: number;
 }
@@ -93,16 +99,22 @@ async function importHmacKey(secret: string): Promise<CryptoKey> {
 export async function signJwt(
   subject: string,
   secret: string,
-  ttlSeconds = 60 * 60 * 24 * 7
+  ttlSeconds = 60 * 60 * 24 * 7,
+  claims?: { role?: JwtRole; username?: string; email?: string | null }
 ): Promise<{ token: string; exp: number }> {
   const now = Math.floor(Date.now() / 1000);
   const exp = now + ttlSeconds;
+  const role: JwtRole = claims?.role === 'user' ? 'user' : 'admin';
+  const payloadData: JwtPayload = {
+    sub: subject,
+    role,
+    ...(claims?.username ? { username: claims.username } : {}),
+    ...(claims?.email !== undefined ? { email: claims.email } : {}),
+    iat: now,
+    exp,
+  };
   const header = toBase64Url(textEncoder.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
-  const payload = toBase64Url(
-    textEncoder.encode(
-      JSON.stringify({ sub: subject, role: 'admin', iat: now, exp } satisfies JwtPayload)
-    )
-  );
+  const payload = toBase64Url(textEncoder.encode(JSON.stringify(payloadData)));
   const signingInput = `${header}.${payload}`;
   const key = await importHmacKey(secret);
   const signature = await crypto.subtle.sign('HMAC', key, textEncoder.encode(signingInput));
@@ -132,7 +144,7 @@ export async function verifyJwt(token: string, secret: string): Promise<JwtPaylo
 
     const payload = JSON.parse(textDecoder.decode(fromBase64Url(payloadB64))) as JwtPayload;
     const now = Math.floor(Date.now() / 1000);
-    if (!payload.exp || payload.exp < now || payload.role !== 'admin') {
+    if (!payload.exp || payload.exp < now || (payload.role !== 'admin' && payload.role !== 'user')) {
       return null;
     }
     return payload;
@@ -156,9 +168,17 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return result;
 }
 
-export function buildSessionCookie(token: string, isHttps: boolean, maxAgeSeconds: number): string {
+export const SESSION_COOKIE_NAME = 'cv_session';
+export const LEGACY_ADMIN_COOKIE_NAME = 'cv_admin_session';
+
+export function buildSessionCookie(
+  token: string,
+  isHttps: boolean,
+  maxAgeSeconds: number,
+  cookieName = SESSION_COOKIE_NAME
+): string {
   const parts = [
-    `cv_admin_session=${encodeURIComponent(token)}`,
+    `${cookieName}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
@@ -170,8 +190,11 @@ export function buildSessionCookie(token: string, isHttps: boolean, maxAgeSecond
   return parts.join('; ');
 }
 
-export function buildClearSessionCookie(isHttps: boolean): string {
-  const parts = ['cv_admin_session=', 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+export function buildClearSessionCookie(
+  isHttps: boolean,
+  cookieName = SESSION_COOKIE_NAME
+): string {
+  const parts = [`${cookieName}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
   if (isHttps) {
     parts.push('Secure');
   }

@@ -3,19 +3,25 @@ import { cors } from 'hono/cors';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
+  hashPasswordPBKDF2,
+  type JwtPayload,
+  LEGACY_ADMIN_COOKIE_NAME,
   parseCookies,
+  SESSION_COOKIE_NAME,
   signJwt,
-  verifyAdminPassword,
   verifyJwt,
+  verifyPassword,
 } from './lib/crypto';
 import { checkRateLimit } from './lib/rateLimit';
 import { isS3Configured, uploadImageToS3 } from './lib/s3';
 import {
   isSafeHttpUrl,
   type ValidatedEpisodeInput,
+  validateLoginPayload,
   validatePostPayload,
+  validateRegisterPayload,
 } from './lib/validation';
-import type { Env, EpisodeRecord, MediaType, PostRecord } from './types';
+import type { Env, EpisodeRecord, MediaType, PostRecord, UserRecord } from './types';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
@@ -54,6 +60,18 @@ function getJwtSecret(env: Env): string {
   return (env.JWT_SECRET || env.ADMIN_PASSWORD || '').trim();
 }
 
+function getAdminCredentials(env: Env): {
+  username: string;
+  email: string | null;
+  password: string;
+} {
+  return {
+    username: (env.ADMIN_USERNAME || 'admin').trim(),
+    email: env.ADMIN_EMAIL?.trim().toLowerCase() || null,
+    password: (env.ADMIN_PASSWORD || '').trim(),
+  };
+}
+
 function getClientIp(c: Context<{ Bindings: Env }>): string {
   return (
     c.req.header('CF-Connecting-IP') ||
@@ -67,25 +85,60 @@ function isRequestHttps(c: Context<{ Bindings: Env }>): boolean {
   return url.protocol === 'https:' || c.req.header('X-Forwarded-Proto') === 'https';
 }
 
-async function authenticateRequest(c: Context<{ Bindings: Env }>): Promise<boolean> {
+async function getAuthenticatedSession(c: Context<{ Bindings: Env }>): Promise<JwtPayload | null> {
   const secret = getJwtSecret(c.env);
-  if (!secret) return false;
+  if (!secret) return null;
 
   const authHeader = c.req.header('Authorization');
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
     const payload = await verifyJwt(token, secret);
-    if (payload) return true;
+    if (payload) return payload;
   }
 
   const cookies = parseCookies(c.req.header('Cookie'));
-  const cookieToken = cookies.cv_admin_session;
+  const cookieToken = cookies[SESSION_COOKIE_NAME] || cookies[LEGACY_ADMIN_COOKIE_NAME];
   if (cookieToken) {
     const payload = await verifyJwt(cookieToken, secret);
-    if (payload) return true;
+    if (payload) return payload;
   }
 
-  return false;
+  return null;
+}
+
+async function requireAdminSession(
+  c: Context<{ Bindings: Env }>
+): Promise<{ ok: true; session: JwtPayload } | { ok: false; status: 401 | 403; error: string }> {
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return { ok: false, status: 401, error: 'Unauthorized. Silakan login sebagai admin.' };
+  }
+  if (session.role !== 'admin') {
+    return { ok: false, status: 403, error: 'Akses ditolak. Halaman ini khusus admin.' };
+  }
+  return { ok: true, session };
+}
+
+async function ensureUsersTable(db: D1Database): Promise<void> {
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`),
+    db.prepare(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username))'
+    ),
+    db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email))'),
+  ]);
+}
+
+function isMissingUsersTableError(err: unknown): boolean {
+  return err instanceof Error && /no such table:\s*users/i.test(err.message);
 }
 
 function isAllowedOrigin(c: Context<{ Bindings: Env }>): boolean {
@@ -470,7 +523,121 @@ app.get('/api/posts/:slugOrId', async (c) => {
   return c.json({ post });
 });
 
-// ---------- Auth Endpoints ----------
+// ---------- Auth Endpoints (User & Admin) ----------
+
+app.post('/api/auth/register', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+
+  const ip = getClientIp(c);
+  const limit = checkRateLimit(`register:${ip}`, 10, 10 * 60 * 1000);
+  if (!limit.allowed) {
+    c.header('Retry-After', String(limit.retryAfterSeconds));
+    return c.json(
+      {
+        error: `Terlalu banyak percobaan pendaftaran. Coba lagi dalam ${limit.retryAfterSeconds} detik.`,
+      },
+      429
+    );
+  }
+
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung untuk pendaftaran user.' }, 503);
+  }
+
+  const jwtSecret = getJwtSecret(c.env);
+  if (!jwtSecret) {
+    return c.json(
+      { error: 'JWT_SECRET belum dikonfigurasi pada environment Cloudflare Workers.' },
+      503
+    );
+  }
+
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawBody) {
+    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
+  }
+
+  const validated = validateRegisterPayload(rawBody);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+
+  const { username, email, password } = validated.data;
+  const adminCreds = getAdminCredentials(c.env);
+  if (
+    username.toLowerCase() === adminCreds.username.toLowerCase() ||
+    (adminCreds.email && email === adminCreds.email)
+  ) {
+    return c.json({ error: 'Username atau email tersebut sudah digunakan.' }, 409);
+  }
+
+  const findConflict = async () =>
+    c.env.DB!.prepare(
+      'SELECT id, username, email FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1'
+    )
+      .bind(username, email)
+      .first<{ id: number; username: string; email: string }>();
+
+  let existing: { id: number; username: string; email: string } | null = null;
+  try {
+    existing = await findConflict();
+  } catch (err) {
+    if (isMissingUsersTableError(err)) {
+      await ensureUsersTable(c.env.DB);
+      existing = await findConflict();
+    } else {
+      console.error('POST /api/auth/register lookup error:', err);
+      return c.json({ error: 'Gagal memeriksa ketersediaan akun.' }, 500);
+    }
+  }
+
+  if (existing) {
+    const conflictMessage =
+      existing.email.toLowerCase() === email
+        ? 'Email sudah terdaftar. Silakan masuk atau gunakan email lain.'
+        : 'Username sudah digunakan. Silakan pilih username lain.';
+    return c.json({ error: conflictMessage }, 409);
+  }
+
+  const passwordHash = await hashPasswordPBKDF2(password);
+  const nowIso = new Date().toISOString();
+
+  const created = await c.env.DB.prepare(
+    `INSERT INTO users (username, email, password_hash, role, created_at, updated_at)
+     VALUES (?, ?, ?, 'user', ?, ?)
+     RETURNING id, username, email, role, created_at, updated_at`
+  )
+    .bind(username, email, passwordHash, nowIso, nowIso)
+    .first<Omit<UserRecord, 'password_hash'>>();
+
+  if (!created) {
+    return c.json({ error: 'Gagal membuat akun pengguna.' }, 500);
+  }
+
+  const { token, exp } = await signJwt(String(created.id), jwtSecret, SESSION_TTL_SECONDS, {
+    role: 'user',
+    username: created.username,
+    email: created.email,
+  });
+  c.header('Set-Cookie', buildSessionCookie(token, isRequestHttps(c), SESSION_TTL_SECONDS));
+  c.header('Cache-Control', 'no-store');
+  return c.json(
+    {
+      ok: true,
+      token,
+      expiresAt: new Date(exp * 1000).toISOString(),
+      user: {
+        id: created.id,
+        username: created.username,
+        email: created.email,
+        role: 'user' as const,
+      },
+    },
+    201
+  );
+});
 
 app.post('/api/auth/login', async (c) => {
   if (!isAllowedOrigin(c)) {
@@ -489,38 +656,133 @@ app.post('/api/auth/login', async (c) => {
     );
   }
 
-  const configuredPassword = c.env.ADMIN_PASSWORD?.trim();
   const jwtSecret = getJwtSecret(c.env);
-  if (!configuredPassword || !jwtSecret) {
+  if (!jwtSecret) {
     return c.json(
-      { error: 'ADMIN_PASSWORD belum dikonfigurasi pada environment Cloudflare Workers.' },
+      { error: 'JWT_SECRET atau ADMIN_PASSWORD belum dikonfigurasi pada environment.' },
       503
     );
   }
 
-  const body = await c.req.json<{ password?: string }>().catch(() => null);
-  const password = typeof body?.password === 'string' ? body.password : '';
-  const valid = await verifyAdminPassword(password, configuredPassword);
-  if (!valid) {
-    return c.json({ error: 'Password admin salah.' }, 401);
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawBody) {
+    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
   }
 
-  const { token, exp } = await signJwt('admin', jwtSecret, SESSION_TTL_SECONDS);
-  c.header('Set-Cookie', buildSessionCookie(token, isRequestHttps(c), SESSION_TTL_SECONDS));
-  c.header('Cache-Control', 'no-store');
-  return c.json({ ok: true, token, expiresAt: new Date(exp * 1000).toISOString() });
+  const validated = validateLoginPayload(rawBody);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+
+  const { identifier, password } = validated.data;
+  const adminCreds = getAdminCredentials(c.env);
+  const matchesAdminIdentifier =
+    identifier.toLowerCase() === adminCreds.username.toLowerCase() ||
+    (adminCreds.email ? identifier.toLowerCase() === adminCreds.email : false);
+
+  if (adminCreds.password && matchesAdminIdentifier) {
+    const validAdmin = await verifyPassword(password, adminCreds.password);
+    if (!validAdmin) {
+      return c.json({ error: 'Username/email atau password salah.' }, 401);
+    }
+
+    const { token, exp } = await signJwt('admin', jwtSecret, SESSION_TTL_SECONDS, {
+      role: 'admin',
+      username: adminCreds.username,
+      email: adminCreds.email,
+    });
+    c.header('Set-Cookie', buildSessionCookie(token, isRequestHttps(c), SESSION_TTL_SECONDS));
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ok: true,
+      token,
+      expiresAt: new Date(exp * 1000).toISOString(),
+      user: {
+        username: adminCreds.username,
+        email: adminCreds.email,
+        role: 'admin' as const,
+      },
+    });
+  }
+
+  if (c.env.DB) {
+    const findUser = async () =>
+      c.env.DB!.prepare(
+        `SELECT id, username, email, password_hash, role
+         FROM users
+         WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)
+         LIMIT 1`
+      )
+        .bind(identifier, identifier.toLowerCase())
+        .first<Pick<UserRecord, 'id' | 'username' | 'email' | 'password_hash' | 'role'>>();
+
+    let user: Pick<UserRecord, 'id' | 'username' | 'email' | 'password_hash' | 'role'> | null =
+      null;
+    try {
+      user = await findUser();
+    } catch (err) {
+      if (isMissingUsersTableError(err)) {
+        await ensureUsersTable(c.env.DB);
+        user = null;
+      } else {
+        console.error('POST /api/auth/login DB lookup error:', err);
+        return c.json({ error: 'Gagal memverifikasi akun pengguna.' }, 500);
+      }
+    }
+
+    if (user && (await verifyPassword(password, user.password_hash))) {
+      const { token, exp } = await signJwt(String(user.id), jwtSecret, SESSION_TTL_SECONDS, {
+        role: user.role,
+        username: user.username,
+        email: user.email,
+      });
+      c.header('Set-Cookie', buildSessionCookie(token, isRequestHttps(c), SESSION_TTL_SECONDS));
+      c.header('Cache-Control', 'no-store');
+      return c.json({
+        ok: true,
+        token,
+        expiresAt: new Date(exp * 1000).toISOString(),
+        user: {
+          id: user.id,
+          username: user.username,
+          email: user.email,
+          role: user.role,
+        },
+      });
+    }
+  }
+
+  return c.json({ error: 'Username/email atau password salah.' }, 401);
 });
 
 app.post('/api/auth/logout', (c) => {
-  c.header('Set-Cookie', buildClearSessionCookie(isRequestHttps(c)));
+  const isHttps = isRequestHttps(c);
+  c.header('Set-Cookie', buildClearSessionCookie(isHttps, SESSION_COOKIE_NAME));
+  c.header('Set-Cookie', buildClearSessionCookie(isHttps, LEGACY_ADMIN_COOKIE_NAME), {
+    append: true,
+  });
   c.header('Cache-Control', 'no-store');
   return c.json({ ok: true });
 });
 
 app.get('/api/auth/me', async (c) => {
-  const authenticated = await authenticateRequest(c);
+  const session = await getAuthenticatedSession(c);
   c.header('Cache-Control', 'no-store');
-  return c.json({ authenticated });
+  if (!session) {
+    return c.json({ authenticated: false, user: null });
+  }
+  const adminCreds = getAdminCredentials(c.env);
+  return c.json({
+    authenticated: true,
+    user: {
+      ...(session.role === 'user' && Number.isFinite(Number(session.sub))
+        ? { id: Number(session.sub) }
+        : {}),
+      username: session.username || (session.role === 'admin' ? adminCreds.username : 'user'),
+      email: session.email ?? null,
+      role: session.role,
+    },
+  });
 });
 
 // ---------- Protected Admin CMS Endpoints ----------
@@ -529,9 +791,9 @@ app.use('/api/admin/*', async (c, next) => {
   if (c.req.method !== 'GET' && !isAllowedOrigin(c)) {
     return c.json({ error: 'Origin tidak diizinkan.' }, 403);
   }
-  const ok = await authenticateRequest(c);
-  if (!ok) {
-    return c.json({ error: 'Unauthorized. Silakan login sebagai admin.' }, 401);
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
   }
   c.header('Cache-Control', 'no-store');
   await next();
@@ -771,9 +1033,9 @@ app.put('/api/settings', async (c) => {
   if (!isAllowedOrigin(c)) {
     return c.json({ error: 'Origin tidak diizinkan.' }, 403);
   }
-  const ok = await authenticateRequest(c);
-  if (!ok) {
-    return c.json({ error: 'Unauthorized. Silakan login sebagai admin.' }, 401);
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
   }
   if (!c.env.DB) {
     return c.json({ error: 'Database D1 belum terhubung.' }, 503);
@@ -875,9 +1137,9 @@ app.post('/api/upload', async (c) => {
   if (!isAllowedOrigin(c)) {
     return c.json({ error: 'Origin tidak diizinkan.' }, 403);
   }
-  const ok = await authenticateRequest(c);
-  if (!ok) {
-    return c.json({ error: 'Unauthorized. Silakan login sebagai admin.' }, 401);
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
   }
 
   if (!isS3Configured(c.env)) {

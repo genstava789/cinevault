@@ -1,6 +1,8 @@
 export interface Env {
   DB?: D1Database;
   ASSETS?: Fetcher;
+  ADMIN_USERNAME?: string;
+  ADMIN_EMAIL?: string;
   ADMIN_PASSWORD?: string;
   JWT_SECRET?: string;
   ALLOWED_ORIGIN?: string;
@@ -13,6 +15,18 @@ export interface Env {
   S3_ACCESS_KEY_ID?: string;
   S3_SECRET_ACCESS_KEY?: string;
   S3_PUBLIC_URL?: string;
+}
+
+export type UserRole = 'user' | 'admin';
+
+export interface UserRecord {
+  id: number;
+  username: string;
+  email: string;
+  password_hash: string;
+  role: UserRole;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface SettingRecord {

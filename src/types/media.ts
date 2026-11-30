@@ -1,5 +1,18 @@
 export type MediaType = 'movie' | 'tv';
 export type PostStatus = 'draft' | 'published';
+export type AuthRole = 'admin' | 'user';
+
+export interface AuthUser {
+  id?: number;
+  username: string;
+  email: string | null;
+  role: AuthRole;
+}
+
+export interface AuthSession {
+  authenticated: boolean;
+  user: AuthUser | null;
+}
 export type HeroSourceTab = 'recent' | 'trending' | 'top_rated';
 export type ReleaseType = 'WEB-DL' | 'BluRay' | 'CAM';
 export type VideoResolution = '480p' | '720p' | '1080p' | '2160p';
