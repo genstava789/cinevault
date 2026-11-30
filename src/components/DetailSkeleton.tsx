@@ -259,29 +259,22 @@ export function RequestSkeleton() {
       aria-busy="true"
       aria-label="Memuat halaman request"
     >
-      <div className="mb-8 space-y-3 md:mb-10">
-        <div className="h-3 w-28 skeleton-block rounded" />
-        <div className="h-10 w-72 max-w-full skeleton-block rounded-lg sm:h-12 sm:w-96" />
-        <div className="h-4 w-full max-w-xl skeleton-block rounded" />
+      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end md:mb-8">
+        <div className="space-y-2.5">
+          <div className="h-3 w-28 skeleton-block rounded" />
+          <div className="h-9 w-72 max-w-full skeleton-block rounded-lg sm:h-12 sm:w-96" />
+          <div className="h-4 w-full max-w-lg skeleton-block rounded" />
+        </div>
+        <div className="h-10 w-36 skeleton-block rounded-full" />
       </div>
 
-      <div className="space-y-4 rounded-2xl p-5 glass-panel sm:p-7">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-          <div className="h-10 w-full skeleton-block rounded-lg md:col-span-8" />
-          <div className="h-10 w-full skeleton-block rounded-lg md:col-span-4" />
-        </div>
-        <div className="h-20 w-full skeleton-block rounded-lg" />
-        <div className="flex justify-end">
-          <div className="h-10 w-36 skeleton-block rounded-full" />
-        </div>
+      <div className="mb-4 flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
+        <div className="h-9 w-full skeleton-block rounded-full sm:w-64" />
+        <div className="h-9 w-44 skeleton-block rounded-full" />
       </div>
 
-      <div className="mt-10 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="h-7 w-56 skeleton-block rounded-lg" />
-          <div className="h-9 w-44 skeleton-block rounded-full" />
-        </div>
-        {Array.from({ length: 4 }).map((_, idx) => (
+      <div className="space-y-3">
+        {Array.from({ length: 5 }).map((_, idx) => (
           <div
             key={idx}
             className="flex items-center gap-4 rounded-2xl border border-line bg-card p-4"

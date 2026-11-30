@@ -6,9 +6,9 @@ import {
   Film,
   Flame,
   Loader2,
-  LogIn,
   MessageSquarePlus,
   Play,
+  Plus,
   Search,
   Send,
   Sparkles,
@@ -19,7 +19,7 @@ import {
   Tv,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
@@ -42,7 +42,7 @@ import {
 } from '@/lib/api';
 import { searchTmdb } from '@/lib/tmdb';
 import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
-import { cn, formatDisplayUsername, formatRelativeDate } from '@/lib/utils';
+import { cn, formatRelativeDate } from '@/lib/utils';
 import type {
   CommunityRequestItem,
   ExistingCmsPostSummary,
@@ -66,7 +66,9 @@ function normalizeTitleKey(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function buildCmsWatchUrl(post: Pick<ExistingCmsPostSummary, 'media_type' | 'tmdb_id' | 'slug'>): string {
+function buildCmsWatchUrl(
+  post: Pick<ExistingCmsPostSummary, 'media_type' | 'tmdb_id' | 'slug'>
+): string {
   return `/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`;
 }
 
@@ -87,7 +89,8 @@ export function RequestPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  // Form state (universal Movie + TV, no manual content-type or username input)
+  // Request Form Modal state
+  const [formModalOpen, setFormModalOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [debouncedTitle, setDebouncedTitle] = useState('');
   const [selectedMedia, setSelectedMedia] = useState<MediaCardItem | null>(null);
@@ -97,7 +100,7 @@ export function RequestPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Community board state
+  // Community board state (displayed right at the top of the page)
   const [boardSort, setBoardSort] = useState<BoardSort>('popular');
   const [boardSearch, setBoardSearch] = useState('');
   const [highlightedRequestId, setHighlightedRequestId] = useState<number | null>(null);
@@ -107,8 +110,6 @@ export function RequestPage() {
   const [existingCmsPopup, setExistingCmsPopup] = useState<ExistingCmsPostSummary | null>(null);
   const [duplicateRequestPopup, setDuplicateRequestPopup] =
     useState<CommunityRequestItem | null>(null);
-
-  const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
   const authQuery = useQuery({
     queryKey: ['auth'],
@@ -134,21 +135,11 @@ export function RequestPage() {
     return () => window.clearTimeout(timer);
   }, [title]);
 
-  useEffect(() => {
-    const handleOutsideClick = (event: MouseEvent) => {
-      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
-
-  // Universal TMDB multi search (Movie + TV simultaneously)
+  // Universal TMDB multi search (Movie + TV simultaneously) when Request Form Modal is open
   const tmdbSuggestQuery = useQuery({
     queryKey: ['request-tmdb-suggest', debouncedTitle],
     queryFn: () => searchTmdb(debouncedTitle, 'multi'),
-    enabled: isAuthenticated && !selectedMedia && debouncedTitle.length >= 2,
+    enabled: formModalOpen && isAuthenticated && !selectedMedia && debouncedTitle.length >= 2,
     staleTime: 5 * 60_000,
   });
 
@@ -162,7 +153,7 @@ export function RequestPage() {
         mediaType: 'all',
         q: debouncedTitle,
       }),
-    enabled: isAuthenticated && debouncedTitle.length >= 2,
+    enabled: formModalOpen && isAuthenticated && debouncedTitle.length >= 2,
     staleTime: 30_000,
   });
 
@@ -184,7 +175,6 @@ export function RequestPage() {
     return allCommunityItems.filter(
       (item) =>
         item.title.toLowerCase().includes(q) ||
-        item.requester_username.toLowerCase().includes(q) ||
         (item.release_year && item.release_year.includes(q))
     );
   }, [allCommunityItems, boardSearch]);
@@ -251,6 +241,22 @@ export function RequestPage() {
     setError(null);
   };
 
+  const handleOpenRequestModal = () => {
+    if (!isAuthenticated) {
+      openAuthPrompt({
+        mode: 'login',
+        reason: 'Masuk atau daftar akun terlebih dahulu untuk mengajukan request film & serial.',
+        onSuccess: () => {
+          resetForm();
+          setFormModalOpen(true);
+        },
+      });
+      return;
+    }
+    setError(null);
+    setFormModalOpen(true);
+  };
+
   const scrollToRequestCard = (requestId: number) => {
     setHighlightedRequestId(requestId);
     window.setTimeout(() => {
@@ -266,7 +272,7 @@ export function RequestPage() {
     setDropdownOpen(false);
     setError(null);
 
-    // 1. If already available in CMS -> pop up direct watch dialog
+    // 1. If already available in CMS -> close form modal & pop up direct watch dialog
     const existingCms = findMatchingCmsPost(
       item.tmdbId,
       item.mediaType,
@@ -274,11 +280,12 @@ export function RequestPage() {
       item.releaseYear
     );
     if (existingCms) {
+      setFormModalOpen(false);
       setExistingCmsPopup(existingCms);
       return;
     }
 
-    // 2. If already requested by community -> pop up anti-duplicate upvote dialog
+    // 2. If already requested by community -> close form modal & pop up anti-duplicate upvote dialog
     const existingReq = findMatchingCommunityRequest(
       item.tmdbId,
       item.mediaType,
@@ -286,6 +293,7 @@ export function RequestPage() {
       item.releaseYear
     );
     if (existingReq) {
+      setFormModalOpen(false);
       setDuplicateRequestPopup(existingReq);
       return;
     }
@@ -311,7 +319,6 @@ export function RequestPage() {
     const queryKey = ['community-requests', boardSort, isAuthenticated] as const;
     const prevList = queryClient.getQueryData<CommunityRequestItem[]>(queryKey) ?? [];
 
-    // Optimistic vote calculation
     const deltaUp = (nextVote === 1 ? 1 : 0) - (item.user_vote === 1 ? 1 : 0);
     const deltaDown = (nextVote === -1 ? 1 : 0) - (item.user_vote === -1 ? 1 : 0);
 
@@ -383,9 +390,11 @@ export function RequestPage() {
     setError(null);
 
     if (!isAuthenticated) {
+      setFormModalOpen(false);
       openAuthPrompt({
         mode: 'login',
         reason: 'Masuk atau daftar akun terlebih dahulu untuk mengirim request film & serial.',
+        onSuccess: () => setFormModalOpen(true),
       });
       return;
     }
@@ -396,7 +405,6 @@ export function RequestPage() {
       return;
     }
 
-    // Best-match metadata if user typed title without clicking suggestion
     const inferredMatch =
       selectedMedia ??
       suggestions.find((s) => normalizeTitleKey(s.title) === normalizeTitleKey(cleanTitle)) ??
@@ -414,6 +422,7 @@ export function RequestPage() {
       resolvedYear || null
     );
     if (localCmsHit) {
+      setFormModalOpen(false);
       setExistingCmsPopup(localCmsHit);
       return;
     }
@@ -425,6 +434,7 @@ export function RequestPage() {
       resolvedYear || null
     );
     if (localDupHit) {
+      setFormModalOpen(false);
       setDuplicateRequestPopup(localDupHit);
       return;
     }
@@ -444,17 +454,21 @@ export function RequestPage() {
 
       if (!res.ok) {
         if (res.code === 'AUTH_REQUIRED') {
+          setFormModalOpen(false);
           openAuthPrompt({
             mode: 'login',
             reason: 'Silakan masuk kembali untuk melanjutkan pengiriman request.',
+            onSuccess: () => setFormModalOpen(true),
           });
           return;
         }
         if (res.code === 'ALREADY_IN_CMS' && res.existingPost) {
+          setFormModalOpen(false);
           setExistingCmsPopup(res.existingPost);
           return;
         }
         if (res.code === 'DUPLICATE_REQUEST' && res.existingRequest) {
+          setFormModalOpen(false);
           setDuplicateRequestPopup(res.existingRequest);
           await queryClient.invalidateQueries({ queryKey: ['community-requests'] });
           return;
@@ -463,6 +477,7 @@ export function RequestPage() {
         return;
       }
 
+      setFormModalOpen(false);
       resetForm();
       await queryClient.invalidateQueries({ queryKey: ['community-requests'] });
       showToast('Request berhasil dipublikasikan!', 'success');
@@ -476,384 +491,89 @@ export function RequestPage() {
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
-      {/* Page Header */}
-      <div className="mb-8 md:mb-10">
-        <p className="eyebrow">Komunitas &amp; Katalog</p>
-        <h1 className="mt-2.5 text-[2.25rem] leading-[1.04] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
-          Request film &amp; <span className="text-signal">serial</span>
-        </h1>
-        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-          Cari judul film atau serial dari database TMDB, kirim request ke admin, atau berikan
-          Upvote pada request komunitas agar diprioritaskan lebih cepat.
-        </p>
-      </div>
-
-      {/* 1. Request Submission Panel (Login Required) */}
-      <section className="rounded-2xl p-5 glass-panel sm:p-7">
-        {authQuery.isLoading ? (
-          <div className="space-y-3 py-4" aria-hidden="true">
-            <div className="h-5 w-48 skeleton-block rounded" />
-            <div className="h-10 w-full skeleton-block rounded-lg" />
-          </div>
-        ) : !isAuthenticated ? (
-          <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-            <div className="flex items-start gap-3.5">
-              <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-primary/40 bg-primary/15 text-indigo-300">
-                <MessageSquarePlus className="size-5" />
-              </span>
-              <div>
-                <h2 className="text-base font-medium tracking-[-0.02em] text-white sm:text-lg">
-                  Masuk untuk mengirim request baru
-                </h2>
-                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                  Pengiriman request film/serial serta voting komunitas wajib menggunakan akun
-                  LeviStream agar bebas duplikat.
-                </p>
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              onClick={() =>
-                openAuthPrompt({
-                  mode: 'login',
-                  reason:
-                    'Masuk atau daftar akun terlebih dahulu untuk mengirim request film & serial.',
-                })
-              }
-              className="w-full shrink-0 sm:w-auto"
-            >
-              <LogIn className="size-4" />
-              Masuk / Daftar Akun
-            </Button>
-          </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-              <div className="flex items-center gap-2">
-                <MessageSquarePlus className="size-4 text-primary" />
-                <span className="text-sm font-medium text-foreground">Buat Request Baru</span>
-              </div>
-              {sessionUser ? (
-                <Badge variant="accent">
-                  Pemohon: {formatDisplayUsername(sessionUser.username)}
-                </Badge>
-              ) : null}
-            </div>
-
-            {error ? (
-              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
-                {error}
-              </div>
-            ) : null}
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-              {/* Universal Movie + TV TMDB Search Input */}
-              <div ref={searchBoxRef} className="relative md:col-span-8">
-                <label
-                  htmlFor="request-title"
-                  className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
-                >
-                  Judul Film atau Serial TV <span className="text-rose-400">*</span>
-                </label>
-
-                {selectedMedia ? (
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/45 bg-primary/10 p-2.5">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-md bg-elevated">
-                        <PosterImage
-                          src={selectedMedia.posterUrl}
-                          alt={selectedMedia.title}
-                          compact
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-white">
-                          {selectedMedia.title}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <Badge variant="accent">
-                            {selectedMedia.mediaType === 'tv' ? (
-                              <>
-                                <Tv className="size-2.5" /> Serial TV
-                              </>
-                            ) : (
-                              <>
-                                <Film className="size-2.5" /> Film
-                              </>
-                            )}
-                          </Badge>
-                          {selectedMedia.releaseYear ? (
-                            <Badge variant="muted">{selectedMedia.releaseYear}</Badge>
-                          ) : null}
-                          {typeof selectedMedia.rating === 'number' && selectedMedia.rating > 0 ? (
-                            <Badge variant="amber">
-                              <Star className="size-2.5 fill-amber-400 text-amber-400" />
-                              {selectedMedia.rating.toFixed(1)}
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMedia(null);
-                        setTitle('');
-                        setDebouncedTitle('');
-                      }}
-                      aria-label="Ganti judul pilihan"
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-line bg-card px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
-                    >
-                      <X className="size-3.5" />
-                      Ganti
-                    </button>
-                  </div>
-                ) : (
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-500" />
-                    <Input
-                      id="request-title"
-                      value={title}
-                      onFocus={() => setDropdownOpen(true)}
-                      onChange={(e) => {
-                        setTitle(e.target.value);
-                        setDropdownOpen(true);
-                      }}
-                      placeholder="Ketik judul film atau serial (otomatis cari dari TMDB)..."
-                      maxLength={200}
-                      autoComplete="off"
-                      className="pr-9 pl-10"
-                      required
-                    />
-                    {tmdbSuggestQuery.isFetching ? (
-                      <Loader2 className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin text-primary" />
-                    ) : title ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTitle('');
-                          setDebouncedTitle('');
-                        }}
-                        aria-label="Bersihkan judul"
-                        className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-1 text-zinc-400 hover:text-white"
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    ) : null}
-                  </div>
-                )}
-
-                {/* TMDB Live Universal Autocomplete Dropdown */}
-                {!selectedMedia && dropdownOpen && debouncedTitle.length >= 2 ? (
-                  <div className="absolute right-0 left-0 z-40 mt-2 max-h-88 overflow-y-auto rounded-2xl border border-line bg-card p-1.5 shadow-2xl">
-                    {tmdbSuggestQuery.isLoading ? (
-                      <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
-                        <Loader2 className="size-4 animate-spin text-primary" />
-                        <span>Mencari di katalog TMDB...</span>
-                      </div>
-                    ) : suggestions.length === 0 ? (
-                      <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                        Tidak ditemukan di TMDB. Anda tetap dapat mengirim judul manual di atas.
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        <p className="px-2.5 py-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
-                          Pilih dari hasil TMDB (Film &amp; Serial TV)
-                        </p>
-                        {suggestions.map((item) => {
-                          const inCms = findMatchingCmsPost(
-                            item.tmdbId,
-                            item.mediaType,
-                            item.title,
-                            item.releaseYear
-                          );
-                          const inCommunity = !inCms
-                            ? findMatchingCommunityRequest(
-                                item.tmdbId,
-                                item.mediaType,
-                                item.title,
-                                item.releaseYear
-                              )
-                            : null;
-
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => handleSelectSuggestion(item)}
-                              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-elevated"
-                            >
-                              <div className="flex min-w-0 items-center gap-3">
-                                <div className="aspect-[2/3] w-9 shrink-0 overflow-hidden rounded-md bg-elevated">
-                                  <PosterImage src={item.posterUrl} alt={item.title} compact />
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="truncate text-xs font-medium text-white sm:text-sm">
-                                    {item.title}
-                                  </p>
-                                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
-                                    <span className="inline-flex items-center gap-1 text-zinc-300">
-                                      {item.mediaType === 'tv' ? (
-                                        <>
-                                          <Tv className="size-3 text-indigo-300" /> Serial TV
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Film className="size-3 text-indigo-300" /> Film
-                                        </>
-                                      )}
-                                    </span>
-                                    {item.releaseYear ? <span>• {item.releaseYear}</span> : null}
-                                    {typeof item.rating === 'number' && item.rating > 0 ? (
-                                      <span className="inline-flex items-center gap-0.5 text-amber-300">
-                                        • <Star className="size-2.5 fill-amber-400 text-amber-400" />
-                                        {item.rating.toFixed(1)}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                {inCms ? (
-                                  <Badge variant="emerald">Tersedia • Tonton</Badge>
-                                ) : inCommunity ? (
-                                  <Badge variant="accent">Sudah Direquest</Badge>
-                                ) : (
-                                  <Badge variant="muted">Pilih</Badge>
-                                )}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Release Year Dropdown (No typing required) */}
-              <div className="md:col-span-4">
-                <label
-                  htmlFor="request-year"
-                  className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
-                >
-                  Tahun Rilis
-                </label>
-                <div className="relative">
-                  <Calendar className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-500" />
-                  <select
-                    id="request-year"
-                    value={releaseYear}
-                    onChange={(e) => setReleaseYear(e.target.value)}
-                    className="flex h-10 w-full cursor-pointer rounded-lg border border-line bg-card pr-8 pl-10 text-sm text-foreground transition-colors hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
-                  >
-                    <option value="" className="bg-card text-zinc-300">
-                      Pilih Tahun (Opsional)
-                    </option>
-                    {RELEASE_YEAR_OPTIONS.map((yr) => (
-                      <option key={yr} value={yr} className="bg-card text-foreground">
-                        {yr}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="request-notes"
-                className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
-              >
-                Catatan Tambahan (Opsional)
-              </label>
-              <textarea
-                id="request-notes"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Misal: butuh subtitle Indonesia, season tertentu, atau resolusi BluRay..."
-                maxLength={1000}
-                className="w-full rounded-lg border border-line bg-card px-3.5 py-2.5 text-sm text-foreground transition-colors placeholder:text-zinc-500 hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
-              />
-            </div>
-
-            <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:items-center sm:justify-between">
-              <p className="font-mono text-[10px] tracking-wide text-zinc-500">
-                Anti-duplikat aktif • Notifikasi otomatis ke Telegram admin &amp; papan komunitas.
-              </p>
-              <Button type="submit" disabled={submitting} className="w-full sm:w-auto">
-                <Send className="size-4" />
-                {submitting ? 'Memproses...' : 'Kirim Request'}
-              </Button>
-            </div>
-          </form>
-        )}
-      </section>
-
-      {/* 2. Community Request Board (Pratinjau Komunitas + Upvote / Downvote) */}
-      <section className="mt-10 md:mt-12">
-        <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-xl font-medium tracking-[-0.035em] text-foreground sm:text-2xl">
-              Daftar Request Komunitas
-            </h2>
+      {/* Compact Top Header + Primary "Buat Request" Modal Trigger */}
+      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end md:mb-8">
+        <div>
+          <p className="eyebrow">Komunitas &amp; Katalog</p>
+          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+            <h1 className="text-[2rem] leading-[1.05] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
+              Request film &amp; <span className="text-signal">serial</span>
+            </h1>
             <Badge variant="accent">{allCommunityItems.length} Judul</Badge>
           </div>
+          <p className="mt-2 max-w-xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
+            Pantau daftar request komunitas, berikan Upvote agar judul lebih cepat diprioritaskan,
+            atau ajukan request baru.
+          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[190px] flex-1 sm:w-52 sm:flex-initial">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-500" />
-              <input
-                type="text"
-                value={boardSearch}
-                onChange={(e) => setBoardSearch(e.target.value)}
-                placeholder="Filter daftar request..."
-                className="h-9 w-full rounded-full border border-line bg-card pr-3 pl-8 text-xs text-foreground placeholder:text-zinc-500 focus:border-primary focus:outline-none"
-              />
-            </div>
+        <Button type="button" onClick={handleOpenRequestModal} className="w-full shrink-0 sm:w-auto">
+          <Plus className="size-4" />
+          Buat Request
+        </Button>
+      </div>
 
-            <div
-              role="group"
-              aria-label="Urutkan request komunitas"
-              className="inline-flex items-center gap-1 rounded-full border border-line bg-card p-1"
+      {/* Community Request Board (Top-most primary content) */}
+      <section>
+        <div className="mb-4 flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
+          <div className="relative flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 size-3.5 -translate-y-1/2 text-zinc-500" />
+            <input
+              type="text"
+              value={boardSearch}
+              onChange={(e) => setBoardSearch(e.target.value)}
+              placeholder="Cari di daftar request..."
+              className="h-9 w-full rounded-full border border-line bg-card pr-8 pl-9 text-xs text-foreground placeholder:text-zinc-500 focus:border-primary focus:outline-none"
+            />
+            {boardSearch ? (
+              <button
+                type="button"
+                onClick={() => setBoardSearch('')}
+                aria-label="Bersihkan pencarian"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-zinc-400 hover:text-white"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Urutkan request komunitas"
+            className="inline-flex w-fit items-center gap-1 rounded-full border border-line bg-card p-1"
+          >
+            <button
+              type="button"
+              onClick={() => setBoardSort('popular')}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                boardSort === 'popular'
+                  ? 'bg-foreground text-background'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
             >
-              <button
-                type="button"
-                onClick={() => setBoardSort('popular')}
-                className={cn(
-                  'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
-                  boardSort === 'popular'
-                    ? 'bg-foreground text-background'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                <Flame className="size-3" />
-                Terpopuler
-              </button>
-              <button
-                type="button"
-                onClick={() => setBoardSort('newest')}
-                className={cn(
-                  'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
-                  boardSort === 'newest'
-                    ? 'bg-foreground text-background'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                <Clock className="size-3" />
-                Terbaru
-              </button>
-            </div>
+              <Flame className="size-3" />
+              Terpopuler
+            </button>
+            <button
+              type="button"
+              onClick={() => setBoardSort('newest')}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                boardSort === 'newest'
+                  ? 'bg-foreground text-background'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Clock className="size-3" />
+              Terbaru
+            </button>
           </div>
         </div>
 
         {communityQuery.isLoading ? (
           <div className="space-y-3" aria-hidden="true">
-            {Array.from({ length: 4 }).map((_, idx) => (
+            {Array.from({ length: 5 }).map((_, idx) => (
               <div
                 key={idx}
                 className="flex items-center gap-4 rounded-2xl border border-line bg-card p-4"
@@ -868,16 +588,24 @@ export function RequestPage() {
             ))}
           </div>
         ) : filteredCommunityItems.length === 0 ? (
-          <div className="rounded-2xl border border-line bg-card p-10 text-center">
-            <Sparkles className="mx-auto mb-2.5 size-8 text-indigo-400" />
-            <p className="text-sm font-medium text-white">
+          <div className="rounded-2xl border border-line bg-card p-10 text-center sm:p-12">
+            <Sparkles className="mx-auto mb-3 size-8 text-indigo-400" />
+            <p className="text-sm font-medium text-white sm:text-base">
               {boardSearch.trim()
                 ? `Tidak ada request yang cocok dengan "${boardSearch.trim()}"`
-                : 'Belum ada request dari komunitas'}
+                : 'Belum ada request di daftar komunitas'}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Jadilah yang pertama mengajukan judul film atau serial favoritmu di atas!
+            <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted-foreground sm:text-sm">
+              {boardSearch.trim()
+                ? 'Coba kata kunci lain atau ajukan judul tersebut lewat tombol Buat Request.'
+                : 'Ajukan film atau serial favoritmu agar dapat dipantau dan di-upvote oleh komunitas.'}
             </p>
+            <div className="mt-5 flex justify-center">
+              <Button type="button" size="sm" onClick={handleOpenRequestModal}>
+                <MessageSquarePlus className="size-4" />
+                Buat Request Baru
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="space-y-3">
@@ -909,9 +637,9 @@ export function RequestPage() {
 
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="truncate text-sm font-medium text-white sm:text-base">
+                        <h2 className="truncate text-sm font-medium text-white sm:text-base">
                           {req.title}
-                        </h3>
+                        </h2>
                         {req.release_year ? (
                           <span className="font-mono text-xs text-zinc-400">
                             ({req.release_year})
@@ -958,19 +686,20 @@ export function RequestPage() {
                       ) : null}
 
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                        <span>Oleh {formatDisplayUsername(req.requester_username)}</span>
-                        <span>•</span>
                         <span>{formatRelativeDate(req.created_at)}</span>
                         {canDelete ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteRequest(req)}
-                            aria-label={`Hapus request ${req.title}`}
-                            className="inline-flex cursor-pointer items-center gap-1 text-zinc-500 transition-colors hover:text-rose-400"
-                          >
-                            <Trash2 className="size-3" />
-                            Hapus
-                          </button>
+                          <>
+                            <span>•</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteRequest(req)}
+                              aria-label={`Hapus request ${req.title}`}
+                              className="inline-flex cursor-pointer items-center gap-1 text-zinc-500 transition-colors hover:text-rose-400"
+                            >
+                              <Trash2 className="size-3" />
+                              Hapus
+                            </button>
+                          </>
                         ) : null}
                       </div>
                     </div>
@@ -1030,7 +759,288 @@ export function RequestPage() {
         )}
       </section>
 
-      {/* Popup Dialog 1: Requested Title Already Exists in CMS -> Direct Watch CTA */}
+      {/* Popup Modal: Request Creation Form (Universal TMDB Search + Year Dropdown, No Requester Label) */}
+      <Dialog
+        open={formModalOpen}
+        onOpenChange={(open) => {
+          setFormModalOpen(open);
+          if (!open) {
+            setDropdownOpen(false);
+            setError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <MessageSquarePlus className="size-4 text-primary" />
+              Buat Request Film / Serial
+            </DialogTitle>
+            <DialogDescription>
+              Cari judul secara universal dari TMDB agar poster, tipe konten, dan tahun rilis terisi
+              otomatis.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {error ? (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
+                {error}
+              </div>
+            ) : null}
+
+            {/* Universal Movie + TV TMDB Search Input */}
+            <div>
+              <label
+                htmlFor="request-title"
+                className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
+              >
+                Judul Film atau Serial TV <span className="text-rose-400">*</span>
+              </label>
+
+              {selectedMedia ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/45 bg-primary/10 p-2.5">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-md bg-elevated">
+                      <PosterImage
+                        src={selectedMedia.posterUrl}
+                        alt={selectedMedia.title}
+                        compact
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-white">
+                        {selectedMedia.title}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <Badge variant="accent">
+                          {selectedMedia.mediaType === 'tv' ? (
+                            <>
+                              <Tv className="size-2.5" /> Serial TV
+                            </>
+                          ) : (
+                            <>
+                              <Film className="size-2.5" /> Film
+                            </>
+                          )}
+                        </Badge>
+                        {selectedMedia.releaseYear ? (
+                          <Badge variant="muted">{selectedMedia.releaseYear}</Badge>
+                        ) : null}
+                        {typeof selectedMedia.rating === 'number' && selectedMedia.rating > 0 ? (
+                          <Badge variant="amber">
+                            <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                            {selectedMedia.rating.toFixed(1)}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMedia(null);
+                      setTitle('');
+                      setDebouncedTitle('');
+                    }}
+                    aria-label="Ganti judul pilihan"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-line bg-card px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                  >
+                    <X className="size-3.5" />
+                    Ganti
+                  </button>
+                </div>
+              ) : (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-500" />
+                  <Input
+                    id="request-title"
+                    value={title}
+                    onFocus={() => setDropdownOpen(true)}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      setDropdownOpen(true);
+                    }}
+                    placeholder="Ketik judul film atau serial (otomatis cari dari TMDB)..."
+                    maxLength={200}
+                    autoComplete="off"
+                    autoFocus
+                    className="pr-9 pl-10"
+                    required
+                  />
+                  {tmdbSuggestQuery.isFetching ? (
+                    <Loader2 className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin text-primary" />
+                  ) : title ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTitle('');
+                        setDebouncedTitle('');
+                      }}
+                      aria-label="Bersihkan judul"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-1 text-zinc-400 hover:text-white"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+              )}
+
+              {/* Inline Modal-Safe TMDB Universal Autocomplete Results */}
+              {!selectedMedia && dropdownOpen && debouncedTitle.length >= 2 ? (
+                <div className="mt-2 max-h-60 overflow-y-auto rounded-xl border border-line bg-elevated/80 p-1.5">
+                  {tmdbSuggestQuery.isLoading ? (
+                    <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
+                      <Loader2 className="size-4 animate-spin text-primary" />
+                      <span>Mencari di katalog TMDB...</span>
+                    </div>
+                  ) : suggestions.length === 0 ? (
+                    <div className="px-3 py-3.5 text-center text-xs text-muted-foreground">
+                      Tidak ditemukan di TMDB. Anda tetap dapat mengirim judul manual di atas.
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className="px-2 py-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+                        Hasil Pencarian TMDB
+                      </p>
+                      {suggestions.map((item) => {
+                        const inCms = findMatchingCmsPost(
+                          item.tmdbId,
+                          item.mediaType,
+                          item.title,
+                          item.releaseYear
+                        );
+                        const inCommunity = !inCms
+                          ? findMatchingCommunityRequest(
+                              item.tmdbId,
+                              item.mediaType,
+                              item.title,
+                              item.releaseYear
+                            )
+                          : null;
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectSuggestion(item)}
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-card"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <div className="aspect-[2/3] w-8 shrink-0 overflow-hidden rounded bg-card">
+                                <PosterImage src={item.posterUrl} alt={item.title} compact />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-medium text-white sm:text-sm">
+                                  {item.title}
+                                </p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                                  <span className="inline-flex items-center gap-1 text-zinc-300">
+                                    {item.mediaType === 'tv' ? (
+                                      <>
+                                        <Tv className="size-3 text-indigo-300" /> Serial TV
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Film className="size-3 text-indigo-300" /> Film
+                                      </>
+                                    )}
+                                  </span>
+                                  {item.releaseYear ? <span>• {item.releaseYear}</span> : null}
+                                  {typeof item.rating === 'number' && item.rating > 0 ? (
+                                    <span className="inline-flex items-center gap-0.5 text-amber-300">
+                                      • <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                                      {item.rating.toFixed(1)}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="shrink-0">
+                              {inCms ? (
+                                <Badge variant="emerald">Tersedia</Badge>
+                              ) : inCommunity ? (
+                                <Badge variant="accent">Sudah Ada</Badge>
+                              ) : (
+                                <Badge variant="muted">Pilih</Badge>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Release Year Dropdown */}
+            <div>
+              <label
+                htmlFor="request-year"
+                className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
+              >
+                Tahun Rilis
+              </label>
+              <div className="relative">
+                <Calendar className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-500" />
+                <select
+                  id="request-year"
+                  value={releaseYear}
+                  onChange={(e) => setReleaseYear(e.target.value)}
+                  className="flex h-10 w-full cursor-pointer rounded-lg border border-line bg-card pr-8 pl-10 text-sm text-foreground transition-colors hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
+                >
+                  <option value="" className="bg-card text-zinc-300">
+                    Pilih Tahun Rilis (Opsional)
+                  </option>
+                  {RELEASE_YEAR_OPTIONS.map((yr) => (
+                    <option key={yr} value={yr} className="bg-card text-foreground">
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Optional Notes */}
+            <div>
+              <label
+                htmlFor="request-notes"
+                className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
+              >
+                Catatan Tambahan (Opsional)
+              </label>
+              <textarea
+                id="request-notes"
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Misal: butuh subtitle Indonesia, season tertentu, atau resolusi BluRay..."
+                maxLength={1000}
+                className="w-full rounded-lg border border-line bg-card px-3.5 py-2.5 text-sm text-foreground transition-colors placeholder:text-zinc-500 hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:items-center sm:justify-end">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setFormModalOpen(false)}
+              >
+                Batal
+              </Button>
+              <Button type="submit" disabled={submitting}>
+                <Send className="size-4" />
+                {submitting ? 'Memproses...' : 'Kirim Request'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Popup Dialog: Requested Title Already Exists in CMS -> Direct Watch CTA */}
       <Dialog
         open={Boolean(existingCmsPopup)}
         onOpenChange={(open) => {
@@ -1106,7 +1116,7 @@ export function RequestPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Popup Dialog 2: Anti-Duplicate Prompt -> Direct Upvote Instead */}
+      {/* Popup Dialog: Anti-Duplicate Prompt -> Direct Upvote Instead */}
       <Dialog
         open={Boolean(duplicateRequestPopup)}
         onOpenChange={(open) => {
@@ -1122,8 +1132,8 @@ export function RequestPage() {
                 </div>
                 <DialogTitle>Judul Sudah Ada di Daftar Request</DialogTitle>
                 <DialogDescription>
-                  Judul ini sudah pernah dibuat oleh anggota komunitas lain. Berikan Upvote sebagai
-                  gantinya agar lebih cepat diprioritaskan admin!
+                  Judul ini sudah pernah diajukan sebelumnya. Berikan Upvote sebagai gantinya agar
+                  lebih cepat diprioritaskan admin!
                 </DialogDescription>
               </DialogHeader>
 
@@ -1140,8 +1150,10 @@ export function RequestPage() {
                     {duplicateRequestPopup.title}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Oleh {formatDisplayUsername(duplicateRequestPopup.requester_username)} •{' '}
-                    {duplicateRequestPopup.upvotes} Upvote
+                    {duplicateRequestPopup.release_year
+                      ? `${duplicateRequestPopup.release_year} • `
+                      : ''}
+                    {duplicateRequestPopup.upvotes} Upvote saat ini
                   </p>
                 </div>
               </div>
