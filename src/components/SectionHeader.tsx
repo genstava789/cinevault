@@ -1,3 +1,4 @@
+import { ArrowUpRight } from 'lucide-react';
 import type * as React from 'react';
 import { Link } from 'react-router';
 import { cn } from '@/lib/utils';
@@ -13,29 +14,24 @@ interface SectionHeaderProps {
 export function SectionHeader({
   title,
   actionHref,
-  actionLabel = 'Lihat Semua →',
+  actionLabel = 'Lihat Semua',
   rightSlot,
   className,
 }: SectionHeaderProps) {
   return (
-    <div className={cn('mb-3.5 flex items-center justify-between gap-3', className)}>
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span
-          aria-hidden="true"
-          className="h-5 w-1 shrink-0 rounded-full bg-linear-to-b from-indigo-400 to-violet-600 shadow-sm shadow-indigo-500/40"
-        />
-        <h2 className="truncate bg-linear-to-r from-white via-white to-neutral-400 bg-clip-text text-lg font-bold tracking-tight text-transparent md:text-xl">
-          {title}
-        </h2>
-      </div>
+    <div className={cn('mb-4 flex items-center justify-between gap-3 md:mb-5', className)}>
+      <h2 className="min-w-0 truncate text-xl font-medium tracking-[-0.04em] text-foreground md:text-2xl">
+        {title}
+      </h2>
 
       <div className="flex shrink-0 items-center gap-2.5">
         {actionHref ? (
           <Link
             to={actionHref}
-            className="text-xs font-medium text-indigo-300 transition-colors hover:text-indigo-200 sm:text-sm"
+            className="inline-flex items-center gap-1 font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase transition-colors hover:text-primary sm:text-[11px]"
           >
             {actionLabel}
+            <ArrowUpRight className="size-3" />
           </Link>
         ) : null}
         {rightSlot}

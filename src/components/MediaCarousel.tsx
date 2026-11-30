@@ -39,7 +39,7 @@ export function MediaCarousel({
           type="button"
           variant="outline"
           size="icon"
-          className="size-8 rounded-full border-white/12 bg-[#12131a] text-zinc-200 hover:bg-white/10"
+          className="size-9 rounded-full border-line bg-transparent text-zinc-200 hover:border-white/25 hover:bg-white/8"
           onClick={() => scrollByAmount(-1)}
           aria-label={`Geser ${title} ke kiri`}
         >
@@ -49,7 +49,7 @@ export function MediaCarousel({
           type="button"
           variant="outline"
           size="icon"
-          className="size-8 rounded-full border-white/12 bg-[#12131a] text-zinc-200 hover:bg-white/10"
+          className="size-9 rounded-full border-line bg-transparent text-zinc-200 hover:border-white/25 hover:bg-white/8"
           onClick={() => scrollByAmount(1)}
           aria-label={`Geser ${title} ke kanan`}
         >
@@ -64,25 +64,28 @@ export function MediaCarousel({
       <SectionHeader title={title} actionHref={viewAllTo} rightSlot={rightSlot} />
 
       {loading ? (
-        <div className="flex gap-3 overflow-hidden">
+        <div className="flex gap-3 overflow-hidden md:gap-4">
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="aspect-[2/3] w-36 shrink-0 animate-pulse rounded-xl bg-white/6 sm:w-42 md:w-46"
+              className="aspect-[2/3] w-36 shrink-0 animate-pulse rounded-xl bg-elevated sm:w-42 md:w-48 md:rounded-lg lg:w-52 xl:w-56 2xl:w-60"
             />
           ))}
         </div>
       ) : cappedItems.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-[#12131a] p-6 text-center text-sm text-zinc-400">
+        <div className="rounded-xl border border-line bg-card p-6 text-center text-sm text-muted-foreground">
           Belum ada konten untuk kategori ini.
         </div>
       ) : (
         <div
           ref={scrollerRef}
-          className="scrollbar-none flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth pb-1"
+          className="scrollbar-none flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth pb-1 md:gap-4"
         >
           {cappedItems.map((item) => (
-            <div key={item.id} className="w-36 shrink-0 snap-start contain-content sm:w-42 md:w-46">
+            <div
+              key={item.id}
+              className="w-36 shrink-0 snap-start contain-content sm:w-42 md:w-48 lg:w-52 xl:w-56 2xl:w-60"
+            >
               <MovieCard item={item} />
             </div>
           ))}

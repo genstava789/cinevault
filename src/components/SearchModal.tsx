@@ -185,12 +185,12 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className="fixed inset-0 z-50 flex flex-col bg-[#0d0e12] text-zinc-100 focus:outline-none"
+          className="fixed inset-0 z-50 flex flex-col bg-card text-zinc-100 focus:outline-none"
         >
           <DialogPrimitive.Title className="sr-only">Pencarian LeviStream</DialogPrimitive.Title>
 
           {/* Top Search Bar */}
-          <div className="border-b border-white/10 bg-[#0d0e12]">
+          <div className="border-b border-line bg-card">
             <div className="mx-auto max-w-4xl px-3 py-3 sm:px-6">
               <form onSubmit={handleOpenFullResults} className="flex items-center gap-2 sm:gap-3">
                 <button
@@ -272,7 +272,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                         'cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors',
                         filterType === opt.key
                           ? 'border-indigo-400/50 bg-indigo-500/25 text-indigo-200'
-                          : 'border-white/10 bg-white/4 text-zinc-400 hover:text-white'
+                          : 'border-line bg-white/4 text-zinc-400 hover:text-white'
                       )}
                     >
                       {opt.label}
@@ -306,7 +306,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                     </div>
 
                     {history.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/8 bg-white/3 py-7 text-center">
+                      <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-white/3 py-7 text-center">
                         <Clock className="size-7 text-zinc-600" />
                         <p className="text-sm font-medium text-zinc-300">
                           Belum ada riwayat pencarian
@@ -320,7 +320,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                         {history.map((term) => (
                           <div
                             key={term}
-                            className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/5 py-1 pr-1.5 pl-3 text-xs text-zinc-200"
+                            className="inline-flex items-center gap-1 rounded-full border border-line bg-white/5 py-1 pr-1.5 pl-3 text-xs text-zinc-200"
                           >
                             <button
                               type="button"
@@ -361,7 +361,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                           key={item.id}
                           type="button"
                           onClick={() => handleSelectResult(item)}
-                          className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-white/8 bg-white/3 p-2.5 text-left transition-colors hover:border-white/15 hover:bg-white/7"
+                          className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-white/3 p-2.5 text-left transition-colors hover:border-white/15 hover:bg-white/7"
                         >
                           <div className="h-15 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
                             <PosterImage src={item.posterUrl} alt={item.title} compact />
@@ -421,7 +421,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       key={item.id}
                       type="button"
                       onClick={() => handleSelectResult(item)}
-                      className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-white/8 bg-white/3 p-2.5 text-left transition-colors hover:border-white/15 hover:bg-white/7"
+                      className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-white/3 p-2.5 text-left transition-colors hover:border-white/15 hover:bg-white/7"
                     >
                       <div className="h-15 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
                         <PosterImage src={item.posterUrl} alt={item.title} compact />
@@ -457,7 +457,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
 
           {/* Bottom Bar (Result Count & Full Search CTA when typing) */}
           {debouncedQuery && results.length > 0 ? (
-            <div className="border-t border-white/10 bg-[#0d0e12]">
+            <div className="border-t border-line bg-card">
               <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3 sm:px-6">
                 <span className="text-xs font-medium text-zinc-400">{results.length} judul</span>
                 <Button

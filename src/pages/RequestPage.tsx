@@ -83,8 +83,7 @@ export function RequestPage() {
         media_type: mediaType,
         release_year: releaseYear.trim(),
         requester_name:
-          requesterName.trim() ||
-          (sessionUser ? formatDisplayUsername(sessionUser.username) : ''),
+          requesterName.trim() || (sessionUser ? formatDisplayUsername(sessionUser.username) : ''),
         notes: notes.trim(),
       });
 
@@ -106,29 +105,32 @@ export function RequestPage() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-20 pb-16 sm:px-6 lg:px-8">
-      <div className="mb-6">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            <MessageSquarePlus className="size-6 text-indigo-400" />
-            Request Film &amp; Serial
-          </h1>
+    <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
+      <div className="mb-8 md:mb-10">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex size-9 items-center justify-center rounded-xl border border-primary/40 bg-primary/15 text-indigo-300">
+            <MessageSquarePlus className="size-[18px]" />
+          </span>
           <Badge variant="accent">Telegram Bot</Badge>
         </div>
-        <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+        <h1 className="mt-5 text-[2.25rem] leading-[1.04] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
+          Request film &amp; <span className="text-signal">serial</span>
+        </h1>
+        <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
           Belum menemukan film atau serial di katalog CMS? Isi form di bawah ini untuk mengirim
           request langsung ke admin.
         </p>
       </div>
-
-      <div className="rounded-3xl p-5 glass-panel sm:p-7">
+      <div className="rounded-2xl p-5 glass-panel sm:p-8">
         {successMessage ? (
           <div className="space-y-4 py-4 text-center">
             <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-emerald-500/15 ring-1 ring-emerald-400/35">
               <CheckCircle2 className="size-6 text-emerald-300" />
             </div>
             <div className="space-y-1">
-              <h2 className="text-lg font-semibold text-white">Request Terkirim!</h2>
+              <h2 className="text-xl font-medium tracking-[-0.03em] text-white">
+                Request Terkirim!
+              </h2>
               <p className="text-sm text-zinc-300">{successMessage}</p>
             </div>
             <div className="flex flex-wrap justify-center gap-2 pt-2">
@@ -151,7 +153,9 @@ export function RequestPage() {
 
             {/* Media Type Toggle */}
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-300">Tipe Konten</label>
+              <label className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase">
+                Tipe Konten
+              </label>
               <div className="inline-flex w-full items-center gap-1 rounded-full p-1 glass-pill sm:w-auto">
                 <button
                   type="button"
@@ -159,7 +163,7 @@ export function RequestPage() {
                   className={cn(
                     'flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition-colors sm:flex-initial sm:text-sm',
                     mediaType === 'movie'
-                      ? 'bg-indigo-500 text-white shadow-sm'
+                      ? 'bg-foreground text-background'
                       : 'text-zinc-400 hover:text-white'
                   )}
                 >
@@ -172,7 +176,7 @@ export function RequestPage() {
                   className={cn(
                     'flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition-colors sm:flex-initial sm:text-sm',
                     mediaType === 'tv'
-                      ? 'bg-indigo-500 text-white shadow-sm'
+                      ? 'bg-foreground text-background'
                       : 'text-zinc-400 hover:text-white'
                   )}
                 >
@@ -184,8 +188,12 @@ export function RequestPage() {
 
             {/* Title Input */}
             <div>
-              <label htmlFor="request-title" className="mb-1.5 block text-xs font-medium text-zinc-300">
-                Judul {mediaType === 'tv' ? 'Serial TV' : 'Film'} <span className="text-rose-400">*</span>
+              <label
+                htmlFor="request-title"
+                className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
+              >
+                Judul {mediaType === 'tv' ? 'Serial TV' : 'Film'}{' '}
+                <span className="text-rose-400">*</span>
               </label>
               <Input
                 id="request-title"
@@ -213,7 +221,7 @@ export function RequestPage() {
                     <Link
                       key={post.id}
                       to={`/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-xs text-zinc-200 transition-colors hover:border-indigo-400/40 hover:text-white"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-line bg-black/25 px-3 py-2 text-xs text-zinc-200 transition-colors hover:border-indigo-400/40 hover:text-white"
                     >
                       <span className="truncate font-medium">
                         {post.title}
@@ -232,7 +240,7 @@ export function RequestPage() {
               <div>
                 <label
                   htmlFor="request-year"
-                  className="mb-1.5 block text-xs font-medium text-zinc-300"
+                  className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
                 >
                   Tahun Rilis (Opsional)
                 </label>
@@ -249,7 +257,7 @@ export function RequestPage() {
               <div>
                 <label
                   htmlFor="request-name"
-                  className="mb-1.5 block text-xs font-medium text-zinc-300"
+                  className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
                 >
                   Nama / Username (Opsional)
                 </label>
@@ -258,9 +266,7 @@ export function RequestPage() {
                   value={requesterName}
                   onChange={(e) => setRequesterName(e.target.value)}
                   placeholder={
-                    sessionUser
-                      ? formatDisplayUsername(sessionUser.username)
-                      : 'Nama Anda...'
+                    sessionUser ? formatDisplayUsername(sessionUser.username) : 'Nama Anda...'
                   }
                   maxLength={80}
                 />
@@ -268,7 +274,10 @@ export function RequestPage() {
             </div>
 
             <div>
-              <label htmlFor="request-notes" className="mb-1.5 block text-xs font-medium text-zinc-300">
+              <label
+                htmlFor="request-notes"
+                className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
+              >
                 Catatan Tambahan / Link TMDB (Opsional)
               </label>
               <textarea
@@ -278,12 +287,12 @@ export function RequestPage() {
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Misal: butuh subtitle Indonesia, season/episode tertentu, atau sertakan link TMDB..."
                 maxLength={1000}
-                className="w-full rounded-xl border border-white/12 bg-white/5 px-3.5 py-2.5 text-sm text-zinc-100 transition-colors placeholder:text-zinc-500 focus:border-indigo-400/60 focus:bg-white/8 focus:outline-none"
+                className="w-full rounded-lg border border-line bg-card px-3.5 py-2.5 text-sm text-foreground transition-colors placeholder:text-zinc-500 hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
               />
             </div>
 
             <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-[11px] text-zinc-500">
+              <p className="font-mono text-[10px] tracking-wide text-zinc-500">
                 Request dikirim otomatis melalui Telegram Bot ke admin.
               </p>
               <Button type="submit" disabled={submitting} className="w-full sm:w-auto">

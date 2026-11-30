@@ -317,13 +317,7 @@ interface AuthModalProps {
   onSuccess?: (user?: AuthUser) => void;
 }
 
-export function AuthModal({
-  open,
-  onOpenChange,
-  mode,
-  onModeChange,
-  onSuccess,
-}: AuthModalProps) {
+export function AuthModal({ open, onOpenChange, mode, onModeChange, onSuccess }: AuthModalProps) {
   const [internalMode, setInternalMode] = useState<AuthModalMode>('login');
   const activeMode = mode ?? internalMode;
   const handleModeChange = onModeChange ?? setInternalMode;

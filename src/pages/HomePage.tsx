@@ -101,7 +101,7 @@ export function HomePage() {
     <div
       role="group"
       aria-label="Filter tipe Trending"
-      className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#12131a] p-0.5"
+      className="inline-flex items-center gap-1 rounded-full border border-line bg-card p-0.5"
     >
       {(
         [
@@ -115,10 +115,10 @@ export function HomePage() {
           type="button"
           onClick={() => setTrendingFilter(opt.key)}
           className={cn(
-            'cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+            'cursor-pointer rounded-full px-3 py-1 text-[11px] font-medium transition-colors',
             effectiveFilter === opt.key
-              ? 'bg-indigo-500 text-white'
-              : 'text-zinc-400 hover:text-zinc-200'
+              ? 'bg-foreground text-background'
+              : 'text-muted-foreground hover:text-foreground'
           )}
         >
           {opt.label}
@@ -128,11 +128,11 @@ export function HomePage() {
   ) : null;
 
   return (
-    <main className="flex-1 pb-10">
+    <main className="flex-1 pb-10 md:pb-16">
       {/* 1. Featured Hero Banner */}
       <HeroBanner recentItems={featuredCards} trendingItems={tmdbTrendingItems} />
 
-      <div className="mx-auto mt-8 max-w-7xl space-y-10 px-4 sm:px-6 lg:px-8">
+      <div className="mt-8 space-y-10 px-4 sm:px-6 md:mt-2 md:space-y-12 md:px-14 lg:px-16">
         {/* 2. Trending Hari Ini */}
         <MediaCarousel
           title="Trending Hari Ini"

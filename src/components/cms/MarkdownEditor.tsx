@@ -57,8 +57,8 @@ export function MarkdownEditor({ value, onChange }: MarkdownEditorProps) {
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/12 bg-white/4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/4 px-3 py-2">
+    <div className="overflow-hidden rounded-xl border border-line bg-white/4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-white/4 px-3 py-2">
         <div className="flex flex-wrap items-center gap-1">
           {TOOLBAR_ACTIONS.map((action) => {
             const Icon = action.icon;

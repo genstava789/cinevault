@@ -20,7 +20,7 @@ function isSafeUrl(url: string | undefined): string | undefined {
 
 export function MarkdownRenderer({ content }: MarkdownRendererProps) {
   return (
-    <div className="prose max-w-none prose-zinc prose-invert prose-headings:font-semibold prose-headings:tracking-tight prose-a:text-indigo-400 prose-strong:text-white prose-code:rounded prose-code:bg-white/10 prose-code:px-1.5 prose-code:py-0.5 prose-code:font-mono prose-pre:border prose-pre:border-white/10 prose-pre:bg-[#0b0e16]">
+    <div className="prose max-w-none prose-zinc prose-invert prose-headings:font-semibold prose-headings:tracking-tight prose-a:text-indigo-400 prose-strong:text-white prose-code:rounded prose-code:bg-white/10 prose-code:px-1.5 prose-code:py-0.5 prose-code:font-mono prose-pre:border prose-pre:border-line prose-pre:bg-card">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         urlTransform={(url) => isSafeUrl(url) ?? ''}

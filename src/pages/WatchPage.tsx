@@ -163,17 +163,14 @@ export function WatchPage() {
 
   const isBookmarked = useMemo(
     () =>
-      (bookmarksQuery.data ?? []).some(
-        (b) => b.media_type === mediaType && b.tmdb_id === tmdbId
-      ),
+      (bookmarksQuery.data ?? []).some((b) => b.media_type === mediaType && b.tmdb_id === tmdbId),
     [bookmarksQuery.data, mediaType, tmdbId]
   );
 
   const savedHistoryItem = useMemo(
     () =>
-      (historyQuery.data ?? []).find(
-        (h) => h.media_type === mediaType && h.tmdb_id === tmdbId
-      ) ?? null,
+      (historyQuery.data ?? []).find((h) => h.media_type === mediaType && h.tmdb_id === tmdbId) ??
+      null,
     [historyQuery.data, mediaType, tmdbId]
   );
 
@@ -234,7 +231,8 @@ export function WatchPage() {
       ? selectedSeason
       : Number.isInteger(seasonParam) && availableSeasons.includes(seasonParam)
         ? seasonParam
-        : savedHistoryItem?.season_number && availableSeasons.includes(savedHistoryItem.season_number)
+        : savedHistoryItem?.season_number &&
+            availableSeasons.includes(savedHistoryItem.season_number)
           ? savedHistoryItem.season_number
           : (availableSeasons[0] ?? 1);
 
@@ -352,11 +350,7 @@ export function WatchPage() {
       : (detail?.runtimeMinutes ?? null);
   const schemaTitle = displayYear ? `${displayTitle} (${displayYear})` : displayTitle;
   const schemaThumbnail = toHighResThumbnailUrl(displayBackdrop || displayPoster);
-  const schemaUploadDate = toIsoUploadDate(
-    cmsPost?.published_at,
-    detail?.releaseDate,
-    displayYear
-  );
+  const schemaUploadDate = toIsoUploadDate(cmsPost?.published_at, detail?.releaseDate, displayYear);
   const schemaDuration = formatIsoDuration(activeRuntimeMinutes);
   const videoSourceWorkerUrl = appConfigQuery.data?.video_source_worker_url;
   const resolvedSlug = cmsPost?.slug || postSlug || null;
@@ -485,10 +479,7 @@ export function WatchPage() {
     const schemaPayload = {
       '@context': 'https://schema.org',
       '@type': 'VideoObject',
-      suportplataform: [
-        'https://schema.org/IOSPlatform',
-        'https://schema.org/AndroidPlatform',
-      ],
+      suportplataform: ['https://schema.org/IOSPlatform', 'https://schema.org/AndroidPlatform'],
       name: schemaTitle,
       uploadDate: schemaUploadDate ?? new Date().toISOString(),
       duration: schemaDuration,
@@ -540,11 +531,11 @@ export function WatchPage() {
             alt=""
             className="size-full object-cover object-center blur-xs"
           />
-          <div className="absolute inset-0 bg-linear-to-b from-[#06070b]/40 via-[#06070b]/85 to-[#06070b]" />
+          <div className="absolute inset-0 bg-linear-to-b from-background/40 via-background/85 to-background" />
         </div>
       ) : null}
 
-      <div className="relative z-10 mx-auto max-w-7xl px-4 pt-20 sm:px-6 lg:px-8">
+      <div className="relative z-10 mx-auto max-w-[1600px] px-4 pt-20 sm:px-6 md:px-10 md:pt-28 lg:px-14">
         {/* 1. History-aware Back button + Bookmark + Video source toggle */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -575,7 +566,7 @@ export function WatchPage() {
               {serverList[0].label}
             </button>
           ) : serverList.length >= 2 ? (
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-[#12131a] p-1">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-line bg-card p-1">
               {serverList.map((srv, idx) => (
                 <button
                   key={srv.label}
@@ -610,7 +601,7 @@ export function WatchPage() {
               onProgress={handleWatchProgress}
             />
           ) : (
-            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-white/10 bg-[#12131a] p-6 text-center">
+            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-line bg-card p-6 text-center">
               <Play className="size-10 text-zinc-500" />
               <div className="space-y-1">
                 <p className="text-base font-medium text-white">
@@ -629,10 +620,10 @@ export function WatchPage() {
 
         {/* Netflix-style Season & Episode Selector with List/Grid Toggle & 10-item Pagination */}
         {mediaType === 'tv' && availableSeasons.length > 0 ? (
-          <section className="mb-8 rounded-2xl border border-white/10 bg-[#12131a] p-4 sm:p-5">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+          <section className="mb-8 rounded-2xl border border-line bg-card p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
               <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-bold tracking-tight text-white sm:text-lg">
+                <h2 className="text-base font-medium tracking-[-0.035em] text-white sm:text-lg">
                   Episode
                 </h2>
                 {resolvedSeriesStatus ? (
@@ -652,7 +643,7 @@ export function WatchPage() {
                     setSelectedServerIndex(0);
                     setEpisodePage(1);
                   }}
-                  className="h-9 cursor-pointer rounded-xl border border-white/12 bg-[#0b0d14] px-3 text-xs font-medium text-zinc-100 focus:border-indigo-400/60 focus:outline-none sm:text-sm"
+                  className="h-9 cursor-pointer rounded-xl border border-line bg-card px-3 text-xs font-medium text-zinc-100 focus:border-indigo-400/60 focus:outline-none sm:text-sm"
                 >
                   {availableSeasons.map((sNum) => (
                     <option key={sNum} value={sNum}>
@@ -665,7 +656,7 @@ export function WatchPage() {
                 <div
                   role="group"
                   aria-label="Mode tampilan episode"
-                  className="inline-flex items-center rounded-xl border border-white/12 bg-[#0b0d14] p-0.5"
+                  className="inline-flex items-center rounded-xl border border-line bg-card p-0.5"
                 >
                   <button
                     type="button"
@@ -726,7 +717,7 @@ export function WatchPage() {
                         isActive
                           ? 'border-indigo-400 bg-indigo-500 text-white shadow-sm shadow-indigo-500/30'
                           : ep.videoUrl
-                            ? 'cursor-pointer border-white/10 bg-white/4 text-zinc-200 hover:border-white/25 hover:bg-white/10'
+                            ? 'cursor-pointer border-line bg-white/4 text-zinc-200 hover:border-white/25 hover:bg-white/10'
                             : 'cursor-not-allowed border-white/6 bg-white/2 text-zinc-500 opacity-50'
                       )}
                     >
@@ -759,7 +750,7 @@ export function WatchPage() {
                         isActive
                           ? 'border-indigo-400/60 bg-indigo-500/15'
                           : ep.videoUrl
-                            ? 'cursor-pointer border-white/8 bg-white/3 hover:border-white/20 hover:bg-white/7'
+                            ? 'cursor-pointer border-line bg-white/3 hover:border-white/20 hover:bg-white/7'
                             : 'cursor-not-allowed border-white/6 bg-white/2 opacity-55'
                       )}
                     >
@@ -806,13 +797,13 @@ export function WatchPage() {
 
             {/* Episode Pagination Controls (> 10 episodes) */}
             {totalEpisodePages > 1 ? (
-              <div className="mt-4 flex items-center justify-center gap-2 border-t border-white/8 pt-3">
+              <div className="mt-4 flex items-center justify-center gap-2 border-t border-line pt-3">
                 <button
                   type="button"
                   disabled={safeEpisodePage <= 1}
                   onClick={() => setEpisodePage((p) => Math.max(1, p - 1))}
                   aria-label="Halaman episode sebelumnya"
-                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#0b0d14] text-zinc-300 hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronLeft className="size-4" />
                 </button>
@@ -826,7 +817,7 @@ export function WatchPage() {
                   disabled={safeEpisodePage >= totalEpisodePages}
                   onClick={() => setEpisodePage((p) => Math.min(totalEpisodePages, p + 1))}
                   aria-label="Halaman episode berikutnya"
-                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#0b0d14] text-zinc-300 hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronRight className="size-4" />
                 </button>
@@ -839,7 +830,7 @@ export function WatchPage() {
         <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
           {/* Desktop Full Poster Column */}
           <div className="hidden lg:col-span-3 lg:block">
-            <div className="aspect-[2/3] overflow-hidden rounded-2xl border border-white/10 bg-zinc-900">
+            <div className="aspect-[2/3] overflow-hidden rounded-2xl border border-line bg-zinc-900">
               <PosterImage src={displayPoster} alt={displayTitle} />
             </div>
           </div>
@@ -847,12 +838,12 @@ export function WatchPage() {
           <div className="space-y-5 lg:col-span-9">
             {/* Compact Mobile Header (Mini Poster + Title + Metadata Badges) */}
             <div className="flex items-start gap-3.5 lg:block">
-              <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-xl border border-white/12 bg-zinc-900 lg:hidden">
+              <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-xl border border-line bg-zinc-900 lg:hidden">
                 <PosterImage src={displayPoster} alt={displayTitle} compact />
               </div>
 
               <div className="min-w-0 flex-1 space-y-2.5">
-                <h1 className="text-xl font-bold tracking-tight text-white sm:text-3xl lg:text-4xl">
+                <h1 className="text-2xl font-medium tracking-[-0.045em] text-white sm:text-4xl lg:text-5xl">
                   {displayTitle}
                 </h1>
 
@@ -870,13 +861,14 @@ export function WatchPage() {
                   </Badge>
 
                   {cmsPost?.release_type ? (
-                    <Badge variant="sky">{cmsPost.release_type}</Badge>
+                    <Badge
+                      variant={
+                        cmsPost.release_type.toUpperCase().includes('BLURAY') ? 'accent' : 'muted'
+                      }
+                    >
+                      {cmsPost.release_type}
+                    </Badge>
                   ) : null}
-
-                  {cmsPost?.resolution || cmsPost?.quality_label ? (
-                    <Badge variant="emerald">{cmsPost.resolution || cmsPost.quality_label}</Badge>
-                  ) : null}
-
                   {typeof displayRating === 'number' && displayRating > 0 ? (
                     <Badge variant="amber">
                       <Star className="size-3 fill-amber-400 text-amber-400" />
@@ -917,7 +909,7 @@ export function WatchPage() {
                 {detail.genres.map((genre) => (
                   <span
                     key={genre}
-                    className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300"
+                    className="rounded-full border border-line bg-card px-3 py-1 text-xs text-zinc-300"
                   >
                     {genre}
                   </span>
@@ -927,7 +919,7 @@ export function WatchPage() {
 
             {/* TMDB Overview */}
             {detail?.overview ? (
-              <div className="rounded-2xl border border-white/10 bg-[#12131a] p-5 sm:p-6">
+              <div className="rounded-2xl border border-line bg-card p-5 sm:p-6">
                 <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
                   {detail.overview}
                 </p>
@@ -936,8 +928,8 @@ export function WatchPage() {
 
             {/* Optional CMS Markdown Article */}
             {cmsPost?.markdown_content ? (
-              <div className="rounded-2xl border border-indigo-500/25 bg-[#12131a] p-5 sm:p-6">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div className="rounded-2xl border border-indigo-500/25 bg-card p-5 sm:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
                   <div className="flex items-center gap-2 text-sm font-semibold text-indigo-300">
                     <Sparkles className="size-4" />
                     Catatan Kurator & Ulasan
@@ -961,7 +953,7 @@ export function WatchPage() {
                   {detail.cast.map((actor) => (
                     <div
                       key={actor.id}
-                      className="w-26 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#12131a] sm:w-28"
+                      className="w-26 shrink-0 overflow-hidden rounded-xl border border-line bg-card sm:w-28"
                     >
                       <div className="aspect-[3/4] w-full overflow-hidden bg-zinc-900">
                         <PosterImage src={actor.profileUrl} alt={actor.name} compact />

@@ -527,7 +527,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
 
             {/* Floating Quick-Result Dropdown */}
             {tmdbResults.length > 0 ? (
-              <div className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-64 space-y-1 overflow-y-auto rounded-xl border border-white/15 bg-[#0e1018] p-2 shadow-2xl">
+              <div className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-64 space-y-1 overflow-y-auto rounded-xl border border-white/15 bg-card p-2 shadow-2xl">
                 {tmdbResults.map((item) => (
                   <button
                     key={item.id}
@@ -560,7 +560,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             <select
               value={mediaType}
               onChange={(e) => setMediaType(e.target.value as MediaType)}
-              className="flex h-10 w-full rounded-xl border border-white/12 bg-[#0d1018] px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
+              className="flex h-10 w-full rounded-xl border border-line bg-card px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
             >
               <option value="movie">Movie</option>
               <option value="tv">TV Show</option>
@@ -607,7 +607,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           />
 
           {backupServers.length > 0 ? (
-            <div className="space-y-2 rounded-xl border border-white/10 bg-white/3 p-3">
+            <div className="space-y-2 rounded-xl border border-line bg-white/3 p-3">
               {backupServers.map((serverUrl, idx) => (
                 <div key={idx} className="flex items-center gap-2">
                   <span className="w-16 shrink-0 text-[11px] font-medium text-zinc-400">
@@ -781,7 +781,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             <select
               value={releaseType}
               onChange={(e) => setReleaseType(e.target.value as ReleaseType)}
-              className="flex h-10 w-full rounded-xl border border-white/12 bg-[#0d1018] px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
+              className="flex h-10 w-full rounded-xl border border-line bg-card px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
             >
               {RELEASE_TYPE_OPTIONS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -799,7 +799,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                     'cursor-pointer rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors',
                     releaseType === chip
                       ? 'border-indigo-400/50 bg-indigo-500/25 text-indigo-200'
-                      : 'border-white/10 bg-white/4 text-zinc-400 hover:text-white'
+                      : 'border-line bg-white/4 text-zinc-400 hover:text-white'
                   )}
                 >
                   {chip}
@@ -816,7 +816,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
               value={resolution}
               onChange={(e) => setResolution(e.target.value as VideoResolution)}
               required
-              className="flex h-10 w-full rounded-xl border border-white/12 bg-[#0d1018] px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
+              className="flex h-10 w-full rounded-xl border border-line bg-card px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
             >
               {RESOLUTION_OPTIONS.map((resOpt) => (
                 <option key={resOpt} value={resOpt}>
@@ -831,7 +831,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             <select
               value={status}
               onChange={(e) => setStatus(e.target.value as PostStatus)}
-              className="flex h-10 w-full rounded-xl border border-white/12 bg-[#0d1018] px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
+              className="flex h-10 w-full rounded-xl border border-line bg-card px-3 text-sm text-zinc-100 focus:border-indigo-400/60 focus:outline-none"
             >
               <option value="published">Published</option>
               <option value="draft">Draft</option>
@@ -865,7 +865,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                 <select
                   value={seriesStatus}
                   onChange={(e) => setSeriesStatus(e.target.value as SeriesStatus)}
-                  className="h-8 rounded-lg border border-white/15 bg-[#0d1018] px-2.5 text-xs font-medium text-white focus:border-indigo-400/60 focus:outline-none"
+                  className="h-8 rounded-lg border border-white/15 bg-card px-2.5 text-xs font-medium text-white focus:border-indigo-400/60 focus:outline-none"
                 >
                   <option value="Ongoing">Ongoing</option>
                   <option value="Complete">Complete</option>
@@ -884,7 +884,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                       'cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
                       activeSeason === sNum
                         ? 'border-indigo-400/60 bg-indigo-500/25 text-white'
-                        : 'border-white/10 bg-white/4 text-zinc-400 hover:text-white'
+                        : 'border-line bg-white/4 text-zinc-400 hover:text-white'
                     )}
                   >
                     Season {sNum}
@@ -932,7 +932,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             </div>
 
             {activeSeasonEpisodes.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-white/10 py-4 text-center text-xs text-zinc-500">
+              <p className="rounded-xl border border-dashed border-line py-4 text-center text-xs text-zinc-500">
                 Belum ada episode pada Season {activeSeason}. Klik &ldquo;Muat Episode TMDB&rdquo;
                 atau &ldquo;+ Episode&rdquo;.
               </p>
@@ -943,7 +943,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                   return (
                     <div
                       key={`${ep.season_number}-${ep.episode_number}`}
-                      className="space-y-2 rounded-xl border border-white/10 bg-black/30 p-2.5"
+                      className="space-y-2 rounded-xl border border-line bg-black/30 p-2.5"
                     >
                       <div className="grid grid-cols-12 items-center gap-2">
                         <Input
@@ -989,7 +989,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                       </div>
 
                       {epServers.length > 0 ? (
-                        <div className="space-y-1.5 border-t border-white/8 pt-2">
+                        <div className="space-y-1.5 border-t border-line pt-2">
                           {epServers.map((srvUrl, srvIdx) => (
                             <div key={srvIdx} className="flex items-center gap-2">
                               <span className="w-15 shrink-0 text-[10px] font-medium text-zinc-400">
@@ -1048,7 +1048,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
 
         {/* Separate Compact Checkboxes: Featured (Hero) & Trending */}
         <div className="grid grid-cols-2 gap-3">
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/4 px-3.5 py-2.5">
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-line bg-white/4 px-3.5 py-2.5">
             <span className="text-xs font-semibold text-zinc-200">Featured</span>
             <input
               type="checkbox"
@@ -1058,7 +1058,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             />
           </label>
 
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/4 px-3.5 py-2.5">
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-line bg-white/4 px-3.5 py-2.5">
             <span className="text-xs font-semibold text-zinc-200">Trending</span>
             <input
               type="checkbox"
@@ -1081,7 +1081,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           <MarkdownEditor value={markdownContent} onChange={setMarkdownContent} />
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 border-t border-white/10 pt-4">
+        <div className="flex items-center justify-end gap-2.5 border-t border-line pt-4">
           <Button type="button" variant="ghost" onClick={onClose}>
             Batal
           </Button>

@@ -98,14 +98,13 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
     if (genre !== 'all') {
       const selectedGenre = CATALOG_GENRES.find((g) => String(g.id) === genre);
       cards = cards.filter(
-        (item) => selectedGenre && item.primaryGenre?.toLowerCase() === selectedGenre.name.toLowerCase()
+        (item) =>
+          selectedGenre && item.primaryGenre?.toLowerCase() === selectedGenre.name.toLowerCase()
       );
     }
 
     if (sort === 'oldest') {
-      return [...cards].sort((a, b) =>
-        (a.publishedAt || '').localeCompare(b.publishedAt || '')
-      );
+      return [...cards].sort((a, b) => (a.publishedAt || '').localeCompare(b.publishedAt || ''));
     }
     if (sort === 'title_asc') {
       return [...cards].sort((a, b) => a.title.localeCompare(b.title));
@@ -114,9 +113,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
       return [...cards].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
     }
     if (sort === 'release_desc') {
-      return [...cards].sort(
-        (a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0)
-      );
+      return [...cards].sort((a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0));
     }
     return [...cards].sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));
   }, [cmsQuery.data, language, genre, sort]);
@@ -131,7 +128,8 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
 
   // Full TMDB Discover catalog whenever CMS < 10 items, genre filter active, or page > 1
   const needsTmdbDiscover =
-    !searchQuery && (page > 1 || genre !== 'all' || (!cmsQuery.isLoading && cmsFiltered.length < 10));
+    !searchQuery &&
+    (page > 1 || genre !== 'all' || (!cmsQuery.isLoading && cmsFiltered.length < 10));
 
   const tmdbDiscoverQuery = useQuery({
     queryKey: ['catalog-discover', mediaType, sort, language, genre, page],
@@ -167,11 +165,16 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
     return (tmdbDiscoverQuery.data?.items ?? []).filter(
       (item) => !seenCms.has(`${item.mediaType}-${item.tmdbId}`)
     );
-  }, [searchQuery, cmsFiltered, tmdbSearchQuery.data, page, needsTmdbDiscover, tmdbDiscoverQuery.data]);
+  }, [
+    searchQuery,
+    cmsFiltered,
+    tmdbSearchQuery.data,
+    page,
+    needsTmdbDiscover,
+    tmdbDiscoverQuery.data,
+  ]);
 
-  const totalPages = searchQuery
-    ? 1
-    : Math.max(1, tmdbDiscoverQuery.data?.totalPages ?? 1);
+  const totalPages = searchQuery ? 1 : Math.max(1, tmdbDiscoverQuery.data?.totalPages ?? 1);
   const pageNumbers = getVisiblePageNumbers(page, totalPages);
   const isLoading =
     cmsQuery.isLoading ||
@@ -185,10 +188,17 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
   };
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-12 sm:px-6 lg:px-8">
-      {/* Filter & Sorting Bar */}
+    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-12 sm:px-6 md:px-10 md:pt-28 lg:px-14">
+      {/* Page heading */}
+      <div className="mb-6 md:mb-8">
+        <p className="eyebrow">Katalog</p>
+        <h1 className="mt-2 text-[2rem] leading-[1.05] font-medium tracking-[-0.045em] text-foreground md:text-5xl">
+          {mediaType === 'tv' ? 'Serial TV' : 'Film'}
+        </h1>
+      </div>
+      {/* Filter & Sorting Bar */}{' '}
       <div className="mb-5 flex flex-wrap items-center gap-2 pb-1">
-        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-[#12131a] px-3 py-2 text-xs text-zinc-300">
+        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-2 text-xs text-zinc-300">
           <ArrowUpDown className="size-3.5 text-indigo-400" />
           <select
             aria-label="Urutkan katalog"
@@ -197,14 +207,14 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
           >
             {SORT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value} className="bg-[#0d1018] text-zinc-100">
+              <option key={opt.value} value={opt.value} className="bg-card text-zinc-100">
                 {opt.label}
               </option>
             ))}
           </select>
         </div>
 
-        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-[#12131a] px-3 py-2 text-xs text-zinc-300">
+        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-2 text-xs text-zinc-300">
           <Shapes className="size-3.5 text-indigo-400" />
           <select
             aria-label="Filter genre"
@@ -212,18 +222,18 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             onChange={(e) => updateParams({ genre: e.target.value, page: '1' })}
             className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
           >
-            <option value="all" className="bg-[#0d1018] text-zinc-100">
+            <option value="all" className="bg-card text-zinc-100">
               Semua Genre
             </option>
             {CATALOG_GENRES.map((g) => (
-              <option key={g.id} value={String(g.id)} className="bg-[#0d1018] text-zinc-100">
+              <option key={g.id} value={String(g.id)} className="bg-card text-zinc-100">
                 {g.name}
               </option>
             ))}
           </select>
         </div>
 
-        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-[#12131a] px-3 py-2 text-xs text-zinc-300">
+        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-2 text-xs text-zinc-300">
           <Globe className="size-3.5 text-indigo-400" />
           <select
             aria-label="Filter bahasa atau negara"
@@ -232,7 +242,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
           >
             {LANGUAGE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value} className="bg-[#0d1018] text-zinc-100">
+              <option key={opt.value} value={opt.value} className="bg-card text-zinc-100">
                 {opt.label}
               </option>
             ))}
@@ -243,32 +253,33 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           <button
             type="button"
             onClick={() => updateParams({ q: null, page: '1' })}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-2 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
           >
             <span>Pencarian: &ldquo;{searchQuery}&rdquo;</span>
             <X className="size-3.5" />
           </button>
         ) : null}
       </div>
-
       {isLoading ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-8 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
           {Array.from({ length: 12 }).map((_, idx) => (
-            <div key={idx} className="aspect-[2/3] animate-pulse rounded-xl bg-white/6" />
+            <div
+              key={idx}
+              className="aspect-[2/3] animate-pulse rounded-xl bg-elevated md:rounded-lg"
+            />
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-[#12131a] p-12 text-center">
+        <div className="rounded-xl border border-line bg-card p-12 text-center">
           <p className="text-sm font-medium text-zinc-200">Tidak ada judul untuk filter ini</p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-8 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
           {items.map((item) => (
             <MovieCard key={item.id} item={item} />
           ))}
         </div>
       )}
-
       {/* Compact Single-Row Icon Pagination Bar */}
       {totalPages > 1 ? (
         <nav
@@ -280,7 +291,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             disabled={page <= 1}
             onClick={() => handlePageChange(1)}
             aria-label="Halaman pertama"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-[#12131a] text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronsLeft className="size-4" />
           </button>
@@ -290,7 +301,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             disabled={page <= 1}
             onClick={() => handlePageChange(page - 1)}
             aria-label="Halaman sebelumnya"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-[#12131a] text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronLeft className="size-4" />
           </button>
@@ -303,10 +314,10 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
               aria-label={`Halaman ${num}`}
               aria-current={num === page ? 'page' : undefined}
               className={cn(
-                'flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border text-xs font-semibold transition-colors',
+                'flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border text-xs font-medium transition-colors',
                 num === page
-                  ? 'border-indigo-400/60 bg-indigo-600 text-white'
-                  : 'border-white/10 bg-[#12131a] text-zinc-300 hover:border-white/20 hover:text-white'
+                  ? 'border-primary bg-primary-strong text-white'
+                  : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
               )}
             >
               {num}
@@ -318,7 +329,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             disabled={page >= totalPages}
             onClick={() => handlePageChange(page + 1)}
             aria-label="Halaman berikutnya"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-[#12131a] text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronRight className="size-4" />
           </button>
@@ -328,7 +339,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             disabled={page >= totalPages}
             onClick={() => handlePageChange(totalPages)}
             aria-label="Halaman terakhir"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-[#12131a] text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronsRight className="size-4" />
           </button>

@@ -142,10 +142,10 @@ function TmdbGalleryDialogBody({
                           onClose();
                         }}
                         className={cn(
-                          'group relative aspect-[2/3] cursor-pointer overflow-hidden rounded-xl border bg-[#0d1018] transition-all',
+                          'group relative aspect-[2/3] cursor-pointer overflow-hidden rounded-xl border bg-card transition-all',
                           isSelected
                             ? 'border-indigo-500 ring-2 ring-indigo-500/45'
-                            : 'border-white/10 hover:border-indigo-400/60'
+                            : 'border-line hover:border-indigo-400/60'
                         )}
                       >
                         <img
@@ -193,10 +193,10 @@ function TmdbGalleryDialogBody({
                           onClose();
                         }}
                         className={cn(
-                          'group relative aspect-video cursor-pointer overflow-hidden rounded-xl border bg-[#0d1018] transition-all',
+                          'group relative aspect-video cursor-pointer overflow-hidden rounded-xl border bg-card transition-all',
                           isSelected
                             ? 'border-indigo-500 ring-2 ring-indigo-500/45'
-                            : 'border-white/10 hover:border-indigo-400/60'
+                            : 'border-line hover:border-indigo-400/60'
                         )}
                       >
                         <img

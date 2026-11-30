@@ -206,11 +206,7 @@ function VideoPlayerInner({
       }
     };
 
-    const mountPlyr = (
-      extraOptions?: Plyr.Options,
-      defaultLang = 'id',
-      hasSubtitles = false
-    ) => {
+    const mountPlyr = (extraOptions?: Plyr.Options, defaultLang = 'id', hasSubtitles = false) => {
       if (disposed) return;
       plyr = new Plyr(video, {
         autoplay: true,
@@ -231,8 +227,10 @@ function VideoPlayerInner({
       if (disposed || tracks.length === 0) {
         return {
           trackMap: new Map<string, HTMLTrackElement>(),
-          enqueueCue: (_trackId: string, _cue: { startSec: number; endSec: number; text: string }) =>
-            undefined,
+          enqueueCue: (
+            _trackId: string,
+            _cue: { startSec: number; endSec: number; text: string }
+          ) => undefined,
           getActiveTrackId: () => null as string | null,
         };
       }
@@ -240,10 +238,7 @@ function VideoPlayerInner({
       const defaultTrack = tracks.find((t) => t.isDefault) ?? null;
       const trackMap = new Map<string, HTMLTrackElement>();
       const trackLoaded = new Map<string, boolean>();
-      const pendingCues = new Map<
-        string,
-        { startSec: number; endSec: number; text: string }[]
-      >();
+      const pendingCues = new Map<string, { startSec: number; endSec: number; text: string }[]>();
       const seenCueKeys = new Map<string, Set<string>>();
       for (const sub of tracks) {
         seenCueKeys.set(sub.id, new Set(sub.initialCueKeys));
@@ -321,7 +316,12 @@ function VideoPlayerInner({
       const plyrAny = plyr as unknown as {
         language?: string;
         currentTrack?: number;
-        captions?: { active?: boolean; language?: string; currentTrack?: number; toggled?: boolean };
+        captions?: {
+          active?: boolean;
+          language?: string;
+          currentTrack?: number;
+          toggled?: boolean;
+        };
         toggleCaptions: (input?: boolean) => void;
       } | null;
       if (plyrAny?.captions) {
@@ -582,7 +582,11 @@ function VideoPlayerInner({
 
     if (kind.type === 'html5') {
       video.addEventListener('error', handleVideoError);
-      if (isMkv && !video.canPlayType('video/x-matroska') && video.canPlayType('video/webm') !== '') {
+      if (
+        isMkv &&
+        !video.canPlayType('video/x-matroska') &&
+        video.canPlayType('video/webm') !== ''
+      ) {
         retriedWebmFallback = true;
         const sourceEl = document.createElement('source');
         sourceEl.src = url;
@@ -838,7 +842,7 @@ function VideoPlayerInner({
           setActivated(true);
         }}
         aria-label={`Putar ${title || 'video'}`}
-        className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-[#080a10] text-left shadow-2xl"
+        className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border border-line bg-background text-left shadow-2xl"
       >
         <PosterImage
           src={previewPoster}
@@ -866,7 +870,7 @@ function VideoPlayerInner({
     const startParam = activationStartSeconds > 0 ? `&start=${activationStartSeconds}` : '';
     const embedSrc = `https://www.youtube-nocookie.com/embed/${kind.id}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1${startParam}`;
     return (
-      <div className="aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+      <div className="aspect-video w-full overflow-hidden rounded-xl border border-line bg-black shadow-2xl">
         <iframe
           src={embedSrc}
           title={title || 'YouTube Video Player'}
@@ -883,7 +887,7 @@ function VideoPlayerInner({
   if (kind.type === 'vimeo') {
     const embedSrc = `https://player.vimeo.com/video/${kind.id}?autoplay=1`;
     return (
-      <div className="aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+      <div className="aspect-video w-full overflow-hidden rounded-xl border border-line bg-black shadow-2xl">
         <iframe
           src={embedSrc}
           title={title || 'Vimeo Video Player'}
@@ -898,7 +902,7 @@ function VideoPlayerInner({
 
   if (kind.type === 'iframe') {
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-line bg-black shadow-2xl">
         <iframe
           src={url}
           title={title || 'Video Player'}
@@ -921,7 +925,7 @@ function VideoPlayerInner({
   }
 
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+    <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-line bg-black shadow-2xl">
       <div ref={playerHostRef} className="size-full" />
       {playerError ? (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/85 p-4 text-center text-sm text-zinc-300">

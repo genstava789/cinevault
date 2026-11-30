@@ -29,13 +29,7 @@ export function PosterImage({
   );
 }
 
-function PosterImageInner({
-  src,
-  alt,
-  className,
-  compact,
-  hideFallbackTitle,
-}: PosterImageProps) {
+function PosterImageInner({ src, alt, className, compact, hideFallbackTitle }: PosterImageProps) {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
@@ -44,11 +38,11 @@ function PosterImageInner({
         role="img"
         aria-label={alt}
         className={cn(
-          'flex size-full flex-col items-center justify-center gap-2 overflow-hidden bg-linear-to-br from-zinc-800/90 via-zinc-900 to-[#06070b] p-3 text-center',
+          'flex size-full flex-col items-center justify-center gap-2 overflow-hidden bg-linear-to-br from-zinc-800/90 via-zinc-900 to-background p-3 text-center',
           className
         )}
       >
-        <div className="flex size-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-400">
+        <div className="flex size-10 items-center justify-center rounded-xl border border-line bg-white/5 text-zinc-400">
           <Film className={compact ? 'size-4' : 'size-5'} />
         </div>
         {!compact && !hideFallbackTitle ? (

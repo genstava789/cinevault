@@ -146,7 +146,7 @@ export function AdminPage() {
 
   if (authQuery.isLoading) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4 pt-24">
+      <main className="flex flex-1 items-center justify-center px-4 pt-24 md:pt-32">
         <div className="rounded-2xl px-6 py-4 text-sm text-zinc-300 glass-panel">
           Memeriksa sesi akun...
         </div>
@@ -156,7 +156,7 @@ export function AdminPage() {
 
   if (!sessionUser) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12">
+      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12 md:pt-32">
         <div className="w-full max-w-md rounded-3xl p-7 glass-panel">
           <div className="mb-6 flex items-center gap-3">
             <div className="flex size-11 items-center justify-center rounded-2xl bg-indigo-500/20 ring-1 ring-indigo-400/35">
@@ -174,7 +174,7 @@ export function AdminPage() {
             loginIdentifierPlaceholder="Username admin (mis. admin)..."
           />
 
-          <div className="mt-5 border-t border-white/10 pt-4 text-xs text-zinc-500">
+          <div className="mt-5 border-t border-line pt-4 text-xs text-zinc-500">
             Kredensial admin (<code className="text-zinc-300">ADMIN_USERNAME</code> &amp;{' '}
             <code className="text-zinc-300">ADMIN_PASSWORD</code>) serta{' '}
             <code className="text-zinc-300">JWT_SECRET</code> disimpan di{' '}
@@ -188,7 +188,7 @@ export function AdminPage() {
 
   if (!isAdmin) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12">
+      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12 md:pt-32">
         <div className="w-full max-w-md rounded-3xl p-7 text-center glass-panel">
           <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-amber-500/15 ring-1 ring-amber-400/35">
             <ShieldAlert className="size-6 text-amber-300" />
@@ -223,7 +223,7 @@ export function AdminPage() {
   const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-16 sm:px-6 lg:px-8">
+    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
       {!tmdbConfigured ? (
         <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border-amber-500/25 p-4 glass-panel sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
@@ -251,7 +251,9 @@ export function AdminPage() {
       <div className="mb-8 flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">CMS Studio</h1>
+            <h1 className="text-2xl font-medium tracking-[-0.035em] text-white sm:text-3xl">
+              CMS Studio
+            </h1>
             <Badge variant="emerald">D1 Serverless</Badge>
             <Badge variant={s3Enabled ? 'accent' : 'muted'}>
               {s3Enabled ? 'S3 Upload Aktif' : 'Free-Tier URL Mode'}
@@ -341,7 +343,7 @@ export function AdminPage() {
                   <img
                     src={post.thumbnail_url}
                     alt={post.title}
-                    className="h-18 w-12 shrink-0 rounded-xl border border-white/10 object-cover"
+                    className="h-18 w-12 shrink-0 rounded-xl border border-line object-cover"
                   />
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">

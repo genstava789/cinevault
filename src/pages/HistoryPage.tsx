@@ -93,11 +93,11 @@ export function HistoryPage() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-20 pb-16 sm:px-6 lg:px-8">
+    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            <h1 className="flex items-center gap-2 text-3xl font-medium tracking-[-0.045em] text-foreground sm:text-4xl">
               <History className="size-6 text-indigo-400" />
               Riwayat Tonton
             </h1>
@@ -126,7 +126,7 @@ export function HistoryPage() {
                 className={cn(
                   'cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors',
                   mediaFilter === tab.value
-                    ? 'bg-white/16 text-white'
+                    ? 'bg-foreground text-background'
                     : 'text-zinc-400 hover:text-white'
                 )}
               >
@@ -153,11 +153,11 @@ export function HistoryPage() {
       {historyQuery.isLoading ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="aspect-[2/3] animate-pulse rounded-xl bg-white/6" />
+            <div key={idx} className="aspect-[2/3] animate-pulse rounded-xl bg-elevated" />
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-2xl border border-white/10 bg-[#12131a] p-10 text-center sm:p-12">
+        <div className="rounded-2xl border border-line bg-card p-10 text-center sm:p-12">
           <History className="mx-auto mb-3 size-9 text-zinc-500" />
           <p className="text-base font-semibold text-white">Belum ada riwayat tonton</p>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400 sm:text-sm">
@@ -187,22 +187,22 @@ export function HistoryPage() {
             return (
               <article
                 key={itemKey}
-                className="group relative flex flex-col overflow-hidden rounded-xl border border-white/10 bg-[#12131a] transition-colors duration-200 hover:border-white/25"
+                className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-colors duration-200 hover:border-white/25"
               >
                 <Link
                   to={watchUrl}
-                  className="relative aspect-[2/3] w-full overflow-hidden bg-[#0c0d12]"
+                  className="relative aspect-[2/3] w-full overflow-hidden bg-card"
                 >
                   <PosterImage src={item.poster_url} alt={item.title} hideFallbackTitle />
 
                   {typeof item.vote_average === 'number' && item.vote_average > 0 ? (
-                    <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-md border border-white/10 bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-100">
+                    <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-100">
                       <Star className="size-2.5 fill-amber-400 text-amber-400" />
                       {item.vote_average.toFixed(1)}
                     </span>
                   ) : null}
 
-                  <span className="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-md border border-white/12 bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-100 uppercase">
+                  <span className="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-100 uppercase">
                     {item.media_type === 'tv' ? (
                       <>
                         <Tv className="size-2.5" />
@@ -218,7 +218,7 @@ export function HistoryPage() {
                   </span>
 
                   {/* Watch position badge + optional progress bar */}
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-linear-to-t from-[#12131a] via-[#12131a]/80 to-transparent px-2 pt-8 pb-2">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-linear-to-t from-card via-card/80 to-transparent px-2 pt-8 pb-2">
                     <div className="inline-flex items-center gap-1 rounded-md border border-indigo-400/35 bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
                       <Clock className="size-2.5" />
                       <span>
@@ -232,7 +232,7 @@ export function HistoryPage() {
                     {progressPercent !== null ? (
                       <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/15">
                         <div
-                          className="h-full rounded-full bg-indigo-500"
+                          className="h-full rounded-full bg-linear-to-r from-primary to-signal-cyan"
                           style={{ width: `${progressPercent}%` }}
                         />
                       </div>
@@ -240,7 +240,7 @@ export function HistoryPage() {
                   </div>
 
                   <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-strong px-4 py-2 text-xs font-medium text-white">
                       <Play className="size-3.5 fill-current" />
                       Lanjutkan
                     </span>
@@ -266,7 +266,9 @@ export function HistoryPage() {
 
                     <p className="flex items-center gap-1 text-[11px] font-medium text-zinc-300">
                       <Clock className="size-3 shrink-0 text-indigo-400" />
-                      <span className="truncate">{formatWatchMinuteLabel(item.position_seconds)}</span>
+                      <span className="truncate">
+                        {formatWatchMinuteLabel(item.position_seconds)}
+                      </span>
                     </p>
 
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400">
@@ -276,17 +278,16 @@ export function HistoryPage() {
                           {item.release_year}
                         </span>
                       ) : null}
-                      {item.watched_at ? <span>• {formatRelativeDate(item.watched_at)}</span> : null}
+                      {item.watched_at ? (
+                        <span>• {formatRelativeDate(item.watched_at)}</span>
+                      ) : null}
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-1.5 pt-0.5">
                     <div className="flex min-w-0 items-center gap-1">
-                      <span className="truncate rounded border border-white/10 bg-white/6 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                      <span className="truncate rounded-[4px] border border-line bg-elevated px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wide text-zinc-300">
                         {item.release_type || 'WEB-DL'}
-                      </span>
-                      <span className="truncate rounded border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
-                        {item.resolution || '1080p'}
                       </span>
                     </div>
 
@@ -296,7 +297,7 @@ export function HistoryPage() {
                       onClick={() => void handleRemoveItem(item)}
                       aria-label={`Hapus ${item.title} dari riwayat`}
                       title="Hapus dari riwayat"
-                      className="shrink-0 cursor-pointer rounded-lg border border-white/10 bg-white/4 p-1.5 text-zinc-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+                      className="shrink-0 cursor-pointer rounded-lg border border-line bg-white/4 p-1.5 text-zinc-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
                     >
                       <Trash2 className="size-3.5" />
                     </button>
