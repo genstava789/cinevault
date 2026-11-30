@@ -41,7 +41,7 @@ export function MovieCard({ item, className }: MovieCardProps) {
       )}
     >
       <Link to={watchUrl} className="relative aspect-[2/3] w-full overflow-hidden bg-[#0c0d12]">
-        <PosterImage src={item.posterUrl} alt={item.title} />
+        <PosterImage src={item.posterUrl} alt={item.title} hideFallbackTitle />
 
         {/* Top-Left: Rating Only */}
         {typeof item.rating === 'number' && item.rating > 0 ? (

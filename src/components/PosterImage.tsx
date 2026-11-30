@@ -7,9 +7,16 @@ interface PosterImageProps {
   alt: string;
   className?: string;
   compact?: boolean;
+  hideFallbackTitle?: boolean;
 }
 
-export function PosterImage({ src, alt, className, compact = false }: PosterImageProps) {
+export function PosterImage({
+  src,
+  alt,
+  className,
+  compact = false,
+  hideFallbackTitle = false,
+}: PosterImageProps) {
   return (
     <PosterImageInner
       key={src || 'empty'}
@@ -17,11 +24,18 @@ export function PosterImage({ src, alt, className, compact = false }: PosterImag
       alt={alt}
       className={className}
       compact={compact}
+      hideFallbackTitle={hideFallbackTitle}
     />
   );
 }
 
-function PosterImageInner({ src, alt, className, compact }: PosterImageProps) {
+function PosterImageInner({
+  src,
+  alt,
+  className,
+  compact,
+  hideFallbackTitle,
+}: PosterImageProps) {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
@@ -37,7 +51,7 @@ function PosterImageInner({ src, alt, className, compact }: PosterImageProps) {
         <div className="flex size-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-400">
           <Film className={compact ? 'size-4' : 'size-5'} />
         </div>
-        {!compact ? (
+        {!compact && !hideFallbackTitle ? (
           <span className="line-clamp-2 max-w-full px-1 text-xs font-medium text-zinc-400">
             {alt}
           </span>
