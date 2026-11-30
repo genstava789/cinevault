@@ -171,11 +171,50 @@ function writeCache<T>(key: string, data: T, ttlMs: number): void {
   }
 }
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
 async function tmdbFetch<T>(
   path: string,
   params: Record<string, string | number> = {},
   ttlMs = 15 * 60 * 1000
 ): Promise<T> {
+  const cacheKey = `${path}?${JSON.stringify(params)}`;
+  const cached = readCache<T>(cacheKey);
+  if (cached) return cached;
+
+  const hasLocalOverride =
+    typeof window !== 'undefined' && Boolean(window.localStorage.getItem(STORAGE_KEY_OVERRIDE)?.trim());
+
+  // 1. Prefer same-origin Worker edge proxy (/api/tmdb/*) to avoid /api/config waterfall & ISP blocks
+  if (typeof window !== 'undefined' && !hasLocalOverride) {
+    try {
+      const proxyUrl = new URL(`${API_BASE}/api/tmdb${path}`, window.location.origin);
+      for (const [k, v] of Object.entries(params)) {
+        proxyUrl.searchParams.set(k, String(v));
+      }
+      if (
+        !proxyUrl.searchParams.has('language') &&
+        !proxyUrl.searchParams.has('include_image_language')
+      ) {
+        proxyUrl.searchParams.set('language', 'en-US');
+      }
+
+      const proxyRes = await fetch(proxyUrl.pathname + proxyUrl.search, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(7000),
+      });
+
+      if (proxyRes.ok) {
+        const json = (await proxyRes.json()) as T;
+        writeCache(cacheKey, json, ttlMs);
+        return json;
+      }
+    } catch {
+      // Fall back to direct TMDB client fetch below
+    }
+  }
+
+  // 2. Fallback: Direct TMDB v3 fetch with strict timeout so slow/blocked networks never hang the UI
   if (typeof window !== 'undefined' && remoteTmdbKey === null) {
     await hydrateRemoteTmdbConfig();
   }
@@ -184,10 +223,6 @@ async function tmdbFetch<T>(
   if (!cred || cred === 'your_tmdb_api_key_or_read_access_token') {
     throw new Error('TMDB_KEY_MISSING');
   }
-
-  const cacheKey = `${path}?${JSON.stringify(params)}`;
-  const cached = readCache<T>(cacheKey);
-  if (cached) return cached;
 
   const isBearer = cred.startsWith('eyJ') || cred.length > 40;
   const url = new URL(`${TMDB_BASE}${path}`);
@@ -206,6 +241,7 @@ async function tmdbFetch<T>(
       Accept: 'application/json',
       ...(isBearer ? { Authorization: `Bearer ${cred}` } : {}),
     },
+    signal: AbortSignal.timeout(7000),
   });
 
   if (!res.ok) {

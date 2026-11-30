@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
+import { HomeSkeleton } from '@/components/DetailSkeleton';
 import { HeroBanner } from '@/components/HeroBanner';
 import { MediaCarousel } from '@/components/MediaCarousel';
-import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
+import { fetchHomeFeed, postRecordToCard } from '@/lib/api';
 import { fetchTopRatedMerged, fetchTrendingAllDay } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 
@@ -11,27 +12,9 @@ type TrendingFilter = 'all' | 'movie' | 'tv';
 export function HomePage() {
   const [trendingFilter, setTrendingFilter] = useState<TrendingFilter>('all');
 
-  const featuredQuery = useQuery({
-    queryKey: ['public-posts', 'featured'],
-    queryFn: () => fetchPublicPosts({ page: 1, limit: 10, featured: true }),
-    staleTime: 60_000,
-  });
-
-  const latestMoviesQuery = useQuery({
-    queryKey: ['public-posts', 'latest-movies'],
-    queryFn: () => fetchPublicPosts({ page: 1, limit: 20, mediaType: 'movie' }),
-    staleTime: 60_000,
-  });
-
-  const latestSeriesQuery = useQuery({
-    queryKey: ['public-posts', 'latest-series'],
-    queryFn: () => fetchPublicPosts({ page: 1, limit: 20, mediaType: 'tv' }),
-    staleTime: 60_000,
-  });
-
-  const cmsTrendingQuery = useQuery({
-    queryKey: ['public-posts', 'trending'],
-    queryFn: () => fetchPublicPosts({ page: 1, limit: 20, trending: true }),
+  const homeFeedQuery = useQuery({
+    queryKey: ['home-feed'],
+    queryFn: fetchHomeFeed,
     staleTime: 60_000,
   });
 
@@ -48,18 +31,23 @@ export function HomePage() {
   });
 
   const featuredCards = useMemo(
-    () => (featuredQuery.data?.items ?? []).map(postRecordToCard).slice(0, 6),
-    [featuredQuery.data]
+    () => (homeFeedQuery.data?.featured ?? []).map(postRecordToCard).slice(0, 6),
+    [homeFeedQuery.data?.featured]
   );
 
   const latestMovieCards = useMemo(
-    () => (latestMoviesQuery.data?.items ?? []).map(postRecordToCard).slice(0, 20),
-    [latestMoviesQuery.data]
+    () => (homeFeedQuery.data?.latestMovies ?? []).map(postRecordToCard).slice(0, 20),
+    [homeFeedQuery.data?.latestMovies]
   );
 
   const latestSeriesCards = useMemo(
-    () => (latestSeriesQuery.data?.items ?? []).map(postRecordToCard).slice(0, 20),
-    [latestSeriesQuery.data]
+    () => (homeFeedQuery.data?.latestSeries ?? []).map(postRecordToCard).slice(0, 20),
+    [homeFeedQuery.data?.latestSeries]
+  );
+
+  const cmsTrendingCards = useMemo(
+    () => (homeFeedQuery.data?.trending ?? []).map(postRecordToCard).slice(0, 20),
+    [homeFeedQuery.data?.trending]
   );
 
   const tmdbTrendingItems = useMemo(
@@ -69,10 +57,9 @@ export function HomePage() {
 
   // Trending Hari Ini uses CMS items with is_trending=1, falling back to TMDB Trending if empty
   const trendingSourceItems = useMemo(() => {
-    const cmsCurated = (cmsTrendingQuery.data?.items ?? []).map(postRecordToCard);
-    if (cmsCurated.length > 0) return cmsCurated.slice(0, 20);
+    if (cmsTrendingCards.length > 0) return cmsTrendingCards;
     return tmdbTrendingItems;
-  }, [cmsTrendingQuery.data, tmdbTrendingItems]);
+  }, [cmsTrendingCards, tmdbTrendingItems]);
 
   const hasMixedTrendingTypes = useMemo(() => {
     let hasMovie = false;
@@ -96,6 +83,15 @@ export function HomePage() {
     () => (topRatedQuery.data?.items ?? []).slice(0, 20),
     [topRatedQuery.data]
   );
+
+  // Render unified full-page HomeSkeleton on cold refresh (matching WatchDetailSkeleton behavior)
+  const needsTmdbForHero = !homeFeedQuery.isLoading && featuredCards.length === 0;
+  const isInitialLoading =
+    homeFeedQuery.isLoading || (needsTmdbForHero && tmdbTrendingQuery.isLoading);
+
+  if (isInitialLoading) {
+    return <HomeSkeleton />;
+  }
 
   const trendingFilterPills = hasMixedTrendingTypes ? (
     <div
@@ -130,7 +126,11 @@ export function HomePage() {
   return (
     <main className="flex-1 pb-10 md:pb-16">
       {/* 1. Featured Hero Banner */}
-      <HeroBanner recentItems={featuredCards} trendingItems={tmdbTrendingItems} />
+      <HeroBanner
+        recentItems={featuredCards}
+        trendingItems={tmdbTrendingItems}
+        loading={isInitialLoading}
+      />
 
       <div className="mt-8 space-y-10 px-4 sm:px-6 md:mt-2 md:space-y-12 md:px-14 lg:px-16">
         {/* 2. Trending Hari Ini */}
@@ -138,7 +138,7 @@ export function HomePage() {
           title="Trending Hari Ini"
           items={visibleTrendingItems}
           headerExtra={trendingFilterPills}
-          loading={cmsTrendingQuery.isLoading && tmdbTrendingQuery.isLoading}
+          loading={cmsTrendingCards.length === 0 && tmdbTrendingQuery.isLoading}
         />
 
         {/* 3. Film Terbaru */}
@@ -146,7 +146,7 @@ export function HomePage() {
           title="Film Terbaru"
           items={latestMovieCards}
           viewAllTo="/movies?sort=newest"
-          loading={latestMoviesQuery.isLoading}
+          loading={homeFeedQuery.isLoading}
         />
 
         {/* 4. Series Terbaru (otomatis tampil bila ada postingan TV di CMS) */}
@@ -155,7 +155,7 @@ export function HomePage() {
             title="Series Terbaru"
             items={latestSeriesCards}
             viewAllTo="/tv?sort=newest"
-            loading={latestSeriesQuery.isLoading}
+            loading={homeFeedQuery.isLoading}
           />
         ) : null}
 

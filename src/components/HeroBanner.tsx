@@ -3,6 +3,7 @@ import useEmblaCarousel from 'embla-carousel-react';
 import { ChevronLeft, ChevronRight, Play, Star } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
+import { HeroBannerSkeleton } from '@/components/DetailSkeleton';
 import { getReleaseTypeStyle, getWatchUrl } from '@/components/MovieCard';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,9 +18,13 @@ import type { MediaCardItem } from '@/types/media';
 interface HeroBannerProps {
   recentItems: MediaCardItem[];
   trendingItems: MediaCardItem[];
+  loading?: boolean;
 }
 
-function useHeroSlideAssets(item: MediaCardItem): {
+function useHeroSlideAssets(
+  item: MediaCardItem,
+  enabled: boolean
+): {
   assets: HeroSlideAssets;
   isResolving: boolean;
 } {
@@ -35,7 +40,7 @@ function useHeroSlideAssets(item: MediaCardItem): {
         savedBackdropUrl: item.backdropUrl,
         savedLogoUrl: item.logoUrl,
       }),
-    enabled: hasTmdbId,
+    enabled: enabled && hasTmdbId,
     staleTime: 24 * 60 * 60_000,
   });
 
@@ -43,10 +48,10 @@ function useHeroSlideAssets(item: MediaCardItem): {
     return { assets: query.data, isResolving: false };
   }
 
-  // While TMDB /images is resolving on a cold cache for a TMDB backdrop, wait briefly before showing
+  // While TMDB /images is resolving on a cold cache for an active slide, wait briefly before showing
   // the raw saved URL so texted backdrops or vertical posters never flash a duplicate title first.
   const deferRawTmdbBackdrop =
-    hasTmdbId && (isSavedTmdbImage || !item.backdropUrl) && query.isPending;
+    enabled && hasTmdbId && (isSavedTmdbImage || !item.backdropUrl) && query.isPending;
 
   return {
     assets: {
@@ -58,9 +63,17 @@ function useHeroSlideAssets(item: MediaCardItem): {
   };
 }
 
-function HeroSlideCard({ item }: { item: MediaCardItem }) {
+function HeroSlideCard({
+  item,
+  isPriority,
+  shouldLoadAssets,
+}: {
+  item: MediaCardItem;
+  isPriority: boolean;
+  shouldLoadAssets: boolean;
+}) {
   const [logoError, setLogoError] = useState(false);
-  const { assets, isResolving } = useHeroSlideAssets(item);
+  const { assets, isResolving } = useHeroSlideAssets(item, shouldLoadAssets);
 
   const watchUrl = getWatchUrl(item);
   const releaseType = item.releaseType || 'WEB-DL';
@@ -77,13 +90,15 @@ function HeroSlideCard({ item }: { item: MediaCardItem }) {
         <img
           src={assets.backdropUrl}
           alt={item.title}
+          loading={isPriority ? 'eager' : 'lazy'}
+          fetchPriority={isPriority ? 'high' : 'low'}
           decoding="async"
           className="absolute inset-0 size-full object-cover object-[50%_22%] transition-opacity duration-300 md:object-[60%_20%]"
         />
       ) : (
         <div
           className={cn(
-            'absolute inset-0 bg-linear-to-br from-indigo-950/60 via-card to-background',
+            'absolute inset-0 bg-linear-to-br from-elevated via-card to-background',
             isResolving ? 'animate-pulse' : ''
           )}
         />
@@ -113,7 +128,7 @@ function HeroSlideCard({ item }: { item: MediaCardItem }) {
               {item.title}
             </h1>
           ) : (
-            <div className="h-10 w-44 animate-pulse rounded-lg bg-white/10 sm:h-14 sm:w-64" />
+            <div className="h-9 w-48 skeleton-block rounded-lg sm:h-12 sm:w-64 md:h-16 md:w-96" />
           )}
 
           {/* Compact Single-line Metadata */}
@@ -160,7 +175,7 @@ function HeroSlideCard({ item }: { item: MediaCardItem }) {
   );
 }
 
-export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
+export function HeroBanner({ recentItems, trendingItems, loading = false }: HeroBannerProps) {
   const hasCmsRecent = recentItems.length > 0;
   const slides = (hasCmsRecent ? recentItems : trendingItems).slice(0, 6);
 
@@ -193,6 +208,10 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
     return () => window.clearInterval(timer);
   }, [emblaApi, paused, slides.length]);
 
+  if (loading || slides.length === 0) {
+    return loading ? <HeroBannerSkeleton /> : null;
+  }
+
   return (
     <section
       className="w-full px-4 pt-16 sm:px-6 md:px-0 md:pt-0"
@@ -202,9 +221,20 @@ export function HeroBanner({ recentItems, trendingItems }: HeroBannerProps) {
       <div className="relative overflow-hidden rounded-2xl border border-line bg-card shadow-2xl md:rounded-none md:border-0 md:shadow-none">
         <div ref={emblaRef} className="overflow-hidden">
           <div className="flex">
-            {slides.map((item, idx) => (
-              <HeroSlideCard key={`${item.id}-${idx}`} item={item} />
-            ))}
+            {slides.map((item, idx) => {
+              const nextIdx = (selectedIndex + 1) % slides.length;
+              const prevIdx = (selectedIndex - 1 + slides.length) % slides.length;
+              const shouldLoadAssets =
+                idx === 0 || idx === selectedIndex || idx === nextIdx || idx === prevIdx;
+              return (
+                <HeroSlideCard
+                  key={`${item.id}-${idx}`}
+                  item={item}
+                  isPriority={idx === 0}
+                  shouldLoadAssets={shouldLoadAssets}
+                />
+              );
+            })}
           </div>
         </div>
 

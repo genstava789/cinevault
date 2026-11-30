@@ -9,6 +9,13 @@ interface MovieCardProps {
   className?: string;
 }
 
+let watchPagePrefetched = false;
+function prefetchWatchPage(): void {
+  if (watchPagePrefetched) return;
+  watchPagePrefetched = true;
+  void import('@/pages/WatchPage');
+}
+
 export function getWatchUrl(item: MediaCardItem): string {
   if (item.slug) {
     return `/watch/${item.mediaType}/${item.tmdbId}?post=${encodeURIComponent(item.slug)}`;
@@ -30,6 +37,7 @@ export function MovieCard({ item, className }: MovieCardProps) {
 
   return (
     <article
+      onPointerEnter={prefetchWatchPage}
       className={cn(
         // Mobile: bordered slide card. Desktop (md+): borderless poster tile, streaming-TV style.
         'group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-colors duration-200 hover:border-primary/50',

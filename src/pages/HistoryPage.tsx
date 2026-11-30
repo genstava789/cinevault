@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, Clock, Film, History, Play, Star, Trash2, Tv } from 'lucide-react';
+import { Calendar, Clock, Film, History, LogIn, Play, Star, Trash2, Tv } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,6 +12,7 @@ import {
   fetchWatchHistory,
   removeWatchHistory,
 } from '@/lib/api';
+import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import {
   cn,
   formatDisplayUsername,
@@ -75,6 +77,7 @@ export function HistoryPage() {
     try {
       await removeWatchHistory(isAuthenticated, item.media_type, item.tmdb_id);
       await queryClient.invalidateQueries({ queryKey: ['watch-history', isAuthenticated] });
+      showToast('Dihapus dari riwayat tonton');
     } finally {
       setRemovingKey(null);
     }
@@ -87,6 +90,7 @@ export function HistoryPage() {
     try {
       await clearWatchHistory(isAuthenticated);
       await queryClient.invalidateQueries({ queryKey: ['watch-history', isAuthenticated] });
+      showToast('Seluruh riwayat tonton dihapus');
     } finally {
       setClearingAll(false);
     }
@@ -111,6 +115,22 @@ export function HistoryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!isAuthenticated && !authQuery.isLoading ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                openAuthPrompt({
+                  mode: 'login',
+                  reason: 'Masuk untuk menyinkronkan riwayat tontonan Anda antar perangkat.',
+                })
+              }
+            >
+              <LogIn className="size-3.5" />
+              Masuk Akun
+            </Button>
+          ) : null}
           <div className="inline-flex w-fit items-center gap-1 rounded-full p-1 glass-pill">
             {(
               [
@@ -153,7 +173,7 @@ export function HistoryPage() {
       {historyQuery.isLoading ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="aspect-[2/3] animate-pulse rounded-xl bg-elevated" />
+            <MovieCardSkeleton key={idx} />
           ))}
         </div>
       ) : items.length === 0 ? (

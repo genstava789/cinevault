@@ -150,30 +150,57 @@ export const FALLBACK_SAMPLE_POSTS: PostRecord[] = [
 ];
 
 export function getFallbackDetail(mediaType: 'movie' | 'tv', tmdbId: number): MediaDetail {
-  const match =
-    FALLBACK_TRENDING.find((item) => item.tmdbId === tmdbId && item.mediaType === mediaType) ??
-    FALLBACK_TRENDING[0];
+  const match = FALLBACK_TRENDING.find(
+    (item) => item.tmdbId === tmdbId && item.mediaType === mediaType
+  );
 
+  if (match) {
+    const genres = Array.from(new Set([match.primaryGenre || 'Drama', 'Sci-Fi', 'Adventure']));
+    return {
+      tmdbId: match.tmdbId,
+      mediaType: match.mediaType,
+      title: match.title,
+      tagline: 'Sinema Pilihan LeviStream',
+      overview:
+        'Tambahkan VITE_TMDB_API_KEY untuk memuat sinopsis, daftar pemeran, dan rekomendasi lengkap secara langsung dari TMDB API.',
+      posterUrl: match.posterUrl.replace('/w342/', '/w500/'),
+      backdropUrl: match.backdropUrl,
+      releaseDate: match.releaseYear ? `${match.releaseYear}-01-01` : null,
+      releaseYear: match.releaseYear,
+      runtimeMinutes: mediaType === 'movie' ? 148 : 50,
+      voteAverage: match.rating,
+      voteCount: 12450,
+      genres,
+      statusLabel: 'Released',
+      seriesStatus: mediaType === 'tv' ? 'Complete' : null,
+      seasons: mediaType === 'tv' ? [{ seasonNumber: 1, name: 'Season 1', episodeCount: 8 }] : [],
+      cast: [],
+      trailerUrl: 'https://www.youtube.com/watch?v=zSWdZVtXT7E',
+      recommendations: FALLBACK_TRENDING.filter((i) => i.tmdbId !== match.tmdbId).slice(0, 6),
+    };
+  }
+
+  // Non-demo TMDB ID when TMDB API is temporarily unreachable:
+  // never pollute a real CMS post with another movie's title, runtime, genres, or trailer.
   return {
-    tmdbId: match.tmdbId,
-    mediaType: match.mediaType,
-    title: match.title,
-    tagline: 'Sinema Pilihan LeviStream',
-    overview:
-      'Tambahkan VITE_TMDB_API_KEY untuk memuat sinopsis, daftar pemeran, dan rekomendasi lengkap secara langsung dari TMDB API.',
-    posterUrl: match.posterUrl.replace('/w342/', '/w500/'),
-    backdropUrl: match.backdropUrl,
-    releaseDate: match.releaseYear ? `${match.releaseYear}-01-01` : null,
-    releaseYear: match.releaseYear,
-    runtimeMinutes: mediaType === 'movie' ? 148 : 50,
-    voteAverage: match.rating,
-    voteCount: 12450,
-    genres: [match.primaryGenre || 'Drama', 'Sci-Fi', 'Adventure'],
-    statusLabel: 'Released',
-    seriesStatus: mediaType === 'tv' ? 'Complete' : null,
-    seasons: mediaType === 'tv' ? [{ seasonNumber: 1, name: 'Season 1', episodeCount: 8 }] : [],
+    tmdbId,
+    mediaType,
+    title: `TMDB #${tmdbId}`,
+    tagline: null,
+    overview: '',
+    posterUrl: '',
+    backdropUrl: null,
+    releaseDate: null,
+    releaseYear: null,
+    runtimeMinutes: null,
+    voteAverage: null,
+    voteCount: null,
+    genres: [],
+    statusLabel: null,
+    seriesStatus: null,
+    seasons: [],
     cast: [],
-    trailerUrl: 'https://www.youtube.com/watch?v=zSWdZVtXT7E',
-    recommendations: FALLBACK_TRENDING.filter((i) => i.tmdbId !== match.tmdbId).slice(0, 6),
+    trailerUrl: null,
+    recommendations: FALLBACK_TRENDING.filter((i) => i.tmdbId !== tmdbId).slice(0, 6),
   };
 }

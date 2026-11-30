@@ -22,23 +22,62 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
-import { AuthModal, type AuthModalMode } from '@/components/AuthModal';
-import { SearchModal } from '@/components/SearchModal';
+import type { AuthModalMode } from '@/components/AuthModal';
 import { Badge } from '@/components/ui/badge';
 import { fetchAuthSession, fetchCapabilities, logoutAccount } from '@/lib/api';
 import { hydrateRemoteTmdbConfig, isTmdbConfigured } from '@/lib/tmdb';
+import { showToast, subscribeAuthPrompt } from '@/lib/uiPrompt';
 import { cn, formatDisplayUsername } from '@/lib/utils';
+import type { AuthUser } from '@/types/media';
+
+const AuthModal = lazy(() =>
+  import('@/components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const SearchModal = lazy(() =>
+  import('@/components/SearchModal').then((m) => ({ default: m.SearchModal }))
+);
 
 export function Navbar() {
   const location = useLocation();
   const queryClient = useQueryClient();
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchMounted, setSearchMounted] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMounted, setAuthMounted] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
+  const [authReason, setAuthReason] = useState<string | null>(null);
+  const authSuccessCallbackRef = useRef<((user?: AuthUser) => void) | undefined>(undefined);
+
+  const openSearch = (nextOpen: boolean) => {
+    if (nextOpen) setSearchMounted(true);
+    setSearchOpen(nextOpen);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchMounted(true);
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    return subscribeAuthPrompt((req) => {
+      setAuthMounted(true);
+      setAuthModalMode(req.mode ?? 'login');
+      setAuthReason(req.reason ?? null);
+      authSuccessCallbackRef.current = req.onSuccess;
+      setAuthModalOpen(true);
+    });
+  }, []);
 
   const authQuery = useQuery({
     queryKey: ['auth'],
@@ -50,12 +89,14 @@ export function Navbar() {
   const capabilitiesQuery = useQuery({
     queryKey: ['capabilities'],
     queryFn: fetchCapabilities,
+    enabled: drawerOpen,
     staleTime: 5 * 60_000,
   });
 
   const configQuery = useQuery({
     queryKey: ['app-config'],
     queryFn: () => hydrateRemoteTmdbConfig(),
+    enabled: drawerOpen,
     staleTime: 60_000,
   });
 
@@ -66,7 +107,10 @@ export function Navbar() {
   const tmdbReady = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
 
   const openAuthModal = (mode: AuthModalMode) => {
+    setAuthMounted(true);
     setAuthModalMode(mode);
+    setAuthReason(null);
+    authSuccessCallbackRef.current = undefined;
     setAuthModalOpen(true);
   };
 
@@ -77,6 +121,7 @@ export function Navbar() {
       queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
       queryClient.invalidateQueries({ queryKey: ['watch-history'] }),
     ]);
+    showToast('Anda telah keluar dari akun');
   };
 
   const desktopNavItems = [
@@ -288,7 +333,7 @@ export function Navbar() {
         <nav className="mt-8 flex flex-1 flex-col items-center gap-2">
           <button
             type="button"
-            onClick={() => setSearchOpen(true)}
+            onClick={() => openSearch(true)}
             aria-label="Cari"
             className={railButton}
           >
@@ -373,16 +418,40 @@ export function Navbar() {
         </nav>
       </div>
 
-      {/* Unified User & Admin Login / Register Modal */}
-      <AuthModal
-        open={authModalOpen}
-        onOpenChange={setAuthModalOpen}
-        mode={authModalMode}
-        onModeChange={setAuthModalMode}
-      />
+      {/* Unified User & Admin Login / Register Modal (lazy-mounted) */}
+      {authMounted ? (
+        <Suspense fallback={null}>
+          <AuthModal
+            open={authModalOpen}
+            onOpenChange={(next) => {
+              setAuthModalOpen(next);
+              if (!next) {
+                setAuthReason(null);
+              }
+            }}
+            mode={authModalMode}
+            onModeChange={setAuthModalMode}
+            reason={authReason}
+            onSuccess={(user) => {
+              const cb = authSuccessCallbackRef.current;
+              authSuccessCallbackRef.current = undefined;
+              setAuthReason(null);
+              if (cb) {
+                cb(user);
+              } else {
+                showToast('Berhasil masuk ke akun', 'success');
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
 
-      {/* Command Search Modal */}
-      <SearchModal open={searchOpen} onOpenChange={setSearchOpen} />
+      {/* Command Search Modal (lazy-mounted) */}
+      {searchMounted ? (
+        <Suspense fallback={null}>
+          <SearchModal open={searchOpen} onOpenChange={openSearch} />
+        </Suspense>
+      ) : null}
 
       {/* Clean Slide-Over Dark-Glass Sidebar Drawer (Navigasi & Status Katalog) */}
       <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
@@ -440,7 +509,7 @@ export function Navbar() {
                   type="button"
                   onClick={() => {
                     setDrawerOpen(false);
-                    setSearchOpen(true);
+                    openSearch(true);
                   }}
                   className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
                 >
@@ -501,7 +570,7 @@ export function Navbar() {
 
           <button
             type="button"
-            onClick={() => setSearchOpen(true)}
+            onClick={() => openSearch(true)}
             className={cn(
               'relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
               searchOpen ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'

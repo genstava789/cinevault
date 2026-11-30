@@ -10,6 +10,7 @@ import {
   sortExtractedSubtitleTracks,
   srtToWebVtt,
 } from '../src/lib/subtitles';
+import { getFallbackDetail } from '../src/lib/fallbackData';
 import { selectCleanHeroAssets } from '../src/lib/tmdb';
 import {
   formatDisplayUsername,
@@ -1510,5 +1511,43 @@ describe('Content Request -> Telegram Bot Endpoint', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+});
+
+describe('Performance & Resilience Guards (/api/tmdb, /api/home, getFallbackDetail)', () => {
+  const baseEnv: Env = {
+    ADMIN_USERNAME: 'admin',
+    ADMIN_PASSWORD: 'demo-admin-password',
+    JWT_SECRET: 'demo-jwt-secret-32-characters-minimum',
+  };
+
+  it('rejects disallowed /api/tmdb paths and handles missing TMDB key cleanly', async () => {
+    const blocked = await app.request('/api/tmdb/account/999', {}, baseEnv);
+    expect(blocked.status).toBe(400);
+
+    const traversal = await app.request('/api/tmdb/movie/..%2Faccount', {}, baseEnv);
+    expect(traversal.status).toBe(400);
+
+    const noKey = await app.request('/api/tmdb/trending/all/day', {}, baseEnv);
+    expect(noKey.status).toBe(503);
+  });
+
+  it('returns 503 on /api/home when D1 binding is absent', async () => {
+    const res = await app.request('/api/home', {}, baseEnv);
+    expect(res.status).toBe(503);
+  });
+
+  it('keeps demo fallback details for curated IDs without leaking Interstellar to unknown CMS IDs', () => {
+    const demo = getFallbackDetail('movie', 157336);
+    expect(demo.title).toBe('Interstellar');
+    expect(demo.overview.length).toBeGreaterThan(10);
+
+    const unknown = getFallbackDetail('movie', 299534);
+    expect(unknown.title).toBe('TMDB #299534');
+    expect(unknown.overview).toBe('');
+    expect(unknown.genres).toEqual([]);
+    expect(unknown.runtimeMinutes).toBeNull();
+    expect(unknown.trailerUrl).toBeNull();
+    expect(unknown.recommendations.length).toBeGreaterThan(0);
   });
 });

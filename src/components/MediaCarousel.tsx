@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type * as React from 'react';
 import { useRef } from 'react';
+import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { MovieCard } from '@/components/MovieCard';
 import { SectionHeader } from '@/components/SectionHeader';
 import { Button } from '@/components/ui/button';
@@ -64,12 +65,14 @@ export function MediaCarousel({
       <SectionHeader title={title} actionHref={viewAllTo} rightSlot={rightSlot} />
 
       {loading ? (
-        <div className="flex gap-3 overflow-hidden md:gap-4">
-          {Array.from({ length: 6 }).map((_, idx) => (
+        <div className="flex gap-3 overflow-hidden pb-1 md:gap-4">
+          {Array.from({ length: 7 }).map((_, idx) => (
             <div
               key={idx}
-              className="aspect-[2/3] w-36 shrink-0 animate-pulse rounded-xl bg-elevated sm:w-42 md:w-48 md:rounded-lg lg:w-52 xl:w-56 2xl:w-60"
-            />
+              className="w-36 shrink-0 sm:w-42 md:w-48 lg:w-52 xl:w-56 2xl:w-60"
+            >
+              <MovieCardSkeleton />
+            </div>
           ))}
         </div>
       ) : cappedItems.length === 0 ? (

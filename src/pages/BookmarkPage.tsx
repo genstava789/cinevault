@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bookmark, Calendar, Film, Play, Star, Trash2, Tv } from 'lucide-react';
+import { Bookmark, Calendar, Film, LogIn, Play, Star, Trash2, Tv } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { fetchAuthSession, fetchBookmarks, removeBookmark } from '@/lib/api';
+import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import { cn, formatDisplayUsername, formatRelativeDate } from '@/lib/utils';
 import type { BookmarkItem, MediaType } from '@/types/media';
 
@@ -32,14 +34,16 @@ export function BookmarkPage() {
   const bookmarksQuery = useQuery({
     queryKey: ['bookmarks', isAuthenticated],
     queryFn: () => fetchBookmarks(isAuthenticated),
+    enabled: isAuthenticated,
     staleTime: 30_000,
   });
 
   const items = useMemo(() => {
+    if (!isAuthenticated) return [];
     const list = bookmarksQuery.data ?? [];
     if (mediaFilter === 'all') return list;
     return list.filter((item) => item.media_type === mediaFilter);
-  }, [bookmarksQuery.data, mediaFilter]);
+  }, [isAuthenticated, bookmarksQuery.data, mediaFilter]);
 
   const handleRemove = async (item: BookmarkItem) => {
     const key = `${item.media_type}:${item.tmdb_id}`;
@@ -47,10 +51,15 @@ export function BookmarkPage() {
     try {
       await removeBookmark(isAuthenticated, item.media_type, item.tmdb_id);
       await queryClient.invalidateQueries({ queryKey: ['bookmarks', isAuthenticated] });
+      showToast('Dihapus dari Bookmark');
+    } catch {
+      showToast('Gagal menghapus Bookmark.', 'error');
     } finally {
       setRemovingKey(null);
     }
   };
+
+  const isLoading = authQuery.isLoading || (isAuthenticated && bookmarksQuery.isLoading);
 
   return (
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
@@ -61,45 +70,79 @@ export function BookmarkPage() {
               <Bookmark className="size-6 text-indigo-400" />
               Bookmark
             </h1>
-            <Badge variant="accent">{bookmarksQuery.data?.length ?? 0} Tersimpan</Badge>
+            {isAuthenticated ? (
+              <Badge variant="accent">{bookmarksQuery.data?.length ?? 0} Tersimpan</Badge>
+            ) : null}
           </div>
           <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
             {sessionUser
               ? `Daftar film dan serial tersimpan untuk ${formatDisplayUsername(sessionUser.username)}.`
-              : 'Tersimpan di browser ini. Masuk untuk menyinkronkan bookmark antar perangkat.'}
+              : 'Masuk ke akun Anda untuk menyimpan dan mengakses daftar Bookmark di semua perangkat.'}
           </p>
         </div>
 
-        <div className="inline-flex w-fit items-center gap-1 rounded-full p-1 glass-pill">
-          {(
-            [
-              { value: 'all', label: 'Semua' },
-              { value: 'movie', label: 'Film' },
-              { value: 'tv', label: 'Serial TV' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.value}
-              type="button"
-              onClick={() => setMediaFilter(tab.value)}
-              className={cn(
-                'cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors',
-                mediaFilter === tab.value
-                  ? 'bg-foreground text-background'
-                  : 'text-zinc-400 hover:text-white'
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {isAuthenticated ? (
+          <div className="inline-flex w-fit items-center gap-1 rounded-full p-1 glass-pill">
+            {(
+              [
+                { value: 'all', label: 'Semua' },
+                { value: 'movie', label: 'Film' },
+                { value: 'tv', label: 'Serial TV' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setMediaFilter(tab.value)}
+                className={cn(
+                  'cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors',
+                  mediaFilter === tab.value
+                    ? 'bg-foreground text-background'
+                    : 'text-zinc-400 hover:text-white'
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
-      {bookmarksQuery.isLoading ? (
+      {isLoading ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="aspect-[2/3] animate-pulse rounded-xl bg-elevated" />
+            <MovieCardSkeleton key={idx} />
           ))}
+        </div>
+      ) : !isAuthenticated ? (
+        <div className="rounded-2xl border border-line bg-card p-10 text-center sm:p-12">
+          <Bookmark className="mx-auto mb-3 size-9 text-indigo-400" />
+          <p className="text-base font-medium tracking-[-0.02em] text-white">
+            Masuk untuk menggunakan Bookmark
+          </p>
+          <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400 sm:text-sm">
+            Simpan film dan serial favorit Anda ke akun LeviStream agar tersinkronisasi otomatis di
+            semua perangkat.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() =>
+                openAuthPrompt({
+                  mode: 'login',
+                  reason:
+                    'Masuk atau daftar akun terlebih dahulu untuk melihat dan menyimpan daftar Bookmark Anda.',
+                })
+              }
+            >
+              <LogIn className="size-4" />
+              Masuk / Daftar Akun
+            </Button>
+            <Button asChild variant="glass" size="sm">
+              <Link to="/movies">Jelajahi Katalog</Link>
+            </Button>
+          </div>
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-line bg-card p-10 text-center sm:p-12">

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Eye, EyeOff, Lock, LogIn, Mail, User, UserPlus } from 'lucide-react';
+import { Bookmark, Eye, EyeOff, Lock, LogIn, Mail, User, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -314,10 +314,18 @@ interface AuthModalProps {
   onOpenChange: (open: boolean) => void;
   mode?: AuthModalMode;
   onModeChange?: (mode: AuthModalMode) => void;
+  reason?: string | null;
   onSuccess?: (user?: AuthUser) => void;
 }
 
-export function AuthModal({ open, onOpenChange, mode, onModeChange, onSuccess }: AuthModalProps) {
+export function AuthModal({
+  open,
+  onOpenChange,
+  mode,
+  onModeChange,
+  reason,
+  onSuccess,
+}: AuthModalProps) {
   const [internalMode, setInternalMode] = useState<AuthModalMode>('login');
   const activeMode = mode ?? internalMode;
   const handleModeChange = onModeChange ?? setInternalMode;
@@ -345,6 +353,13 @@ export function AuthModal({ open, onOpenChange, mode, onModeChange, onSuccess }:
               : 'Buat akun baru menggunakan username, email, dan password.'}
           </DialogDescription>
         </DialogHeader>
+
+        {reason ? (
+          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-primary/40 bg-primary/12 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-100">
+            <Bookmark className="mt-0.5 size-4 shrink-0 text-primary" />
+            <span>{reason}</span>
+          </div>
+        ) : null}
 
         <AuthForm
           mode={activeMode}

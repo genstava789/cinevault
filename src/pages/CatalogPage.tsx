@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
+import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { MovieCard } from '@/components/MovieCard';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
 import {
@@ -262,11 +263,8 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
       </div>
       {isLoading ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-8 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-          {Array.from({ length: 12 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="aspect-[2/3] animate-pulse rounded-xl bg-elevated md:rounded-lg"
-            />
+          {Array.from({ length: 14 }).map((_, idx) => (
+            <MovieCardSkeleton key={idx} />
           ))}
         </div>
       ) : items.length === 0 ? (

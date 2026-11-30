@@ -114,6 +114,13 @@
   text-transform: uppercase;
   color: var(--color-muted-foreground);
 }
+
+/* Unified Glia dark skeleton block */
+@utility skeleton-block {
+  background-color: var(--color-elevated);
+  animation: var(--animate-pulse);
+}
+
 @utility scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;

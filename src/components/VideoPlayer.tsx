@@ -1,17 +1,23 @@
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import type JASSUB from 'jassub';
-import { AlertCircle, ExternalLink, Play } from 'lucide-react';
-import Plyr from 'plyr';
+import { AlertCircle, ExternalLink, Loader2, Play } from 'lucide-react';
+import type Plyr from 'plyr';
 import 'plyr/dist/plyr.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PosterImage } from '@/components/PosterImage';
-import {
-  type ExtractedSubtitleTrack,
-  formatSubtitleTrackLabel,
-  hasDetectedSubtitleLanguage,
-  startEmbeddedSubtitleExtraction,
-} from '@/lib/subtitles';
+import type { ExtractedSubtitleTrack } from '@/lib/subtitles';
 import { formatWatchTimestamp } from '@/lib/utils';
+
+function warmPlayerChunks(type: 'hls' | 'html5' | 'youtube' | 'vimeo' | 'iframe'): void {
+  if (type === 'html5') {
+    void import('plyr');
+    void import('@/lib/subtitles');
+  } else if (type === 'hls') {
+    void import('plyr');
+    void import('hls.js');
+    void import('@/lib/subtitles');
+  }
+}
 
 interface VideoPlayerProps {
   url: string;
@@ -106,6 +112,7 @@ function VideoPlayerInner({
   const playerHostRef = useRef<HTMLDivElement | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [activated, setActivated] = useState(false);
+  const [engineLoading, setEngineLoading] = useState(false);
   const [activationStartSeconds, setActivationStartSeconds] = useState(0);
 
   const onProgressRef = useRef(onProgress);
@@ -206,9 +213,14 @@ function VideoPlayerInner({
       }
     };
 
-    const mountPlyr = (extraOptions?: Plyr.Options, defaultLang = 'id', hasSubtitles = false) => {
+    const mountPlyr = (
+      PlyrCtor: typeof Plyr,
+      extraOptions?: Plyr.Options,
+      defaultLang = 'id',
+      hasSubtitles = false
+    ) => {
       if (disposed) return;
-      plyr = new Plyr(video, {
+      plyr = new PlyrCtor(video, {
         autoplay: true,
         ratio: '16:9',
         invertTime: false,
@@ -580,163 +592,187 @@ function VideoPlayerInner({
     window.addEventListener('pagehide', handlePauseOrSeek);
     emitProgress(true);
 
-    if (kind.type === 'html5') {
-      video.addEventListener('error', handleVideoError);
-      if (
-        isMkv &&
-        !video.canPlayType('video/x-matroska') &&
-        video.canPlayType('video/webm') !== ''
-      ) {
-        retriedWebmFallback = true;
-        const sourceEl = document.createElement('source');
-        sourceEl.src = url;
-        sourceEl.type = 'video/webm';
-        video.appendChild(sourceEl);
-      } else {
-        video.src = url;
-      }
-      // Mount Plyr immediately so playback starts without delay, then attach softsubs as moov/Tracks finishes
-      mountPlyr(undefined, 'id', false);
+    setEngineLoading(true);
 
-      void (async () => {
-        const session = await startEmbeddedSubtitleExtraction(url, abortController.signal).catch(
-          () => null
-        );
-        if (disposed || !session || session.tracks.length === 0) return;
+    void (async () => {
+      try {
+        if (kind.type === 'html5') {
+          const { default: PlyrClass } = await import('plyr');
+          if (disposed) return;
+          setEngineLoading(false);
 
-        const { enqueueCue, getActiveTrackId } = attachExtractedTracksToPlayer(session.tracks);
-
-        // Stream remaining subtitle cues across the full video duration into TextTrack
-        void session.startBackgroundLoading(
-          (trackId, cue) => {
-            enqueueCue(trackId, cue);
-          },
-          () => video.currentTime || 0,
-          () => getActiveTrackId()
-        );
-      })();
-    } else if (Hls.isSupported()) {
-      hls = new Hls({ enableWorker: true });
-      hls.loadSource(url);
-      hls.attachMedia(video);
-
-      const resolveDefaultHlsTrack = (activeHls: Hls): { idx: number; lang: string } => {
-        let indoIdx = -1;
-        let firstDetectedIdx = -1;
-        let firstDetectedLang = 'id';
-        activeHls.subtitleTracks.forEach((t, idx) => {
-          const meta = formatSubtitleTrackLabel(t.lang, t.name, idx);
-          t.name = meta.label;
-          if (meta.isIndonesian && indoIdx === -1) {
-            indoIdx = idx;
+          video.addEventListener('error', handleVideoError);
+          if (
+            isMkv &&
+            !video.canPlayType('video/x-matroska') &&
+            video.canPlayType('video/webm') !== ''
+          ) {
+            retriedWebmFallback = true;
+            const sourceEl = document.createElement('source');
+            sourceEl.src = url;
+            sourceEl.type = 'video/webm';
+            video.appendChild(sourceEl);
+          } else {
+            video.src = url;
           }
-          if (firstDetectedIdx === -1 && hasDetectedSubtitleLanguage(meta)) {
-            firstDetectedIdx = idx;
-            firstDetectedLang = meta.srclang;
-          }
-        });
-        if (indoIdx >= 0) {
-          return { idx: indoIdx, lang: 'id' };
-        }
-        if (firstDetectedIdx >= 0) {
-          return { idx: firstDetectedIdx, lang: firstDetectedLang };
-        }
-        return { idx: -1, lang: 'id' };
-      };
+          // Mount Plyr immediately so playback starts without delay, then attach softsubs as moov/Tracks finishes
+          mountPlyr(PlyrClass, undefined, 'id', false);
 
-      const ensureHlsUndetectedCaptionsOff = (force = false) => {
-        if (!plyr) return;
-        const plyrAny = plyr as unknown as {
-          captions?: { active?: boolean; language?: string; toggled?: boolean };
-          toggleCaptions?: (input?: boolean) => void;
-        };
-        if (plyrAny.captions && (force || !plyrAny.captions.active)) {
-          plyrAny.captions.active = false;
-          plyrAny.captions.language = 'id';
-          if (plyrAny.captions.toggled) {
-            plyrAny.toggleCaptions?.(false);
-          }
-        }
-      };
+          const { startEmbeddedSubtitleExtraction } = await import('@/lib/subtitles');
+          if (disposed) return;
+          const session = await startEmbeddedSubtitleExtraction(url, abortController.signal).catch(
+            () => null
+          );
+          if (disposed || !session || session.tracks.length === 0) return;
 
-      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
-        if (disposed || !hls) return;
-        const resolved = resolveDefaultHlsTrack(hls);
-        if (resolved.idx >= 0) {
-          hls.subtitleTrack = resolved.idx;
-          hls.subtitleDisplay = true;
-        } else {
-          hls.subtitleTrack = -1;
-          hls.subtitleDisplay = false;
-          ensureHlsUndetectedCaptionsOff(false);
-        }
-      });
+          const { enqueueCue, getActiveTrackId } = attachExtractedTracksToPlayer(session.tracks);
 
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (disposed || !hls) return;
-        setPlayerError(null);
-
-        const heights = Array.from(
-          new Set(hls.levels.map((level) => level.height).filter((h) => h > 0))
-        ).sort((a, b) => b - a);
-
-        const activeHls = hls;
-        const resolved = resolveDefaultHlsTrack(activeHls);
-        if (resolved.idx >= 0) {
-          activeHls.subtitleTrack = resolved.idx;
-          activeHls.subtitleDisplay = true;
-        } else {
-          activeHls.subtitleTrack = -1;
-          activeHls.subtitleDisplay = false;
+          // Stream remaining subtitle cues across the full video duration into TextTrack
+          void session.startBackgroundLoading(
+            (trackId, cue) => {
+              enqueueCue(trackId, cue);
+            },
+            () => video.currentTime || 0,
+            () => getActiveTrackId()
+          );
+          return;
         }
 
-        const qualityOptions: Plyr.Options | undefined =
-          heights.length > 0
-            ? {
-                quality: {
-                  default: 0,
-                  forced: true,
-                  options: [0, ...heights],
-                  onChange: (newQuality: number) => {
-                    if (newQuality === 0) {
-                      activeHls.currentLevel = -1;
-                      return;
-                    }
-                    activeHls.levels.forEach((level, levelIndex) => {
-                      if (level.height === newQuality) {
-                        activeHls.currentLevel = levelIndex;
-                      }
-                    });
-                  },
-                },
-                i18n: {
-                  qualityLabel: { 0: 'Auto' },
-                },
+        const [{ default: PlyrClass }, { default: HlsClass }, subtitleHelpers] = await Promise.all([
+          import('plyr'),
+          import('hls.js'),
+          import('@/lib/subtitles'),
+        ]);
+        if (disposed) return;
+        setEngineLoading(false);
+
+        const { formatSubtitleTrackLabel, hasDetectedSubtitleLanguage } = subtitleHelpers;
+
+        if (HlsClass.isSupported()) {
+          hls = new HlsClass({ enableWorker: true });
+          hls.loadSource(url);
+          hls.attachMedia(video);
+
+          const resolveDefaultHlsTrack = (activeHls: Hls): { idx: number; lang: string } => {
+            let indoIdx = -1;
+            let firstDetectedIdx = -1;
+            let firstDetectedLang = 'id';
+            activeHls.subtitleTracks.forEach((t, idx) => {
+              const meta = formatSubtitleTrackLabel(t.lang, t.name, idx);
+              t.name = meta.label;
+              if (meta.isIndonesian && indoIdx === -1) {
+                indoIdx = idx;
               }
-            : undefined;
+              if (firstDetectedIdx === -1 && hasDetectedSubtitleLanguage(meta)) {
+                firstDetectedIdx = idx;
+                firstDetectedLang = meta.srclang;
+              }
+            });
+            if (indoIdx >= 0) {
+              return { idx: indoIdx, lang: 'id' };
+            }
+            if (firstDetectedIdx >= 0) {
+              return { idx: firstDetectedIdx, lang: firstDetectedLang };
+            }
+            return { idx: -1, lang: 'id' };
+          };
 
-        mountPlyr(qualityOptions, resolved.lang, resolved.idx >= 0);
-        if (resolved.idx < 0) {
-          ensureHlsUndetectedCaptionsOff(true);
-        }
-      });
+          const ensureHlsUndetectedCaptionsOff = (force = false) => {
+            if (!plyr) return;
+            const plyrAny = plyr as unknown as {
+              captions?: { active?: boolean; language?: string; toggled?: boolean };
+              toggleCaptions?: (input?: boolean) => void;
+            };
+            if (plyrAny.captions && (force || !plyrAny.captions.active)) {
+              plyrAny.captions.active = false;
+              plyrAny.captions.language = 'id';
+              if (plyrAny.captions.toggled) {
+                plyrAny.toggleCaptions?.(false);
+              }
+            }
+          };
 
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal && !disposed) {
-          setPlayerError('Stream HLS tidak dapat dimuat (periksa CORS atau tautan sumber).');
-        }
-      });
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.addEventListener('error', handleVideoError);
-      video.src = url;
-      mountPlyr();
-    } else {
-      queueMicrotask(() => {
-        if (!disposed) {
+          hls.on(HlsClass.Events.SUBTITLE_TRACKS_UPDATED, () => {
+            if (disposed || !hls) return;
+            const resolved = resolveDefaultHlsTrack(hls);
+            if (resolved.idx >= 0) {
+              hls.subtitleTrack = resolved.idx;
+              hls.subtitleDisplay = true;
+            } else {
+              hls.subtitleTrack = -1;
+              hls.subtitleDisplay = false;
+              ensureHlsUndetectedCaptionsOff(false);
+            }
+          });
+
+          hls.on(HlsClass.Events.MANIFEST_PARSED, () => {
+            if (disposed || !hls) return;
+            setPlayerError(null);
+
+            const heights = Array.from(
+              new Set(hls.levels.map((level) => level.height).filter((h) => h > 0))
+            ).sort((a, b) => b - a);
+
+            const activeHls = hls;
+            const resolved = resolveDefaultHlsTrack(activeHls);
+            if (resolved.idx >= 0) {
+              activeHls.subtitleTrack = resolved.idx;
+              activeHls.subtitleDisplay = true;
+            } else {
+              activeHls.subtitleTrack = -1;
+              activeHls.subtitleDisplay = false;
+            }
+
+            const qualityOptions: Plyr.Options | undefined =
+              heights.length > 0
+                ? {
+                    quality: {
+                      default: 0,
+                      forced: true,
+                      options: [0, ...heights],
+                      onChange: (newQuality: number) => {
+                        if (newQuality === 0) {
+                          activeHls.currentLevel = -1;
+                          return;
+                        }
+                        activeHls.levels.forEach((level, levelIndex) => {
+                          if (level.height === newQuality) {
+                            activeHls.currentLevel = levelIndex;
+                          }
+                        });
+                      },
+                    },
+                    i18n: {
+                      qualityLabel: { 0: 'Auto' },
+                    },
+                  }
+                : undefined;
+
+            mountPlyr(PlyrClass, qualityOptions, resolved.lang, resolved.idx >= 0);
+            if (resolved.idx < 0) {
+              ensureHlsUndetectedCaptionsOff(true);
+            }
+          });
+
+          hls.on(HlsClass.Events.ERROR, (_evt, data) => {
+            if (data.fatal && !disposed) {
+              setPlayerError('Stream HLS tidak dapat dimuat (periksa CORS atau tautan sumber).');
+            }
+          });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.addEventListener('error', handleVideoError);
+          video.src = url;
+          mountPlyr(PlyrClass);
+        } else if (!disposed) {
           setPlayerError('Browser ini tidak mendukung pemutaran HLS.');
         }
-      });
-    }
+      } catch {
+        if (!disposed) {
+          setEngineLoading(false);
+          setPlayerError('Gagal memuat modul pemutar video. Silakan muat ulang halaman.');
+        }
+      }
+    })();
 
     return () => {
       emitProgress(true);
@@ -837,6 +873,8 @@ function VideoPlayerInner({
     return (
       <button
         type="button"
+        onPointerEnter={() => warmPlayerChunks(kind.type)}
+        onFocus={() => warmPlayerChunks(kind.type)}
         onClick={() => {
           setActivationStartSeconds(resumeSeconds);
           setActivated(true);
@@ -927,6 +965,11 @@ function VideoPlayerInner({
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-line bg-black shadow-2xl">
       <div ref={playerHostRef} className="size-full" />
+      {engineLoading && !playerError ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/70">
+          <Loader2 className="size-8 animate-spin text-primary" />
+        </div>
+      ) : null}
       {playerError ? (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/85 p-4 text-center text-sm text-zinc-300">
           <AlertCircle className="size-6 text-rose-400" />

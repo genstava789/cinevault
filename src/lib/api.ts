@@ -154,6 +154,39 @@ export interface PublicPostsResponse {
   offlineFallback?: boolean;
 }
 
+export interface HomeFeedResponse {
+  featured: PostRecord[];
+  latestMovies: PostRecord[];
+  latestSeries: PostRecord[];
+  trending: PostRecord[];
+  offlineFallback?: boolean;
+}
+
+export async function fetchHomeFeed(): Promise<HomeFeedResponse> {
+  try {
+    const res = await fetch(buildUrl('/api/home'), {
+      credentials: 'include',
+      signal: AbortSignal.timeout(6500),
+    });
+    if (!res.ok) throw new Error(`HTTP_${res.status}`);
+    const data = (await res.json()) as Partial<HomeFeedResponse>;
+    return {
+      featured: Array.isArray(data.featured) ? data.featured : [],
+      latestMovies: Array.isArray(data.latestMovies) ? data.latestMovies : [],
+      latestSeries: Array.isArray(data.latestSeries) ? data.latestSeries : [],
+      trending: Array.isArray(data.trending) ? data.trending : [],
+    };
+  } catch {
+    return {
+      featured: FALLBACK_SAMPLE_POSTS.filter((p) => Boolean(p.is_featured)),
+      latestMovies: FALLBACK_SAMPLE_POSTS.filter((p) => p.media_type === 'movie'),
+      latestSeries: FALLBACK_SAMPLE_POSTS.filter((p) => p.media_type === 'tv'),
+      trending: FALLBACK_SAMPLE_POSTS.filter((p) => Boolean(p.is_trending)),
+      offlineFallback: true,
+    };
+  }
+}
+
 export async function fetchPublicPosts(params?: {
   page?: number;
   limit?: number;

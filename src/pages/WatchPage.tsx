@@ -7,19 +7,18 @@ import {
   ChevronRight,
   Clock,
   Film,
-  History,
   LayoutGrid,
   List,
   Play,
+  RefreshCw,
   Sparkles,
   Star,
   Tv,
   Users,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { WatchDetailSkeleton } from '@/components/DetailSkeleton';
-import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MediaCarousel } from '@/components/MediaCarousel';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
@@ -31,15 +30,22 @@ import {
   fetchPostBySlugOrId,
   fetchPostByTmdb,
   fetchPublicConfig,
+  fetchPublicPosts,
   fetchWatchHistory,
   parseVideoServers,
+  postRecordToCard,
   removeBookmark,
   saveBookmark,
   saveWatchHistory,
 } from '@/lib/api';
 import { fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
-import { cn, formatFullDateTime, formatWatchMinuteLabel } from '@/lib/utils';
-import type { MediaType, WatchHistoryItem } from '@/types/media';
+import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
+import { cn, formatFullDateTime } from '@/lib/utils';
+import type { BookmarkItem, MediaType, WatchHistoryItem } from '@/types/media';
+
+const MarkdownRenderer = lazy(() =>
+  import('@/components/MarkdownRenderer').then((m) => ({ default: m.MarkdownRenderer }))
+);
 
 interface DisplayEpisode {
   seasonNumber: number;
@@ -152,6 +158,7 @@ export function WatchPage() {
   const bookmarksQuery = useQuery({
     queryKey: ['bookmarks', isAuthenticated],
     queryFn: () => fetchBookmarks(isAuthenticated),
+    enabled: isAuthenticated,
     staleTime: 30_000,
   });
 
@@ -163,8 +170,9 @@ export function WatchPage() {
 
   const isBookmarked = useMemo(
     () =>
+      isAuthenticated &&
       (bookmarksQuery.data ?? []).some((b) => b.media_type === mediaType && b.tmdb_id === tmdbId),
-    [bookmarksQuery.data, mediaType, tmdbId]
+    [isAuthenticated, bookmarksQuery.data, mediaType, tmdbId]
   );
 
   const savedHistoryItem = useMemo(
@@ -309,10 +317,28 @@ export function WatchPage() {
     return displayEpisodes.find((ep) => Boolean(ep.videoUrl)) ?? displayEpisodes[0];
   }, [displayEpisodes, activeEpisodeKey, seasonParam, epParam, savedHistoryItem]);
 
-  // Wait for CMS post (and TMDB detail when CMS lacks backdrop_url) so thumbnail, backdrop (URL Hero),
-  // and video URL render once cleanly without flickering from TMDB defaults to CMS values.
-  const isInitialLoading =
-    cmsPostQuery.isLoading || (detailQuery.isLoading && (!cmsPost || !cmsPost.backdrop_url));
+  // Wait for both CMS post and TMDB detail so the watch page always renders complete metadata,
+  // synopsis, cast, and recommendations in one shot without partial blank UI.
+  const isInitialLoading = cmsPostQuery.isLoading || detailQuery.isLoading;
+  const isDetailFallback = Boolean(detailQuery.data?.isFallback);
+
+  const fallbackRecsQuery = useQuery({
+    queryKey: ['watch-cms-recs', mediaType],
+    queryFn: () => fetchPublicPosts({ page: 1, limit: 12, mediaType }),
+    enabled: !isInitialLoading && (detail?.recommendations.length ?? 0) === 0,
+    staleTime: 5 * 60_000,
+  });
+
+  const tmdbRecommendations = detail?.recommendations;
+  const recommendationItems = useMemo(() => {
+    if (tmdbRecommendations && tmdbRecommendations.length > 0) {
+      return tmdbRecommendations.slice(0, 20);
+    }
+    return (fallbackRecsQuery.data?.items ?? [])
+      .filter((p) => !(p.media_type === mediaType && p.tmdb_id === tmdbId))
+      .map(postRecordToCard)
+      .slice(0, 20);
+  }, [tmdbRecommendations, fallbackRecsQuery.data, mediaType, tmdbId]);
   const displayTitle = cmsPost?.title || detail?.title || `TMDB #${tmdbId}`;
   const displayPoster = cmsPost?.thumbnail_url || detail?.posterUrl || '';
   const displayBackdrop = cmsPost?.backdrop_url || detail?.backdropUrl || displayPoster;
@@ -357,46 +383,85 @@ export function WatchPage() {
   const resolvedSeason = activeEpisode?.seasonNumber ?? currentSeason;
   const resolvedEpisode = activeEpisode?.episodeNumber ?? 1;
 
-  const initialWatchSeconds = useMemo(() => {
-    if (Number.isInteger(timeParam) && timeParam > 0) {
-      return timeParam;
-    }
-    if (!savedHistoryItem || savedHistoryItem.position_seconds <= 0) {
-      return 0;
-    }
-    if (mediaType === 'movie') {
-      return savedHistoryItem.position_seconds;
-    }
-    if (
-      savedHistoryItem.season_number === resolvedSeason &&
-      savedHistoryItem.episode_number === resolvedEpisode
-    ) {
-      return savedHistoryItem.position_seconds;
-    }
-    return 0;
-  }, [timeParam, savedHistoryItem, mediaType, resolvedSeason, resolvedEpisode]);
+  // Only auto-seek / show resume timestamp when explicitly opened from Riwayat (?t=...)
+  const initialWatchSeconds = useMemo(
+    () => (Number.isInteger(timeParam) && timeParam > 0 ? timeParam : 0),
+    [timeParam]
+  );
 
   const handleToggleBookmark = async () => {
     if (!Number.isInteger(tmdbId) || tmdbId <= 0 || bookmarkPending) return;
+
+    const bookmarkPayload = {
+      tmdb_id: tmdbId,
+      media_type: mediaType,
+      post_slug: resolvedSlug,
+      title: displayTitle,
+      poster_url: displayPoster,
+      backdrop_url: displayBackdrop || null,
+      release_year: displayYear,
+      vote_average: displayRating,
+      release_type: cmsPost?.release_type ?? 'WEB-DL',
+      resolution: cmsPost?.resolution || cmsPost?.quality_label || '1080p',
+    };
+
+    if (!isAuthenticated) {
+      openAuthPrompt({
+        mode: 'login',
+        reason: `Masuk atau daftar akun terlebih dahulu untuk menyimpan "${displayTitle}" ke daftar Bookmark Anda.`,
+        onSuccess: () => {
+          void (async () => {
+            try {
+              const saved = await saveBookmark(true, bookmarkPayload);
+              queryClient.setQueryData<BookmarkItem[]>(['bookmarks', true], (prev = []) => [
+                saved,
+                ...prev.filter((b) => !(b.media_type === mediaType && b.tmdb_id === tmdbId)),
+              ]);
+              await queryClient.invalidateQueries({ queryKey: ['bookmarks'] });
+              showToast('Ditambahkan ke Bookmark', 'success');
+            } catch {
+              showToast('Berhasil masuk. Klik Bookmark sekali lagi untuk menyimpan.');
+            }
+          })();
+        },
+      });
+      return;
+    }
+
+    const queryKey = ['bookmarks', true] as const;
+    const previous = queryClient.getQueryData<BookmarkItem[]>(queryKey) ?? [];
+    const wasBookmarked = isBookmarked;
+
     setBookmarkPending(true);
+    if (wasBookmarked) {
+      queryClient.setQueryData<BookmarkItem[]>(
+        queryKey,
+        previous.filter((b) => !(b.media_type === mediaType && b.tmdb_id === tmdbId))
+      );
+    } else {
+      const optimisticItem: BookmarkItem = {
+        ...bookmarkPayload,
+        created_at: new Date().toISOString(),
+      };
+      queryClient.setQueryData<BookmarkItem[]>(queryKey, [optimisticItem, ...previous]);
+    }
+
     try {
-      if (isBookmarked) {
-        await removeBookmark(isAuthenticated, mediaType, tmdbId);
+      if (wasBookmarked) {
+        await removeBookmark(true, mediaType, tmdbId);
+        showToast('Dihapus dari Bookmark');
       } else {
-        await saveBookmark(isAuthenticated, {
-          tmdb_id: tmdbId,
-          media_type: mediaType,
-          post_slug: resolvedSlug,
-          title: displayTitle,
-          poster_url: displayPoster,
-          backdrop_url: displayBackdrop || null,
-          release_year: displayYear,
-          vote_average: displayRating,
-          release_type: cmsPost?.release_type ?? 'WEB-DL',
-          resolution: cmsPost?.resolution || cmsPost?.quality_label || '1080p',
-        });
+        const saved = await saveBookmark(true, bookmarkPayload);
+        queryClient.setQueryData<BookmarkItem[]>(queryKey, (curr = []) => [
+          saved,
+          ...curr.filter((b) => !(b.media_type === mediaType && b.tmdb_id === tmdbId)),
+        ]);
+        showToast('Ditambahkan ke Bookmark', 'success');
       }
-      await queryClient.invalidateQueries({ queryKey: ['bookmarks', isAuthenticated] });
+      void queryClient.invalidateQueries({ queryKey });
+    } catch {
+      queryClient.setQueryData<BookmarkItem[]>(queryKey, previous);
+      showToast('Gagal memperbarui Bookmark. Silakan coba lagi.', 'error');
     } finally {
       setBookmarkPending(false);
     }
@@ -688,7 +753,22 @@ export function WatchPage() {
               </div>
             </div>
 
-            {displayEpisodes.length === 0 ? (
+            {seasonEpisodesQuery.isLoading && displayEpisodes.length === 0 ? (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" aria-hidden="true">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-3 rounded-xl border border-line bg-card p-2.5"
+                  >
+                    <div className="aspect-video w-24 shrink-0 skeleton-block rounded-lg" />
+                    <div className="flex-1 space-y-2">
+                      <div className="h-3 w-14 skeleton-block rounded" />
+                      <div className="h-3.5 w-36 max-w-full skeleton-block rounded" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : displayEpisodes.length === 0 ? (
               <p className="py-6 text-center text-xs text-zinc-400">
                 Daftar episode untuk Season {currentSeason} belum tersedia.
               </p>
@@ -889,13 +969,6 @@ export function WatchPage() {
                       {detail.runtimeMinutes} mnt
                     </Badge>
                   ) : null}
-
-                  {savedHistoryItem && savedHistoryItem.position_seconds > 0 ? (
-                    <Badge variant="accent">
-                      <History className="size-3" />
-                      Terakhir: {formatWatchMinuteLabel(savedHistoryItem.position_seconds)}
-                    </Badge>
-                  ) : null}
                 </div>
 
                 {detail?.tagline ? (
@@ -917,12 +990,34 @@ export function WatchPage() {
               </div>
             ) : null}
 
-            {/* TMDB Overview */}
+            {/* TMDB Overview (with resilient fallback if TMDB is temporarily unreachable) */}
             {detail?.overview ? (
               <div className="rounded-2xl border border-line bg-card p-5 sm:p-6">
                 <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
                   {detail.overview}
                 </p>
+              </div>
+            ) : !cmsPost?.markdown_content ? (
+              <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-line bg-card p-5 sm:flex-row sm:items-center sm:p-6">
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {isDetailFallback
+                    ? 'Detail sinopsis dan daftar pemeran sedang tidak dapat dimuat dari server metadata.'
+                    : 'Sinopsis untuk judul ini belum tersedia.'}
+                </p>
+                {isDetailFallback ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={detailQuery.isFetching}
+                    onClick={() => void detailQuery.refetch()}
+                  >
+                    <RefreshCw
+                      className={cn('size-3.5', detailQuery.isFetching && 'animate-spin')}
+                    />
+                    Muat Ulang Detail
+                  </Button>
+                ) : null}
               </div>
             ) : null}
 
@@ -938,7 +1033,17 @@ export function WatchPage() {
                     Dipublikasikan: {formatFullDateTime(cmsPost.published_at)}
                   </span>
                 </div>
-                <MarkdownRenderer content={cmsPost.markdown_content} />
+                <Suspense
+                  fallback={
+                    <div className="space-y-2.5" aria-hidden="true">
+                      <div className="h-3.5 w-full skeleton-block rounded" />
+                      <div className="h-3.5 w-5/6 skeleton-block rounded" />
+                      <div className="h-3.5 w-2/3 skeleton-block rounded" />
+                    </div>
+                  }
+                >
+                  <MarkdownRenderer content={cmsPost.markdown_content} />
+                </Suspense>
               </div>
             ) : null}
 
@@ -971,9 +1076,13 @@ export function WatchPage() {
         </section>
 
         {/* 5. Recommendations */}
-        {detail?.recommendations.length ? (
+        {recommendationItems.length > 0 || fallbackRecsQuery.isLoading ? (
           <section className="mt-12">
-            <MediaCarousel title="Rekomendasi Serupa" items={detail.recommendations.slice(0, 20)} />
+            <MediaCarousel
+              title="Rekomendasi Serupa"
+              items={recommendationItems}
+              loading={recommendationItems.length === 0 && fallbackRecsQuery.isLoading}
+            />
           </section>
         ) : null}
       </div>

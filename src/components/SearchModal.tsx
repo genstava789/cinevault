@@ -71,18 +71,6 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  // Keyboard shortcut Cmd/Ctrl + K
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        onOpenChange(!open);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onOpenChange]);
-
   const addToHistory = (term: string) => {
     const clean = term.trim();
     if (!clean) return;
@@ -355,8 +343,25 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       </h2>
                     </div>
 
-                    <div className="space-y-2">
-                      {trendingList.map((item, idx) => (
+                    {trendingFallbackQuery.isLoading ? (
+                      <div className="space-y-2">
+                        {Array.from({ length: 5 }).map((_, idx) => (
+                          <div
+                            key={idx}
+                            aria-hidden="true"
+                            className="flex items-center gap-3 rounded-xl border border-line bg-card p-2.5"
+                          >
+                            <div className="h-15 w-11 shrink-0 skeleton-block rounded-lg" />
+                            <div className="flex-1 space-y-2">
+                              <div className="h-3.5 w-44 max-w-full skeleton-block rounded" />
+                              <div className="h-3 w-20 skeleton-block rounded" />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {trendingList.map((item, idx) => (
                         <button
                           key={item.id}
                           type="button"
@@ -396,8 +401,9 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                             </Badge>
                           </div>
                         </button>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </section>
                 </div>
               ) : searchResultsQuery.isFetching ? (

@@ -567,7 +567,146 @@ app.get('/api/subtitle-extract', async (c) => {
   }
 });
 
-// ---------- Public Posts Catalog ----------
+// ---------- Public Posts Catalog & Home Batch Feed ----------
+
+const ALLOWED_TMDB_PATH_PREFIXES = [
+  '/trending/',
+  '/movie/',
+  '/tv/',
+  '/discover/',
+  '/search/',
+] as const;
+
+app.get('/api/tmdb/*', async (c) => {
+  const reqUrl = new URL(c.req.url);
+  const tmdbPath = reqUrl.pathname.replace(/^\/api\/tmdb/, '');
+  if (
+    !tmdbPath ||
+    tmdbPath.includes('..') ||
+    !ALLOWED_TMDB_PATH_PREFIXES.some((prefix) => tmdbPath.startsWith(prefix))
+  ) {
+    return c.json({ error: 'Path TMDB tidak diizinkan.' }, 400);
+  }
+
+  const cred = await getResolvedTmdbApiKey(c.env);
+  if (!cred || cred === 'your_tmdb_api_key_or_read_access_token') {
+    return c.json({ error: 'TMDB API key belum dikonfigurasi.' }, 503);
+  }
+
+  const ttlSeconds = tmdbPath.includes('/images')
+    ? 86400
+    : tmdbPath.startsWith('/search/')
+      ? 300
+      : 900;
+
+  const cacheStorage =
+    typeof caches !== 'undefined'
+      ? (caches as unknown as { default?: Cache }).default
+      : undefined;
+  const cacheKeyUrl = new URL(reqUrl.toString());
+  cacheKeyUrl.searchParams.delete('api_key');
+  const cacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
+
+  if (cacheStorage) {
+    const cachedRes = await cacheStorage.match(cacheKey).catch(() => undefined);
+    if (cachedRes) {
+      return cachedRes;
+    }
+  }
+
+  const isBearer = cred.startsWith('eyJ') || cred.length > 40;
+  const upstreamUrl = new URL(`https://api.themoviedb.org/3${tmdbPath}`);
+  reqUrl.searchParams.forEach((value, key) => {
+    if (key !== 'api_key') {
+      upstreamUrl.searchParams.set(key, value);
+    }
+  });
+  if (
+    !upstreamUrl.searchParams.has('language') &&
+    !upstreamUrl.searchParams.has('include_image_language')
+  ) {
+    upstreamUrl.searchParams.set('language', 'en-US');
+  }
+  if (!isBearer) {
+    upstreamUrl.searchParams.set('api_key', cred);
+  }
+
+  try {
+    const upstream = await fetch(upstreamUrl.toString(), {
+      headers: {
+        Accept: 'application/json',
+        ...(isBearer ? { Authorization: `Bearer ${cred}` } : {}),
+      },
+      signal: AbortSignal.timeout(6500),
+    });
+
+    if (!upstream.ok) {
+      return c.json({ error: `TMDB_${upstream.status}` }, upstream.status as 400 | 404 | 429 | 502);
+    }
+
+    const bodyText = await upstream.text();
+    const response = new Response(bodyText, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': `public, max-age=${ttlSeconds}, s-maxage=${ttlSeconds}, stale-while-revalidate=3600`,
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+
+    if (cacheStorage) {
+      const putPromise = cacheStorage.put(cacheKey, response.clone()).catch(() => undefined);
+      try {
+        c.executionCtx.waitUntil(putPromise);
+      } catch {
+        // Ignore when running in unit tests without an ExecutionContext
+      }
+    }
+
+    return response;
+  } catch (err) {
+    console.error('GET /api/tmdb/* error:', err);
+    return c.json({ error: 'Gagal menghubungi layanan TMDB.' }, 502);
+  }
+});
+
+app.get('/api/home', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const nowIso = new Date().toISOString();
+  const baseWhere = "status = 'published' AND published_at <= ?";
+  const orderLimit = 'ORDER BY published_at DESC, id DESC LIMIT ?';
+
+  try {
+    const [featuredRes, moviesRes, seriesRes, trendingRes] = await c.env.DB.batch<PostRecord>([
+      c.env.DB.prepare(
+        `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_featured = 1 ${orderLimit}`
+      ).bind(nowIso, 10),
+      c.env.DB.prepare(
+        `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'movie' ${orderLimit}`
+      ).bind(nowIso, 20),
+      c.env.DB.prepare(
+        `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'tv' ${orderLimit}`
+      ).bind(nowIso, 20),
+      c.env.DB.prepare(
+        `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_trending = 1 ${orderLimit}`
+      ).bind(nowIso, 20),
+    ]);
+
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return c.json({
+      featured: featuredRes.results ?? [],
+      latestMovies: moviesRes.results ?? [],
+      latestSeries: seriesRes.results ?? [],
+      trending: trendingRes.results ?? [],
+    });
+  } catch (err) {
+    console.error('GET /api/home error:', err);
+    return c.json({ error: 'Gagal memuat data beranda dari D1.' }, 500);
+  }
+});
 
 app.get('/api/posts', async (c) => {
   if (!c.env.DB) {
@@ -1613,7 +1752,7 @@ app.post('/api/upload', async (c) => {
   }
 
   const formData = await c.req.formData().catch(() => null);
-  const file = formData?.get('file');
+  const file = formData ? (formData.get('file') as unknown) : null;
   if (!(file instanceof File)) {
     return c.json({ error: 'Field file wajib disertakan.' }, 400);
   }

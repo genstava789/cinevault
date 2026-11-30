@@ -1,10 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router';
-import { GridSkeleton, WatchDetailSkeleton } from '@/components/DetailSkeleton';
+import {
+  GenreSkeleton,
+  GridSkeleton,
+  RequestSkeleton,
+  WatchDetailSkeleton,
+} from '@/components/DetailSkeleton';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { ScrollToTop } from '@/components/ScrollToTop';
+import { ToastViewport } from '@/components/ToastViewport';
 import { HomePage } from '@/pages/HomePage';
 
 const CatalogPage = lazy(() =>
@@ -27,6 +33,8 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
+      staleTime: 60_000,
+      gcTime: 10 * 60_000,
       refetchOnWindowFocus: false,
     },
   },
@@ -61,7 +69,7 @@ export function App() {
               <Route
                 path="/genre"
                 element={
-                  <Suspense fallback={<GridSkeleton />}>
+                  <Suspense fallback={<GenreSkeleton />}>
                     <GenrePage />
                   </Suspense>
                 }
@@ -93,7 +101,7 @@ export function App() {
               <Route
                 path="/request"
                 element={
-                  <Suspense fallback={<GridSkeleton />}>
+                  <Suspense fallback={<RequestSkeleton />}>
                     <RequestPage />
                   </Suspense>
                 }
@@ -110,6 +118,7 @@ export function App() {
             </Routes>
           </div>
           <Footer />
+          <ToastViewport />
         </div>
       </BrowserRouter>
     </QueryClientProvider>
