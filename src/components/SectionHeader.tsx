@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type * as React from 'react';
 import { Link } from 'react-router';
 import { cn } from '@/lib/utils';
@@ -25,16 +25,16 @@ export function SectionHeader({
       </h2>
 
       <div className="flex shrink-0 items-center gap-2.5">
+        {rightSlot}
         {actionHref ? (
           <Link
             to={actionHref}
-            className="inline-flex items-center gap-1 font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase transition-colors hover:text-primary sm:text-[11px]"
+            className="group inline-flex items-center gap-1.5 rounded-full border border-line bg-card/85 px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-all duration-200 hover:border-primary/50 hover:bg-primary/15 hover:text-white"
           >
-            {actionLabel}
-            <ArrowUpRight className="size-3" />
+            <span>{actionLabel}</span>
+            <ChevronRight className="size-3.5 text-indigo-300 transition-transform duration-200 group-hover:translate-x-0.5" />
           </Link>
         ) : null}
-        {rightSlot}
       </div>
     </div>
   );

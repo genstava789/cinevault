@@ -5,7 +5,9 @@ import type {
   AuthUser,
   BookmarkItem,
   CapabilitiesResponse,
+  CommunityRequestItem,
   EpisodeRecord,
+  ExistingCmsPostSummary,
   LibraryMediaInput,
   MediaCardItem,
   MediaType,
@@ -705,39 +707,143 @@ export async function clearWatchHistory(authenticated: boolean): Promise<void> {
 export interface ContentRequestInput {
   title: string;
   media_type: MediaType;
+  tmdb_id?: number | null;
   release_year?: string;
-  requester_name?: string;
+  poster_url?: string | null;
+  backdrop_url?: string | null;
+  vote_average?: number | null;
   notes?: string;
+}
+
+export type SubmitContentRequestResult =
+  | {
+      ok: true;
+      message: string;
+      item: CommunityRequestItem;
+    }
+  | {
+      ok: false;
+      code?: 'AUTH_REQUIRED' | 'ALREADY_IN_CMS' | 'DUPLICATE_REQUEST';
+      error: string;
+      existingPost?: ExistingCmsPostSummary;
+      existingRequest?: CommunityRequestItem;
+    };
+
+export async function fetchCommunityRequests(params?: {
+  sort?: 'popular' | 'newest';
+  q?: string;
+}): Promise<CommunityRequestItem[]> {
+  const url = new URL(
+    buildUrl('/api/requests'),
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
+  );
+  if (params?.sort) url.searchParams.set('sort', params.sort);
+  if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
+
+  try {
+    const res = await fetch(url.pathname + url.search, {
+      credentials: 'include',
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json().catch(() => ({}))) as { items?: CommunityRequestItem[] };
+    return Array.isArray(data.items) ? data.items : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function submitContentRequest(
   input: ContentRequestInput
-): Promise<{ ok: boolean; message?: string; error?: string }> {
-  const res = await fetch(buildUrl('/api/request'), {
+): Promise<SubmitContentRequestResult> {
+  const res = await fetch(buildUrl('/api/requests'), {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
     body: JSON.stringify({
       title: input.title.trim(),
       media_type: input.media_type,
+      tmdb_id: input.tmdb_id ?? null,
       release_year: input.release_year?.trim() || '',
-      requester_name: input.requester_name?.trim() || '',
+      poster_url: input.poster_url ?? null,
+      backdrop_url: input.backdrop_url ?? null,
+      vote_average: input.vote_average ?? null,
       notes: input.notes?.trim() || '',
     }),
   });
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
+    code?: 'AUTH_REQUIRED' | 'ALREADY_IN_CMS' | 'DUPLICATE_REQUEST';
     message?: string;
     error?: string;
+    item?: CommunityRequestItem;
+    existingPost?: ExistingCmsPostSummary;
+    existingRequest?: CommunityRequestItem;
   };
-  if (!res.ok || !data.ok) {
+  if (!res.ok || !data.ok || !data.item) {
     return {
       ok: false,
+      code: data.code,
       error: data.error || 'Gagal mengirim request ke server.',
+      existingPost: data.existingPost,
+      existingRequest: data.existingRequest,
     };
   }
   return {
     ok: true,
-    message: data.message || 'Request berhasil dikirim ke admin via Telegram.',
+    message: data.message || 'Request berhasil dipublikasikan ke daftar komunitas!',
+    item: data.item,
   };
+}
+
+export async function voteContentRequest(
+  requestId: number,
+  vote: -1 | 0 | 1
+): Promise<{
+  ok: boolean;
+  code?: 'AUTH_REQUIRED';
+  error?: string;
+  upvotes?: number;
+  downvotes?: number;
+  score?: number;
+  user_vote?: number;
+}> {
+  const res = await fetch(buildUrl(`/api/requests/${requestId}/vote`), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({ vote }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    code?: 'AUTH_REQUIRED';
+    error?: string;
+    upvotes?: number;
+    downvotes?: number;
+    score?: number;
+    user_vote?: number;
+  };
+  if (!res.ok || !data.ok) {
+    return {
+      ok: false,
+      code: data.code,
+      error: data.error || 'Gagal menyimpan suara.',
+    };
+  }
+  return {
+    ok: true,
+    upvotes: data.upvotes,
+    downvotes: data.downvotes,
+    score: data.score,
+    user_vote: data.user_vote,
+  };
+}
+
+export async function deleteContentRequest(requestId: number): Promise<boolean> {
+  const res = await fetch(buildUrl(`/api/requests/${requestId}`), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  return res.ok;
 }

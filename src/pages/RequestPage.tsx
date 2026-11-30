@@ -1,33 +1,114 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Calendar,
   CheckCircle2,
-  ExternalLink,
+  Clock,
   Film,
+  Flame,
+  Loader2,
+  LogIn,
   MessageSquarePlus,
+  Play,
+  Search,
   Send,
   Sparkles,
+  Star,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
   Tv,
+  X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { fetchAuthSession, fetchPublicPosts, submitContentRequest } from '@/lib/api';
-import { cn, formatDisplayUsername } from '@/lib/utils';
-import type { MediaType } from '@/types/media';
+import {
+  deleteContentRequest,
+  fetchAuthSession,
+  fetchCommunityRequests,
+  fetchPublicPosts,
+  submitContentRequest,
+  voteContentRequest,
+} from '@/lib/api';
+import { searchTmdb } from '@/lib/tmdb';
+import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
+import { cn, formatDisplayUsername, formatRelativeDate } from '@/lib/utils';
+import type {
+  CommunityRequestItem,
+  ExistingCmsPostSummary,
+  MediaCardItem,
+  MediaType,
+  PostRecord,
+} from '@/types/media';
+
+type BoardSort = 'popular' | 'newest';
+
+const RELEASE_YEAR_OPTIONS: readonly string[] = (() => {
+  const maxYear = new Date().getFullYear() + 1;
+  const years: string[] = [];
+  for (let y = maxYear; y >= 1970; y--) {
+    years.push(String(y));
+  }
+  return years;
+})();
+
+function normalizeTitleKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function buildCmsWatchUrl(post: Pick<ExistingCmsPostSummary, 'media_type' | 'tmdb_id' | 'slug'>): string {
+  return `/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`;
+}
+
+function postToSummary(post: PostRecord): ExistingCmsPostSummary {
+  return {
+    id: post.id,
+    tmdb_id: post.tmdb_id,
+    media_type: post.media_type,
+    title: post.title,
+    slug: post.slug,
+    thumbnail_url: post.thumbnail_url,
+    release_year: post.release_year,
+    vote_average: post.vote_average,
+  };
+}
 
 export function RequestPage() {
-  const [mediaType, setMediaType] = useState<MediaType>('movie');
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  // Form state (universal Movie + TV, no manual content-type or username input)
   const [title, setTitle] = useState('');
   const [debouncedTitle, setDebouncedTitle] = useState('');
+  const [selectedMedia, setSelectedMedia] = useState<MediaCardItem | null>(null);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [releaseYear, setReleaseYear] = useState('');
-  const [requesterName, setRequesterName] = useState('');
   const [notes, setNotes] = useState('');
-
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Community board state
+  const [boardSort, setBoardSort] = useState<BoardSort>('popular');
+  const [boardSearch, setBoardSearch] = useState('');
+  const [highlightedRequestId, setHighlightedRequestId] = useState<number | null>(null);
+  const [votingId, setVotingId] = useState<number | null>(null);
+
+  // Popups for "Already in CMS" & "Duplicate Community Request"
+  const [existingCmsPopup, setExistingCmsPopup] = useState<ExistingCmsPostSummary | null>(null);
+  const [duplicateRequestPopup, setDuplicateRequestPopup] =
+    useState<CommunityRequestItem | null>(null);
+
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
   const authQuery = useQuery({
     queryKey: ['auth'],
@@ -36,67 +117,356 @@ export function RequestPage() {
     retry: false,
   });
   const sessionUser = authQuery.data?.authenticated ? authQuery.data.user : null;
+  const isAuthenticated = Boolean(sessionUser);
+  const isAdmin = sessionUser?.role === 'admin';
+  const currentAccountKey = sessionUser
+    ? sessionUser.role === 'admin'
+      ? 'admin'
+      : sessionUser.id
+        ? `user:${sessionUser.id}`
+        : ''
+    : '';
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedTitle(title.trim());
-    }, 300);
+    }, 280);
     return () => window.clearTimeout(timer);
   }, [title]);
 
-  const existingCmsQuery = useQuery({
-    queryKey: ['request-cms-check', mediaType, debouncedTitle],
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  // Universal TMDB multi search (Movie + TV simultaneously)
+  const tmdbSuggestQuery = useQuery({
+    queryKey: ['request-tmdb-suggest', debouncedTitle],
+    queryFn: () => searchTmdb(debouncedTitle, 'multi'),
+    enabled: isAuthenticated && !selectedMedia && debouncedTitle.length >= 2,
+    staleTime: 5 * 60_000,
+  });
+
+  // Check published CMS posts matching typed query
+  const cmsCheckQuery = useQuery({
+    queryKey: ['request-cms-check', debouncedTitle],
     queryFn: () =>
       fetchPublicPosts({
         page: 1,
-        limit: 4,
-        mediaType,
+        limit: 8,
+        mediaType: 'all',
         q: debouncedTitle,
       }),
-    enabled: debouncedTitle.length >= 2,
+    enabled: isAuthenticated && debouncedTitle.length >= 2,
     staleTime: 30_000,
   });
 
-  const existingMatches = existingCmsQuery.data?.offlineFallback
-    ? []
-    : (existingCmsQuery.data?.items ?? []);
+  // Community Requests list
+  const communityQuery = useQuery({
+    queryKey: ['community-requests', boardSort, isAuthenticated],
+    queryFn: () => fetchCommunityRequests({ sort: boardSort }),
+    staleTime: 15_000,
+  });
+
+  const allCommunityItems = useMemo(
+    () => communityQuery.data ?? [],
+    [communityQuery.data]
+  );
+
+  const filteredCommunityItems = useMemo(() => {
+    const q = boardSearch.trim().toLowerCase();
+    if (!q) return allCommunityItems;
+    return allCommunityItems.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.requester_username.toLowerCase().includes(q) ||
+        (item.release_year && item.release_year.includes(q))
+    );
+  }, [allCommunityItems, boardSearch]);
+
+  const cmsMatches = useMemo(
+    () => (cmsCheckQuery.data?.offlineFallback ? [] : (cmsCheckQuery.data?.items ?? [])),
+    [cmsCheckQuery.data]
+  );
+
+  const suggestions = useMemo(
+    () => (tmdbSuggestQuery.data?.items ?? []).slice(0, 6),
+    [tmdbSuggestQuery.data]
+  );
+
+  const findMatchingCmsPost = (
+    tmdbId: number | null,
+    mediaType: MediaType | null,
+    rawTitle: string,
+    year?: string | null
+  ): ExistingCmsPostSummary | null => {
+    if (tmdbId && mediaType) {
+      const byId = cmsMatches.find((p) => p.tmdb_id === tmdbId && p.media_type === mediaType);
+      if (byId) return postToSummary(byId);
+    }
+    const norm = normalizeTitleKey(rawTitle);
+    if (!norm) return null;
+    const byTitle = cmsMatches.find(
+      (p) =>
+        normalizeTitleKey(p.title) === norm &&
+        (!year || !p.release_year || p.release_year === year)
+    );
+    return byTitle ? postToSummary(byTitle) : null;
+  };
+
+  const findMatchingCommunityRequest = (
+    tmdbId: number | null,
+    mediaType: MediaType | null,
+    rawTitle: string,
+    year?: string | null
+  ): CommunityRequestItem | null => {
+    if (tmdbId && mediaType) {
+      const byId = allCommunityItems.find(
+        (r) => r.tmdb_id === tmdbId && r.media_type === mediaType
+      );
+      if (byId) return byId;
+    }
+    const norm = normalizeTitleKey(rawTitle);
+    if (!norm) return null;
+    return (
+      allCommunityItems.find(
+        (r) =>
+          r.normalized_title === norm && (!year || !r.release_year || r.release_year === year)
+      ) ?? null
+    );
+  };
+
+  const resetForm = () => {
+    setTitle('');
+    setDebouncedTitle('');
+    setSelectedMedia(null);
+    setReleaseYear('');
+    setNotes('');
+    setDropdownOpen(false);
+    setError(null);
+  };
+
+  const scrollToRequestCard = (requestId: number) => {
+    setHighlightedRequestId(requestId);
+    window.setTimeout(() => {
+      const el = document.getElementById(`request-card-${requestId}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+    window.setTimeout(() => {
+      setHighlightedRequestId((curr) => (curr === requestId ? null : curr));
+    }, 3500);
+  };
+
+  const handleSelectSuggestion = (item: MediaCardItem) => {
+    setDropdownOpen(false);
+    setError(null);
+
+    // 1. If already available in CMS -> pop up direct watch dialog
+    const existingCms = findMatchingCmsPost(
+      item.tmdbId,
+      item.mediaType,
+      item.title,
+      item.releaseYear
+    );
+    if (existingCms) {
+      setExistingCmsPopup(existingCms);
+      return;
+    }
+
+    // 2. If already requested by community -> pop up anti-duplicate upvote dialog
+    const existingReq = findMatchingCommunityRequest(
+      item.tmdbId,
+      item.mediaType,
+      item.title,
+      item.releaseYear
+    );
+    if (existingReq) {
+      setDuplicateRequestPopup(existingReq);
+      return;
+    }
+
+    setSelectedMedia(item);
+    setTitle(item.title);
+    if (item.releaseYear && RELEASE_YEAR_OPTIONS.includes(item.releaseYear)) {
+      setReleaseYear(item.releaseYear);
+    }
+  };
+
+  const handleVote = async (item: CommunityRequestItem, targetDirection: 1 | -1) => {
+    if (!isAuthenticated) {
+      openAuthPrompt({
+        mode: 'login',
+        reason: `Masuk atau daftar akun terlebih dahulu untuk memberikan suara pada request "${item.title}".`,
+      });
+      return;
+    }
+    if (votingId === item.id) return;
+
+    const nextVote: -1 | 0 | 1 = item.user_vote === targetDirection ? 0 : targetDirection;
+    const queryKey = ['community-requests', boardSort, isAuthenticated] as const;
+    const prevList = queryClient.getQueryData<CommunityRequestItem[]>(queryKey) ?? [];
+
+    // Optimistic vote calculation
+    const deltaUp = (nextVote === 1 ? 1 : 0) - (item.user_vote === 1 ? 1 : 0);
+    const deltaDown = (nextVote === -1 ? 1 : 0) - (item.user_vote === -1 ? 1 : 0);
+
+    setVotingId(item.id);
+    queryClient.setQueryData<CommunityRequestItem[]>(
+      queryKey,
+      prevList.map((r) =>
+        r.id === item.id
+          ? {
+              ...r,
+              upvotes: Math.max(0, r.upvotes + deltaUp),
+              downvotes: Math.max(0, r.downvotes + deltaDown),
+              score: r.score + deltaUp - deltaDown,
+              user_vote: nextVote,
+            }
+          : r
+      )
+    );
+
+    try {
+      const res = await voteContentRequest(item.id, nextVote);
+      if (!res.ok) {
+        queryClient.setQueryData<CommunityRequestItem[]>(queryKey, prevList);
+        if (res.code === 'AUTH_REQUIRED') {
+          openAuthPrompt({
+            mode: 'login',
+            reason: 'Sesi Anda telah berakhir. Silakan masuk kembali untuk memberikan suara.',
+          });
+        } else {
+          showToast(res.error || 'Gagal menyimpan suara.', 'error');
+        }
+        return;
+      }
+
+      queryClient.setQueryData<CommunityRequestItem[]>(queryKey, (curr = []) =>
+        curr.map((r) =>
+          r.id === item.id
+            ? {
+                ...r,
+                upvotes: res.upvotes ?? r.upvotes,
+                downvotes: res.downvotes ?? r.downvotes,
+                score: res.score ?? r.score,
+                user_vote: res.user_vote ?? nextVote,
+              }
+            : r
+        )
+      );
+    } catch {
+      queryClient.setQueryData<CommunityRequestItem[]>(queryKey, prevList);
+      showToast('Gagal menghubungi server.', 'error');
+    } finally {
+      setVotingId(null);
+    }
+  };
+
+  const handleDeleteRequest = async (item: CommunityRequestItem) => {
+    if (!window.confirm(`Hapus request "${item.title}"?`)) return;
+    const ok = await deleteContentRequest(item.id);
+    if (ok) {
+      await queryClient.invalidateQueries({ queryKey: ['community-requests'] });
+      showToast('Request berhasil dihapus');
+    } else {
+      showToast('Gagal menghapus request.', 'error');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccessMessage(null);
 
-    if (!title.trim()) {
+    if (!isAuthenticated) {
+      openAuthPrompt({
+        mode: 'login',
+        reason: 'Masuk atau daftar akun terlebih dahulu untuk mengirim request film & serial.',
+      });
+      return;
+    }
+
+    const cleanTitle = (selectedMedia?.title || title).trim();
+    if (!cleanTitle) {
       setError('Judul film atau serial wajib diisi.');
       return;
     }
 
-    if (releaseYear.trim() && !/^\d{4}$/.test(releaseYear.trim())) {
-      setError('Tahun rilis harus berupa 4 digit angka (contoh: 2024).');
+    // Best-match metadata if user typed title without clicking suggestion
+    const inferredMatch =
+      selectedMedia ??
+      suggestions.find((s) => normalizeTitleKey(s.title) === normalizeTitleKey(cleanTitle)) ??
+      null;
+
+    const resolvedMediaType: MediaType = inferredMatch?.mediaType ?? 'movie';
+    const resolvedTmdbId = inferredMatch?.tmdbId ?? null;
+    const resolvedYear = releaseYear || inferredMatch?.releaseYear || '';
+
+    // Client-side precheck against loaded CMS matches & community board
+    const localCmsHit = findMatchingCmsPost(
+      resolvedTmdbId,
+      resolvedMediaType,
+      cleanTitle,
+      resolvedYear || null
+    );
+    if (localCmsHit) {
+      setExistingCmsPopup(localCmsHit);
+      return;
+    }
+
+    const localDupHit = findMatchingCommunityRequest(
+      resolvedTmdbId,
+      resolvedMediaType,
+      cleanTitle,
+      resolvedYear || null
+    );
+    if (localDupHit) {
+      setDuplicateRequestPopup(localDupHit);
       return;
     }
 
     setSubmitting(true);
     try {
       const res = await submitContentRequest({
-        title: title.trim(),
-        media_type: mediaType,
-        release_year: releaseYear.trim(),
-        requester_name:
-          requesterName.trim() || (sessionUser ? formatDisplayUsername(sessionUser.username) : ''),
+        title: cleanTitle,
+        media_type: resolvedMediaType,
+        tmdb_id: resolvedTmdbId,
+        release_year: resolvedYear,
+        poster_url: inferredMatch?.posterUrl ?? null,
+        backdrop_url: inferredMatch?.backdropUrl ?? null,
+        vote_average: inferredMatch?.rating ?? null,
         notes: notes.trim(),
       });
 
       if (!res.ok) {
+        if (res.code === 'AUTH_REQUIRED') {
+          openAuthPrompt({
+            mode: 'login',
+            reason: 'Silakan masuk kembali untuk melanjutkan pengiriman request.',
+          });
+          return;
+        }
+        if (res.code === 'ALREADY_IN_CMS' && res.existingPost) {
+          setExistingCmsPopup(res.existingPost);
+          return;
+        }
+        if (res.code === 'DUPLICATE_REQUEST' && res.existingRequest) {
+          setDuplicateRequestPopup(res.existingRequest);
+          await queryClient.invalidateQueries({ queryKey: ['community-requests'] });
+          return;
+        }
         setError(res.error || 'Gagal mengirim request.');
         return;
       }
 
-      setSuccessMessage(res.message || 'Request berhasil dikirim ke Telegram admin!');
-      setTitle('');
-      setDebouncedTitle('');
-      setReleaseYear('');
-      setNotes('');
+      resetForm();
+      await queryClient.invalidateQueries({ queryKey: ['community-requests'] });
+      showToast('Request berhasil dipublikasikan!', 'success');
+      scrollToRequestCard(res.item.id);
     } catch {
       setError('Gagal menghubungi server Workers.');
     } finally {
@@ -105,171 +475,291 @@ export function RequestPage() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
+    <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
+      {/* Page Header */}
       <div className="mb-8 md:mb-10">
-        <div className="flex items-center gap-2.5">
-          <span className="inline-flex size-9 items-center justify-center rounded-xl border border-primary/40 bg-primary/15 text-indigo-300">
-            <MessageSquarePlus className="size-[18px]" />
-          </span>
-          <Badge variant="accent">Telegram Bot</Badge>
-        </div>
-        <h1 className="mt-5 text-[2.25rem] leading-[1.04] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
+        <p className="eyebrow">Komunitas &amp; Katalog</p>
+        <h1 className="mt-2.5 text-[2.25rem] leading-[1.04] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
           Request film &amp; <span className="text-signal">serial</span>
         </h1>
-        <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-          Belum menemukan film atau serial di katalog CMS? Isi form di bawah ini untuk mengirim
-          request langsung ke admin.
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+          Cari judul film atau serial dari database TMDB, kirim request ke admin, atau berikan
+          Upvote pada request komunitas agar diprioritaskan lebih cepat.
         </p>
       </div>
-      <div className="rounded-2xl p-5 glass-panel sm:p-8">
-        {successMessage ? (
-          <div className="space-y-4 py-4 text-center">
-            <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-emerald-500/15 ring-1 ring-emerald-400/35">
-              <CheckCircle2 className="size-6 text-emerald-300" />
+
+      {/* 1. Request Submission Panel (Login Required) */}
+      <section className="rounded-2xl p-5 glass-panel sm:p-7">
+        {authQuery.isLoading ? (
+          <div className="space-y-3 py-4" aria-hidden="true">
+            <div className="h-5 w-48 skeleton-block rounded" />
+            <div className="h-10 w-full skeleton-block rounded-lg" />
+          </div>
+        ) : !isAuthenticated ? (
+          <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3.5">
+              <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-primary/40 bg-primary/15 text-indigo-300">
+                <MessageSquarePlus className="size-5" />
+              </span>
+              <div>
+                <h2 className="text-base font-medium tracking-[-0.02em] text-white sm:text-lg">
+                  Masuk untuk mengirim request baru
+                </h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                  Pengiriman request film/serial serta voting komunitas wajib menggunakan akun
+                  LeviStream agar bebas duplikat.
+                </p>
+              </div>
             </div>
-            <div className="space-y-1">
-              <h2 className="text-xl font-medium tracking-[-0.03em] text-white">
-                Request Terkirim!
-              </h2>
-              <p className="text-sm text-zinc-300">{successMessage}</p>
-            </div>
-            <div className="flex flex-wrap justify-center gap-2 pt-2">
-              <Button type="button" onClick={() => setSuccessMessage(null)}>
-                <MessageSquarePlus className="size-4" />
-                Kirim Request Lainnya
-              </Button>
-              <Button asChild variant="glass">
-                <Link to="/">Kembali ke Beranda</Link>
-              </Button>
-            </div>
+
+            <Button
+              type="button"
+              onClick={() =>
+                openAuthPrompt({
+                  mode: 'login',
+                  reason:
+                    'Masuk atau daftar akun terlebih dahulu untuk mengirim request film & serial.',
+                })
+              }
+              className="w-full shrink-0 sm:w-auto"
+            >
+              <LogIn className="size-4" />
+              Masuk / Daftar Akun
+            </Button>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+              <div className="flex items-center gap-2">
+                <MessageSquarePlus className="size-4 text-primary" />
+                <span className="text-sm font-medium text-foreground">Buat Request Baru</span>
+              </div>
+              {sessionUser ? (
+                <Badge variant="accent">
+                  Pemohon: {formatDisplayUsername(sessionUser.username)}
+                </Badge>
+              ) : null}
+            </div>
+
             {error ? (
               <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
                 {error}
               </div>
             ) : null}
 
-            {/* Media Type Toggle */}
-            <div>
-              <label className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase">
-                Tipe Konten
-              </label>
-              <div className="inline-flex w-full items-center gap-1 rounded-full p-1 glass-pill sm:w-auto">
-                <button
-                  type="button"
-                  onClick={() => setMediaType('movie')}
-                  className={cn(
-                    'flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition-colors sm:flex-initial sm:text-sm',
-                    mediaType === 'movie'
-                      ? 'bg-foreground text-background'
-                      : 'text-zinc-400 hover:text-white'
-                  )}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+              {/* Universal Movie + TV TMDB Search Input */}
+              <div ref={searchBoxRef} className="relative md:col-span-8">
+                <label
+                  htmlFor="request-title"
+                  className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
                 >
-                  <Film className="size-3.5" />
-                  Film
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMediaType('tv')}
-                  className={cn(
-                    'flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition-colors sm:flex-initial sm:text-sm',
-                    mediaType === 'tv'
-                      ? 'bg-foreground text-background'
-                      : 'text-zinc-400 hover:text-white'
-                  )}
-                >
-                  <Tv className="size-3.5" />
-                  Serial TV
-                </button>
-              </div>
-            </div>
+                  Judul Film atau Serial TV <span className="text-rose-400">*</span>
+                </label>
 
-            {/* Title Input */}
-            <div>
-              <label
-                htmlFor="request-title"
-                className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
-              >
-                Judul {mediaType === 'tv' ? 'Serial TV' : 'Film'}{' '}
-                <span className="text-rose-400">*</span>
-              </label>
-              <Input
-                id="request-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={
-                  mediaType === 'tv'
-                    ? 'contoh: Arcane Season 2, Breaking Bad...'
-                    : 'contoh: Interstellar, Spider-Man: Across the Spider-Verse...'
-                }
-                maxLength={200}
-                required
-              />
-            </div>
+                {selectedMedia ? (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/45 bg-primary/10 p-2.5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-md bg-elevated">
+                        <PosterImage
+                          src={selectedMedia.posterUrl}
+                          alt={selectedMedia.title}
+                          compact
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-white">
+                          {selectedMedia.title}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <Badge variant="accent">
+                            {selectedMedia.mediaType === 'tv' ? (
+                              <>
+                                <Tv className="size-2.5" /> Serial TV
+                              </>
+                            ) : (
+                              <>
+                                <Film className="size-2.5" /> Film
+                              </>
+                            )}
+                          </Badge>
+                          {selectedMedia.releaseYear ? (
+                            <Badge variant="muted">{selectedMedia.releaseYear}</Badge>
+                          ) : null}
+                          {typeof selectedMedia.rating === 'number' && selectedMedia.rating > 0 ? (
+                            <Badge variant="amber">
+                              <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                              {selectedMedia.rating.toFixed(1)}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
 
-            {/* Non-blocking hint if title already exists in CMS */}
-            {existingMatches.length > 0 ? (
-              <div className="rounded-2xl border border-indigo-400/25 bg-indigo-500/10 p-3.5">
-                <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-indigo-200">
-                  <Sparkles className="size-3.5" />
-                  Judul serupa sudah tersedia di katalog CMS:
-                </p>
-                <div className="space-y-1.5">
-                  {existingMatches.map((post) => (
-                    <Link
-                      key={post.id}
-                      to={`/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-line bg-black/25 px-3 py-2 text-xs text-zinc-200 transition-colors hover:border-indigo-400/40 hover:text-white"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMedia(null);
+                        setTitle('');
+                        setDebouncedTitle('');
+                      }}
+                      aria-label="Ganti judul pilihan"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-line bg-card px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
                     >
-                      <span className="truncate font-medium">
-                        {post.title}
-                        {post.release_year ? ` (${post.release_year})` : ''}
-                      </span>
-                      <span className="inline-flex shrink-0 items-center gap-1 text-indigo-300">
-                        Tonton <ExternalLink className="size-3" />
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            ) : null}
+                      <X className="size-3.5" />
+                      Ganti
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-500" />
+                    <Input
+                      id="request-title"
+                      value={title}
+                      onFocus={() => setDropdownOpen(true)}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        setDropdownOpen(true);
+                      }}
+                      placeholder="Ketik judul film atau serial (otomatis cari dari TMDB)..."
+                      maxLength={200}
+                      autoComplete="off"
+                      className="pr-9 pl-10"
+                      required
+                    />
+                    {tmdbSuggestQuery.isFetching ? (
+                      <Loader2 className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin text-primary" />
+                    ) : title ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTitle('');
+                          setDebouncedTitle('');
+                        }}
+                        aria-label="Bersihkan judul"
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-1 text-zinc-400 hover:text-white"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
+                {/* TMDB Live Universal Autocomplete Dropdown */}
+                {!selectedMedia && dropdownOpen && debouncedTitle.length >= 2 ? (
+                  <div className="absolute right-0 left-0 z-40 mt-2 max-h-88 overflow-y-auto rounded-2xl border border-line bg-card p-1.5 shadow-2xl">
+                    {tmdbSuggestQuery.isLoading ? (
+                      <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
+                        <Loader2 className="size-4 animate-spin text-primary" />
+                        <span>Mencari di katalog TMDB...</span>
+                      </div>
+                    ) : suggestions.length === 0 ? (
+                      <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                        Tidak ditemukan di TMDB. Anda tetap dapat mengirim judul manual di atas.
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <p className="px-2.5 py-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+                          Pilih dari hasil TMDB (Film &amp; Serial TV)
+                        </p>
+                        {suggestions.map((item) => {
+                          const inCms = findMatchingCmsPost(
+                            item.tmdbId,
+                            item.mediaType,
+                            item.title,
+                            item.releaseYear
+                          );
+                          const inCommunity = !inCms
+                            ? findMatchingCommunityRequest(
+                                item.tmdbId,
+                                item.mediaType,
+                                item.title,
+                                item.releaseYear
+                              )
+                            : null;
+
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => handleSelectSuggestion(item)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-elevated"
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div className="aspect-[2/3] w-9 shrink-0 overflow-hidden rounded-md bg-elevated">
+                                  <PosterImage src={item.posterUrl} alt={item.title} compact />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-medium text-white sm:text-sm">
+                                    {item.title}
+                                  </p>
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                                    <span className="inline-flex items-center gap-1 text-zinc-300">
+                                      {item.mediaType === 'tv' ? (
+                                        <>
+                                          <Tv className="size-3 text-indigo-300" /> Serial TV
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Film className="size-3 text-indigo-300" /> Film
+                                        </>
+                                      )}
+                                    </span>
+                                    {item.releaseYear ? <span>• {item.releaseYear}</span> : null}
+                                    {typeof item.rating === 'number' && item.rating > 0 ? (
+                                      <span className="inline-flex items-center gap-0.5 text-amber-300">
+                                        • <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                                        {item.rating.toFixed(1)}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="shrink-0">
+                                {inCms ? (
+                                  <Badge variant="emerald">Tersedia • Tonton</Badge>
+                                ) : inCommunity ? (
+                                  <Badge variant="accent">Sudah Direquest</Badge>
+                                ) : (
+                                  <Badge variant="muted">Pilih</Badge>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Release Year Dropdown (No typing required) */}
+              <div className="md:col-span-4">
                 <label
                   htmlFor="request-year"
                   className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
                 >
-                  Tahun Rilis (Opsional)
+                  Tahun Rilis
                 </label>
-                <Input
-                  id="request-year"
-                  value={releaseYear}
-                  onChange={(e) => setReleaseYear(e.target.value)}
-                  placeholder="contoh: 2024"
-                  inputMode="numeric"
-                  maxLength={4}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="request-name"
-                  className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
-                >
-                  Nama / Username (Opsional)
-                </label>
-                <Input
-                  id="request-name"
-                  value={requesterName}
-                  onChange={(e) => setRequesterName(e.target.value)}
-                  placeholder={
-                    sessionUser ? formatDisplayUsername(sessionUser.username) : 'Nama Anda...'
-                  }
-                  maxLength={80}
-                />
+                <div className="relative">
+                  <Calendar className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-500" />
+                  <select
+                    id="request-year"
+                    value={releaseYear}
+                    onChange={(e) => setReleaseYear(e.target.value)}
+                    className="flex h-10 w-full cursor-pointer rounded-lg border border-line bg-card pr-8 pl-10 text-sm text-foreground transition-colors hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
+                  >
+                    <option value="" className="bg-card text-zinc-300">
+                      Pilih Tahun (Opsional)
+                    </option>
+                    {RELEASE_YEAR_OPTIONS.map((yr) => (
+                      <option key={yr} value={yr} className="bg-card text-foreground">
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -278,31 +768,415 @@ export function RequestPage() {
                 htmlFor="request-notes"
                 className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
               >
-                Catatan Tambahan / Link TMDB (Opsional)
+                Catatan Tambahan (Opsional)
               </label>
               <textarea
                 id="request-notes"
-                rows={3}
+                rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Misal: butuh subtitle Indonesia, season/episode tertentu, atau sertakan link TMDB..."
+                placeholder="Misal: butuh subtitle Indonesia, season tertentu, atau resolusi BluRay..."
                 maxLength={1000}
                 className="w-full rounded-lg border border-line bg-card px-3.5 py-2.5 text-sm text-foreground transition-colors placeholder:text-zinc-500 hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
               />
             </div>
 
-            <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:items-center sm:justify-between">
               <p className="font-mono text-[10px] tracking-wide text-zinc-500">
-                Request dikirim otomatis melalui Telegram Bot ke admin.
+                Anti-duplikat aktif • Notifikasi otomatis ke Telegram admin &amp; papan komunitas.
               </p>
               <Button type="submit" disabled={submitting} className="w-full sm:w-auto">
                 <Send className="size-4" />
-                {submitting ? 'Mengirim Request...' : 'Kirim Request'}
+                {submitting ? 'Memproses...' : 'Kirim Request'}
               </Button>
             </div>
           </form>
         )}
-      </div>
+      </section>
+
+      {/* 2. Community Request Board (Pratinjau Komunitas + Upvote / Downvote) */}
+      <section className="mt-10 md:mt-12">
+        <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-xl font-medium tracking-[-0.035em] text-foreground sm:text-2xl">
+              Daftar Request Komunitas
+            </h2>
+            <Badge variant="accent">{allCommunityItems.length} Judul</Badge>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[190px] flex-1 sm:w-52 sm:flex-initial">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={boardSearch}
+                onChange={(e) => setBoardSearch(e.target.value)}
+                placeholder="Filter daftar request..."
+                className="h-9 w-full rounded-full border border-line bg-card pr-3 pl-8 text-xs text-foreground placeholder:text-zinc-500 focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div
+              role="group"
+              aria-label="Urutkan request komunitas"
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-card p-1"
+            >
+              <button
+                type="button"
+                onClick={() => setBoardSort('popular')}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                  boardSort === 'popular'
+                    ? 'bg-foreground text-background'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Flame className="size-3" />
+                Terpopuler
+              </button>
+              <button
+                type="button"
+                onClick={() => setBoardSort('newest')}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                  boardSort === 'newest'
+                    ? 'bg-foreground text-background'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Clock className="size-3" />
+                Terbaru
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {communityQuery.isLoading ? (
+          <div className="space-y-3" aria-hidden="true">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="flex items-center gap-4 rounded-2xl border border-line bg-card p-4"
+              >
+                <div className="aspect-[2/3] w-14 shrink-0 skeleton-block rounded-lg sm:w-16" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-4 w-48 max-w-full skeleton-block rounded" />
+                  <div className="h-3 w-28 skeleton-block rounded" />
+                </div>
+                <div className="h-9 w-24 skeleton-block rounded-full" />
+              </div>
+            ))}
+          </div>
+        ) : filteredCommunityItems.length === 0 ? (
+          <div className="rounded-2xl border border-line bg-card p-10 text-center">
+            <Sparkles className="mx-auto mb-2.5 size-8 text-indigo-400" />
+            <p className="text-sm font-medium text-white">
+              {boardSearch.trim()
+                ? `Tidak ada request yang cocok dengan "${boardSearch.trim()}"`
+                : 'Belum ada request dari komunitas'}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Jadilah yang pertama mengajukan judul film atau serial favoritmu di atas!
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredCommunityItems.map((req) => {
+              const isAvailableInCms = Boolean(
+                req.available_post_slug && req.available_tmdb_id && req.available_media_type
+              );
+              const availableWatchUrl = isAvailableInCms
+                ? `/watch/${req.available_media_type}/${req.available_tmdb_id}?post=${encodeURIComponent(req.available_post_slug!)}`
+                : null;
+              const canDelete =
+                isAdmin || (currentAccountKey !== '' && req.account_key === currentAccountKey);
+
+              return (
+                <article
+                  key={req.id}
+                  id={`request-card-${req.id}`}
+                  className={cn(
+                    'flex flex-col justify-between gap-4 rounded-2xl border bg-card p-3.5 transition-all sm:flex-row sm:items-center sm:p-4',
+                    highlightedRequestId === req.id
+                      ? 'border-primary ring-2 ring-primary/40'
+                      : 'border-line hover:border-white/20'
+                  )}
+                >
+                  <div className="flex min-w-0 items-start gap-3.5">
+                    <div className="aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-elevated sm:w-16">
+                      <PosterImage src={req.poster_url} alt={req.title} compact />
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="truncate text-sm font-medium text-white sm:text-base">
+                          {req.title}
+                        </h3>
+                        {req.release_year ? (
+                          <span className="font-mono text-xs text-zinc-400">
+                            ({req.release_year})
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="muted">
+                          {req.media_type === 'tv' ? (
+                            <>
+                              <Tv className="size-2.5" /> Serial TV
+                            </>
+                          ) : (
+                            <>
+                              <Film className="size-2.5" /> Film
+                            </>
+                          )}
+                        </Badge>
+
+                        {typeof req.vote_average === 'number' && req.vote_average > 0 ? (
+                          <Badge variant="amber">
+                            <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                            {req.vote_average.toFixed(1)}
+                          </Badge>
+                        ) : null}
+
+                        {isAvailableInCms || req.status === 'added' ? (
+                          <Badge variant="emerald">
+                            <CheckCircle2 className="size-2.5" />
+                            Tersedia di Katalog
+                          </Badge>
+                        ) : req.status === 'approved' ? (
+                          <Badge variant="accent">Diproses</Badge>
+                        ) : (
+                          <Badge variant="glass">Menunggu</Badge>
+                        )}
+                      </div>
+
+                      {req.notes ? (
+                        <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                          &ldquo;{req.notes}&rdquo;
+                        </p>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                        <span>Oleh {formatDisplayUsername(req.requester_username)}</span>
+                        <span>•</span>
+                        <span>{formatRelativeDate(req.created_at)}</span>
+                        {canDelete ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteRequest(req)}
+                            aria-label={`Hapus request ${req.title}`}
+                            className="inline-flex cursor-pointer items-center gap-1 text-zinc-500 transition-colors hover:text-rose-400"
+                          >
+                            <Trash2 className="size-3" />
+                            Hapus
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right Actions: Watch CTA (if added) + Upvote / Downvote Controls */}
+                  <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line pt-2.5 sm:border-0 sm:pt-0">
+                    {availableWatchUrl ? (
+                      <Button asChild size="sm">
+                        <Link to={availableWatchUrl}>
+                          <Play className="size-3.5 fill-current" />
+                          Tonton
+                        </Link>
+                      </Button>
+                    ) : null}
+
+                    <div className="inline-flex items-center gap-1 rounded-full border border-line bg-elevated p-1">
+                      <button
+                        type="button"
+                        disabled={votingId === req.id}
+                        onClick={() => void handleVote(req, 1)}
+                        aria-label={`Upvote ${req.title}`}
+                        aria-pressed={req.user_vote === 1}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-medium transition-colors',
+                          req.user_vote === 1
+                            ? 'bg-primary-strong text-white shadow-sm'
+                            : 'text-zinc-300 hover:bg-white/8 hover:text-white'
+                        )}
+                      >
+                        <ThumbsUp className="size-3.5" />
+                        <span>{req.upvotes}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={votingId === req.id}
+                        onClick={() => void handleVote(req, -1)}
+                        aria-label={`Downvote ${req.title}`}
+                        aria-pressed={req.user_vote === -1}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-medium transition-colors',
+                          req.user_vote === -1
+                            ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-500/40'
+                            : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-200'
+                        )}
+                      >
+                        <ThumbsDown className="size-3.5" />
+                        <span>{req.downvotes}</span>
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Popup Dialog 1: Requested Title Already Exists in CMS -> Direct Watch CTA */}
+      <Dialog
+        open={Boolean(existingCmsPopup)}
+        onOpenChange={(open) => {
+          if (!open) setExistingCmsPopup(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {existingCmsPopup ? (
+            <>
+              <DialogHeader>
+                <div className="mb-1">
+                  <Badge variant="emerald">Sudah Tersedia di Katalog</Badge>
+                </div>
+                <DialogTitle>Judul Ini Siap Ditonton!</DialogTitle>
+                <DialogDescription>
+                  Film atau serial yang Anda pilih sudah ada di database katalog LeviStream.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="flex items-center gap-3.5 rounded-xl border border-line bg-elevated p-3">
+                <div className="aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-lg bg-card">
+                  <PosterImage
+                    src={existingCmsPopup.thumbnail_url}
+                    alt={existingCmsPopup.title}
+                    compact
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-white">
+                    {existingCmsPopup.title}
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <Badge variant="muted">
+                      {existingCmsPopup.media_type === 'tv' ? 'Serial TV' : 'Film'}
+                    </Badge>
+                    {existingCmsPopup.release_year ? (
+                      <Badge variant="muted">{existingCmsPopup.release_year}</Badge>
+                    ) : null}
+                    {typeof existingCmsPopup.vote_average === 'number' &&
+                    existingCmsPopup.vote_average > 0 ? (
+                      <Badge variant="amber">
+                        <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                        {existingCmsPopup.vote_average.toFixed(1)}
+                      </Badge>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setExistingCmsPopup(null)}
+                >
+                  Tutup
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const targetUrl = buildCmsWatchUrl(existingCmsPopup);
+                    setExistingCmsPopup(null);
+                    resetForm();
+                    navigate(targetUrl);
+                  }}
+                >
+                  <Play className="size-4 fill-current" />
+                  Tonton Sekarang
+                </Button>
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* Popup Dialog 2: Anti-Duplicate Prompt -> Direct Upvote Instead */}
+      <Dialog
+        open={Boolean(duplicateRequestPopup)}
+        onOpenChange={(open) => {
+          if (!open) setDuplicateRequestPopup(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {duplicateRequestPopup ? (
+            <>
+              <DialogHeader>
+                <div className="mb-1">
+                  <Badge variant="accent">Anti-Duplikat • Sudah Direquest</Badge>
+                </div>
+                <DialogTitle>Judul Sudah Ada di Daftar Request</DialogTitle>
+                <DialogDescription>
+                  Judul ini sudah pernah dibuat oleh anggota komunitas lain. Berikan Upvote sebagai
+                  gantinya agar lebih cepat diprioritaskan admin!
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="flex items-center gap-3.5 rounded-xl border border-line bg-elevated p-3">
+                <div className="aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-lg bg-card">
+                  <PosterImage
+                    src={duplicateRequestPopup.poster_url}
+                    alt={duplicateRequestPopup.title}
+                    compact
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-white">
+                    {duplicateRequestPopup.title}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Oleh {formatDisplayUsername(duplicateRequestPopup.requester_username)} •{' '}
+                    {duplicateRequestPopup.upvotes} Upvote
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setDuplicateRequestPopup(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const target = duplicateRequestPopup;
+                    setDuplicateRequestPopup(null);
+                    resetForm();
+                    if (target.user_vote !== 1) {
+                      void handleVote(target, 1);
+                      showToast(`Upvote ditambahkan untuk "${target.title}"`, 'success');
+                    }
+                    scrollToRequestCard(target.id);
+                  }}
+                >
+                  <ThumbsUp className="size-4" />
+                  {duplicateRequestPopup.user_vote === 1
+                    ? 'Lihat di Daftar Request'
+                    : 'Upvote Request Ini'}
+                </Button>
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

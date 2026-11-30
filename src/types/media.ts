@@ -212,3 +212,41 @@ export interface TmdbMediaGallery {
   posters: TmdbGalleryImage[];
   backdrops: TmdbGalleryImage[];
 }
+
+export type RequestStatus = 'pending' | 'approved' | 'added' | 'rejected';
+
+export interface CommunityRequestItem {
+  id: number;
+  account_key: string;
+  requester_username: string;
+  tmdb_id: number | null;
+  media_type: MediaType;
+  title: string;
+  normalized_title: string;
+  release_year: string | null;
+  poster_url: string | null;
+  backdrop_url: string | null;
+  vote_average: number | null;
+  notes: string | null;
+  status: RequestStatus;
+  upvotes: number;
+  downvotes: number;
+  score: number;
+  created_at: string;
+  updated_at: string;
+  user_vote: number;
+  available_post_slug?: string | null;
+  available_tmdb_id?: number | null;
+  available_media_type?: MediaType | null;
+}
+
+export interface ExistingCmsPostSummary {
+  id: number;
+  tmdb_id: number;
+  media_type: MediaType;
+  title: string;
+  slug: string;
+  thumbnail_url: string;
+  release_year: string | null;
+  vote_average: number | null;
+}

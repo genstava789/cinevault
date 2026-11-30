@@ -120,6 +120,7 @@ export function Navbar() {
       queryClient.invalidateQueries({ queryKey: ['auth'] }),
       queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
       queryClient.invalidateQueries({ queryKey: ['watch-history'] }),
+      queryClient.invalidateQueries({ queryKey: ['community-requests'] }),
     ]);
     showToast('Anda telah keluar dari akun');
   };
@@ -129,7 +130,6 @@ export function Navbar() {
     { to: '/movies', label: 'Film', icon: Film },
     { to: '/tv', label: 'Serial TV', icon: Tv },
     { to: '/genre', label: 'Genre', icon: Shapes },
-    { to: '/request', label: 'Request', icon: MessageSquarePlus },
   ];
 
   // Desktop: floating top tabs (browse) + left icon rail (utility / personal)
@@ -220,6 +220,19 @@ export function Navbar() {
               <span className="inline-flex items-center gap-2.5">
                 <History className="size-4 shrink-0 text-indigo-400" />
                 <span>History</span>
+              </span>
+              <ChevronRight className="size-3.5 text-zinc-500" />
+            </Link>
+          </DropdownMenuPrimitive.Item>
+
+          <DropdownMenuPrimitive.Item asChild>
+            <Link
+              to="/request"
+              className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <MessageSquarePlus className="size-4 shrink-0 text-indigo-400" />
+                <span>Request</span>
               </span>
               <ChevronRight className="size-3.5 text-zinc-500" />
             </Link>

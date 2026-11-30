@@ -60,6 +60,7 @@ export function AuthForm({
       queryClient.invalidateQueries({ queryKey: ['auth'] }),
       queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
       queryClient.invalidateQueries({ queryKey: ['watch-history'] }),
+      queryClient.invalidateQueries({ queryKey: ['community-requests'] }),
     ]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {

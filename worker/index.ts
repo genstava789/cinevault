@@ -26,6 +26,7 @@ import {
 } from './lib/validation';
 import type {
   BookmarkRecord,
+  ContentRequestRecord,
   Env,
   EpisodeRecord,
   MediaType,
@@ -216,6 +217,73 @@ async function runWithLibraryTables<T>(db: D1Database, op: () => Promise<T>): Pr
   }
 }
 
+async function ensureRequestTables(db: D1Database): Promise<void> {
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS content_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_key TEXT NOT NULL,
+      requester_username TEXT NOT NULL,
+      tmdb_id INTEGER,
+      media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
+      title TEXT NOT NULL,
+      normalized_title TEXT NOT NULL,
+      release_year TEXT,
+      poster_url TEXT,
+      backdrop_url TEXT,
+      vote_average REAL,
+      notes TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'added', 'rejected')),
+      upvotes INTEGER NOT NULL DEFAULT 1,
+      downvotes INTEGER NOT NULL DEFAULT 0,
+      score INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_content_requests_score ON content_requests (score DESC, upvotes DESC, created_at DESC)'
+    ),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_content_requests_created ON content_requests (created_at DESC, id DESC)'
+    ),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_content_requests_tmdb ON content_requests (media_type, tmdb_id)'
+    ),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_content_requests_norm_title ON content_requests (normalized_title, release_year)'
+    ),
+    db.prepare(`CREATE TABLE IF NOT EXISTS content_request_votes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id INTEGER NOT NULL,
+      account_key TEXT NOT NULL,
+      vote INTEGER NOT NULL CHECK (vote IN (-1, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(request_id, account_key)
+    )`),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_request_votes_request ON content_request_votes (request_id, vote)'
+    ),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_request_votes_account ON content_request_votes (account_key)'
+    ),
+  ]);
+}
+
+async function runWithRequestTables<T>(db: D1Database, op: () => Promise<T>): Promise<T> {
+  try {
+    return await op();
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      /no such table:\s*(content_requests|content_request_votes)/i.test(err.message)
+    ) {
+      await ensureRequestTables(db);
+      return op();
+    }
+    throw err;
+  }
+}
+
 function isAllowedOrigin(c: Context<{ Bindings: Env }>): boolean {
   const origin = c.req.header('Origin');
   if (!origin) return true;
@@ -392,103 +460,491 @@ function escapeTelegramHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// ---------- Public Content Request -> Telegram Bot ----------
+// ---------- Community Content Requests, Voting & Telegram Bot ----------
 
-app.post('/api/request', async (c) => {
+async function handleCreateContentRequest(c: Context<{ Bindings: Env }>): Promise<Response> {
   if (!isAllowedOrigin(c)) {
     return c.json({ error: 'Origin tidak diizinkan.' }, 403);
   }
 
-  const ip = getClientIp(c);
-  const limit = checkRateLimit(`request:${ip}`, 5, 10 * 60 * 1000);
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json(
+      {
+        ok: false,
+        code: 'AUTH_REQUIRED',
+        error: 'Silakan masuk ke akun Anda terlebih dahulu untuk mengirim request.',
+      },
+      401
+    );
+  }
+
+  const accountKey = getAccountKey(session);
+  const adminCreds = getAdminCredentials(c.env);
+  const requesterUsername =
+    session.username || (session.role === 'admin' ? adminCreds.username : 'user');
+
+  const limit = checkRateLimit(`request:${accountKey}`, 10, 10 * 60 * 1000);
   if (!limit.allowed) {
     c.header('Retry-After', String(limit.retryAfterSeconds));
     return c.json(
       {
+        ok: false,
         error: `Terlalu banyak request. Coba lagi dalam ${limit.retryAfterSeconds} detik.`,
       },
       429
     );
   }
 
-  const botToken = (c.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const chatId = (c.env.TELEGRAM_CHAT_ID || '').trim();
-  if (!botToken || !chatId) {
-    return c.json(
-      { error: 'Konfigurasi Telegram Bot (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) belum diatur.' },
-      503
-    );
-  }
-
   const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
   if (!rawBody) {
-    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
+    return c.json({ ok: false, error: 'Payload JSON tidak valid.' }, 400);
   }
 
   const validated = validateContentRequestPayload(rawBody);
   if (!validated.ok) {
-    return c.json({ error: validated.error }, 400);
+    return c.json({ ok: false, error: validated.error }, 400);
+  }
+
+  if (!c.env.DB) {
+    return c.json({ ok: false, error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const d = validated.data;
+  const nowIso = new Date().toISOString();
+
+  // 1. Check if the requested title is ALREADY published in CMS (`posts` table)
+  let existingPost: Pick<
+    PostRecord,
+    | 'id'
+    | 'tmdb_id'
+    | 'media_type'
+    | 'title'
+    | 'slug'
+    | 'thumbnail_url'
+    | 'release_year'
+    | 'vote_average'
+  > | null = null;
+
+  try {
+    if (d.tmdb_id !== null) {
+      existingPost = await c.env.DB.prepare(
+        `SELECT id, tmdb_id, media_type, title, slug, thumbnail_url, release_year, vote_average
+         FROM posts
+         WHERE status = 'published' AND published_at <= ? AND tmdb_id = ? AND media_type = ?
+         ORDER BY published_at DESC
+         LIMIT 1`
+      )
+        .bind(nowIso, d.tmdb_id, d.media_type)
+        .first();
+    }
+
+    if (!existingPost) {
+      existingPost = await c.env.DB.prepare(
+        `SELECT id, tmdb_id, media_type, title, slug, thumbnail_url, release_year, vote_average
+         FROM posts
+         WHERE status = 'published'
+           AND published_at <= ?
+           AND LOWER(TRIM(title)) = ?
+           AND (? IS NULL OR release_year IS NULL OR release_year = '')
+         ORDER BY published_at DESC
+         LIMIT 1`
+      )
+        .bind(nowIso, d.normalized_title, d.release_year)
+        .first();
+
+      if (!existingPost && d.release_year) {
+        existingPost = await c.env.DB.prepare(
+          `SELECT id, tmdb_id, media_type, title, slug, thumbnail_url, release_year, vote_average
+           FROM posts
+           WHERE status = 'published'
+             AND published_at <= ?
+             AND LOWER(TRIM(title)) = ?
+             AND release_year = ?
+           ORDER BY published_at DESC
+           LIMIT 1`
+        )
+          .bind(nowIso, d.normalized_title, d.release_year)
+          .first();
+      }
+    }
+  } catch (err) {
+    console.error('CMS check in POST /api/requests error:', err);
+  }
+
+  if (existingPost) {
+    c.header('Cache-Control', 'no-store');
+    return c.json(
+      {
+        ok: false,
+        code: 'ALREADY_IN_CMS',
+        error: `"${existingPost.title}" sudah tersedia di katalog kami dan siap ditonton!`,
+        existingPost,
+      },
+      409
+    );
+  }
+
+  // 2. Anti-duplicate check in `content_requests` + insert if new
+  const dbResult = await runWithRequestTables(c.env.DB, async () => {
+    let duplicate: ContentRequestRecord | null = null;
+
+    if (d.tmdb_id !== null) {
+      duplicate = await c.env.DB!.prepare(
+        `SELECT r.*, COALESCE(v.vote, 0) AS user_vote
+         FROM content_requests r
+         LEFT JOIN content_request_votes v ON v.request_id = r.id AND v.account_key = ?
+         WHERE r.tmdb_id = ? AND r.media_type = ?
+         LIMIT 1`
+      )
+        .bind(accountKey, d.tmdb_id, d.media_type)
+        .first<ContentRequestRecord>();
+    }
+
+    if (!duplicate) {
+      duplicate = await c.env.DB!.prepare(
+        `SELECT r.*, COALESCE(v.vote, 0) AS user_vote
+         FROM content_requests r
+         LEFT JOIN content_request_votes v ON v.request_id = r.id AND v.account_key = ?
+         WHERE r.normalized_title = ?
+           AND (? IS NULL OR r.release_year IS NULL OR r.release_year = ?)
+         ORDER BY r.score DESC, r.id ASC
+         LIMIT 1`
+      )
+        .bind(accountKey, d.normalized_title, d.release_year, d.release_year)
+        .first<ContentRequestRecord>();
+    }
+
+    if (duplicate) {
+      return { kind: 'duplicate' as const, duplicate };
+    }
+
+    const created = await c.env.DB!.prepare(
+      `INSERT INTO content_requests (
+        account_key, requester_username, tmdb_id, media_type, title, normalized_title,
+        release_year, poster_url, backdrop_url, vote_average, notes,
+        status, upvotes, downvotes, score, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, 0, 1, ?, ?)
+      RETURNING *`
+    )
+      .bind(
+        accountKey,
+        requesterUsername,
+        d.tmdb_id,
+        d.media_type,
+        d.title,
+        d.normalized_title,
+        d.release_year,
+        d.poster_url,
+        d.backdrop_url,
+        d.vote_average,
+        d.notes,
+        nowIso,
+        nowIso
+      )
+      .first<ContentRequestRecord>();
+
+    if (!created) {
+      throw new Error('Failed to insert content request');
+    }
+
+    await c.env.DB!.prepare(
+      `INSERT INTO content_request_votes (request_id, account_key, vote, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(request_id, account_key) DO UPDATE SET vote = excluded.vote, updated_at = excluded.updated_at`
+    )
+      .bind(created.id, accountKey, 1, nowIso, nowIso)
+      .run();
+
+    return {
+      kind: 'created' as const,
+      item: {
+        ...created,
+        user_vote: 1,
+        available_post_slug: null,
+        available_tmdb_id: null,
+        available_media_type: null,
+      },
+    };
+  });
+
+  if (dbResult.kind === 'duplicate') {
+    c.header('Cache-Control', 'no-store');
+    return c.json(
+      {
+        ok: false,
+        code: 'DUPLICATE_REQUEST',
+        error: `"${dbResult.duplicate.title}" sudah pernah direquest sebelumnya. Berikan Upvote agar lebih cepat diprioritaskan!`,
+        existingRequest: dbResult.duplicate,
+      },
+      409
+    );
+  }
+
+  // 3. Optional Telegram Bot notification (best-effort; request is already persisted in D1)
+  let telegramSent = false;
+  const botToken = (c.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (c.env.TELEGRAM_CHAT_ID || '').trim();
+  if (botToken && chatId) {
+    const typeLabel = d.media_type === 'tv' ? 'Serial TV' : 'Film';
+    const lines = [
+      '<b>Request Konten Baru - LeviStream</b>',
+      '',
+      `<b>Judul:</b> ${escapeTelegramHtml(d.title)}`,
+      `<b>Tipe:</b> ${typeLabel}`,
+    ];
+    if (d.release_year) {
+      lines.push(`<b>Tahun Rilis:</b> ${escapeTelegramHtml(d.release_year)}`);
+    }
+    if (d.tmdb_id) {
+      lines.push(`<b>TMDB:</b> https://www.themoviedb.org/${d.media_type}/${d.tmdb_id}`);
+    }
+    lines.push(`<b>Pemohon:</b> @${escapeTelegramHtml(requesterUsername.replace(/^@+/, ''))}`);
+    if (d.notes) {
+      lines.push(`<b>Catatan:</b> ${escapeTelegramHtml(d.notes)}`);
+    }
+    lines.push(`<b>Waktu:</b> ${nowIso}`);
+
+    try {
+      const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: lines.join('\n'),
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+      const tgJson = (await tgRes.json().catch(() => null)) as { ok?: boolean } | null;
+      telegramSent = Boolean(tgRes.ok && tgJson?.ok);
+    } catch (err) {
+      console.error('Telegram notification error (request already saved in D1):', err);
+    }
+  }
+
+  c.header('Cache-Control', 'no-store');
+  return c.json(
+    {
+      ok: true,
+      telegramSent,
+      message: 'Request berhasil dipublikasikan ke daftar komunitas!',
+      item: dbResult.item,
+    },
+    201
+  );
+}
+
+app.get('/api/requests', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ items: [] });
   }
 
   const session = await getAuthenticatedSession(c);
-  const d = validated.data;
-  const typeLabel = d.media_type === 'tv' ? 'Serial TV' : 'Film';
-  const requesterLabel = d.requester_name
-    ? session?.username
-      ? `${d.requester_name} (${session.username})`
-      : d.requester_name
-    : session?.username || 'Pengunjung';
+  const viewerKey = session ? getAccountKey(session) : '';
+  const sort = c.req.query('sort') === 'newest' ? 'newest' : 'popular';
+  const search = c.req.query('q')?.trim().toLowerCase() || '';
+  const limit = Math.min(100, Math.max(1, Number.parseInt(c.req.query('limit') || '60', 10) || 60));
 
-  const lines = [
-    '<b>Request Konten Baru - LeviStream</b>',
-    '',
-    `<b>Judul:</b> ${escapeTelegramHtml(d.title)}`,
-    `<b>Tipe:</b> ${typeLabel}`,
-  ];
-  if (d.release_year) {
-    lines.push(`<b>Tahun Rilis:</b> ${escapeTelegramHtml(d.release_year)}`);
-  }
-  lines.push(`<b>Pemohon:</b> ${escapeTelegramHtml(requesterLabel)}`);
-  if (d.notes) {
-    lines.push(`<b>Catatan:</b> ${escapeTelegramHtml(d.notes)}`);
-  }
-  lines.push(`<b>Waktu:</b> ${new Date().toISOString()}`);
+  const orderClause =
+    sort === 'newest'
+      ? 'ORDER BY r.created_at DESC, r.id DESC'
+      : 'ORDER BY r.score DESC, r.upvotes DESC, r.created_at DESC, r.id DESC';
 
   try {
-    const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: lines.join('\n'),
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-      }),
-      signal: AbortSignal.timeout(8000),
+    const items = await runWithRequestTables(c.env.DB, async () => {
+      const whereSql = search ? 'WHERE r.normalized_title LIKE ?' : '';
+      const bindings: unknown[] = search
+        ? [viewerKey, `%${search}%`, limit]
+        : [viewerKey, limit];
+
+      const res = await c.env.DB!.prepare(
+        `SELECT
+           r.id, r.account_key, r.requester_username, r.tmdb_id, r.media_type,
+           r.title, r.normalized_title, r.release_year, r.poster_url, r.backdrop_url,
+           r.vote_average, r.notes, r.status, r.upvotes, r.downvotes, r.score,
+           r.created_at, r.updated_at,
+           COALESCE(v.vote, 0) AS user_vote,
+           (
+             SELECT p.slug FROM posts p
+             WHERE p.status = 'published'
+               AND (
+                 (r.tmdb_id IS NOT NULL AND p.tmdb_id = r.tmdb_id AND p.media_type = r.media_type)
+                 OR (r.tmdb_id IS NULL AND LOWER(TRIM(p.title)) = r.normalized_title)
+               )
+             ORDER BY p.published_at DESC LIMIT 1
+           ) AS available_post_slug,
+           (
+             SELECT p.tmdb_id FROM posts p
+             WHERE p.status = 'published'
+               AND (
+                 (r.tmdb_id IS NOT NULL AND p.tmdb_id = r.tmdb_id AND p.media_type = r.media_type)
+                 OR (r.tmdb_id IS NULL AND LOWER(TRIM(p.title)) = r.normalized_title)
+               )
+             ORDER BY p.published_at DESC LIMIT 1
+           ) AS available_tmdb_id,
+           (
+             SELECT p.media_type FROM posts p
+             WHERE p.status = 'published'
+               AND (
+                 (r.tmdb_id IS NOT NULL AND p.tmdb_id = r.tmdb_id AND p.media_type = r.media_type)
+                 OR (r.tmdb_id IS NULL AND LOWER(TRIM(p.title)) = r.normalized_title)
+               )
+             ORDER BY p.published_at DESC LIMIT 1
+           ) AS available_media_type
+         FROM content_requests r
+         LEFT JOIN content_request_votes v ON v.request_id = r.id AND v.account_key = ?
+         ${whereSql}
+         ${orderClause}
+         LIMIT ?`
+      )
+        .bind(...bindings)
+        .all<ContentRequestRecord>();
+
+      return res.results ?? [];
     });
-
-    const tgJson = (await tgRes.json().catch(() => null)) as {
-      ok?: boolean;
-      description?: string;
-    } | null;
-
-    if (!tgRes.ok || !tgJson?.ok) {
-      console.error('Telegram sendMessage failed:', tgRes.status, tgJson?.description);
-      return c.json(
-        { error: 'Gagal mengirim request ke bot Telegram. Silakan coba lagi nanti.' },
-        502
-      );
-    }
 
     c.header('Cache-Control', 'no-store');
-    return c.json({
-      ok: true,
-      message: 'Request berhasil dikirim ke admin via Telegram.',
-    });
+    return c.json({ items });
   } catch (err) {
-    console.error('POST /api/request Telegram error:', err);
-    return c.json({ error: 'Koneksi ke layanan Telegram timeout atau gagal.' }, 502);
+    console.error('GET /api/requests error:', err);
+    return c.json({ error: 'Gagal memuat daftar request komunitas.' }, 500);
   }
+});
+
+app.post('/api/requests', handleCreateContentRequest);
+app.post('/api/request', handleCreateContentRequest);
+
+app.post('/api/requests/:id/vote', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json(
+      {
+        ok: false,
+        code: 'AUTH_REQUIRED',
+        error: 'Silakan masuk terlebih dahulu untuk memberikan suara.',
+      },
+      401
+    );
+  }
+
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const requestId = Number.parseInt(c.req.param('id'), 10);
+  if (!Number.isInteger(requestId) || requestId <= 0) {
+    return c.json({ error: 'ID request tidak valid.' }, 400);
+  }
+
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  const rawVote = rawBody ? Number(rawBody.vote) : Number.NaN;
+  if (rawVote !== 1 && rawVote !== -1 && rawVote !== 0) {
+    return c.json({ error: 'Nilai vote harus 1 (upvote), -1 (downvote), atau 0 (batal).' }, 400);
+  }
+
+  const accountKey = getAccountKey(session);
+  const nowIso = new Date().toISOString();
+
+  const updated = await runWithRequestTables(c.env.DB, async () => {
+    const exists = await c.env.DB!.prepare('SELECT id FROM content_requests WHERE id = ? LIMIT 1')
+      .bind(requestId)
+      .first<{ id: number }>();
+    if (!exists) return null;
+
+    if (rawVote === 0) {
+      await c.env.DB!.prepare(
+        'DELETE FROM content_request_votes WHERE request_id = ? AND account_key = ?'
+      )
+        .bind(requestId, accountKey)
+        .run();
+    } else {
+      await c.env.DB!.prepare(
+        `INSERT INTO content_request_votes (request_id, account_key, vote, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(request_id, account_key) DO UPDATE SET
+           vote = excluded.vote,
+           updated_at = excluded.updated_at`
+      )
+        .bind(requestId, accountKey, rawVote, nowIso, nowIso)
+        .run();
+    }
+
+    const row = await c.env.DB!.prepare(
+      `UPDATE content_requests
+       SET
+         upvotes = (SELECT COUNT(*) FROM content_request_votes WHERE request_id = ? AND vote = 1),
+         downvotes = (SELECT COUNT(*) FROM content_request_votes WHERE request_id = ? AND vote = -1),
+         score = (SELECT COUNT(*) FROM content_request_votes WHERE request_id = ? AND vote = 1)
+               - (SELECT COUNT(*) FROM content_request_votes WHERE request_id = ? AND vote = -1),
+         updated_at = ?
+       WHERE id = ?
+       RETURNING id, upvotes, downvotes, score`
+    )
+      .bind(requestId, requestId, requestId, requestId, nowIso, requestId)
+      .first<{ id: number; upvotes: number; downvotes: number; score: number }>();
+
+    return row;
+  });
+
+  if (!updated) {
+    return c.json({ error: 'Request tidak ditemukan.' }, 404);
+  }
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    ok: true,
+    id: updated.id,
+    upvotes: updated.upvotes,
+    downvotes: updated.downvotes,
+    score: updated.score,
+    user_vote: rawVote,
+  });
+});
+
+app.delete('/api/requests/:id', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const session = await getAuthenticatedSession(c);
+  if (!session) {
+    return c.json({ error: 'Unauthorized.' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const requestId = Number.parseInt(c.req.param('id'), 10);
+  if (!Number.isInteger(requestId) || requestId <= 0) {
+    return c.json({ error: 'ID request tidak valid.' }, 400);
+  }
+
+  const accountKey = getAccountKey(session);
+  const deleted = await runWithRequestTables(c.env.DB, async () => {
+    const existing = await c.env.DB!.prepare(
+      'SELECT id, account_key FROM content_requests WHERE id = ? LIMIT 1'
+    )
+      .bind(requestId)
+      .first<{ id: number; account_key: string }>();
+    if (!existing) return 'not_found' as const;
+    if (session.role !== 'admin' && existing.account_key !== accountKey) {
+      return 'forbidden' as const;
+    }
+    await c.env.DB!.batch([
+      c.env.DB!.prepare('DELETE FROM content_request_votes WHERE request_id = ?').bind(requestId),
+      c.env.DB!.prepare('DELETE FROM content_requests WHERE id = ?').bind(requestId),
+    ]);
+    return 'deleted' as const;
+  });
+
+  if (deleted === 'not_found') return c.json({ error: 'Request tidak ditemukan.' }, 404);
+  if (deleted === 'forbidden') return c.json({ error: 'Akses ditolak.' }, 403);
+  return c.json({ ok: true });
 });
 
 // CORS-safe HTTP Range proxy for client-side mp4box/subtitle extraction

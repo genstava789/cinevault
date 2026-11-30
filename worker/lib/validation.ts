@@ -518,10 +518,18 @@ export function validateWatchHistoryPayload(
 
 export interface ValidatedContentRequestPayload {
   title: string;
+  normalized_title: string;
   media_type: MediaType;
+  tmdb_id: number | null;
   release_year: string | null;
-  requester_name: string | null;
+  poster_url: string | null;
+  backdrop_url: string | null;
+  vote_average: number | null;
   notes: string | null;
+}
+
+export function normalizeRequestTitle(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 export function validateContentRequestPayload(
@@ -537,22 +545,44 @@ export function validateContentRequestPayload(
 
   const mediaType: MediaType = body.media_type === 'tv' ? 'tv' : 'movie';
 
+  const rawTmdbId =
+    body.tmdb_id !== null && body.tmdb_id !== undefined && body.tmdb_id !== ''
+      ? Number(body.tmdb_id)
+      : null;
+  if (rawTmdbId !== null && (!Number.isInteger(rawTmdbId) || rawTmdbId <= 0)) {
+    return { ok: false, error: 'TMDB ID tidak valid.' };
+  }
+
   const rawYear = typeof body.release_year === 'string' ? body.release_year.trim() : '';
   if (rawYear && !/^\d{4}$/.test(rawYear)) {
     return { ok: false, error: 'Tahun rilis harus berupa 4 digit angka (contoh: 2024).' };
   }
 
-  const rawRequester =
-    typeof body.requester_name === 'string' ? body.requester_name.trim().slice(0, 80) : '';
+  const posterUrl = isSafeHttpUrl(body.poster_url) ? body.poster_url.trim() : null;
+  const backdropUrl = isSafeHttpUrl(body.backdrop_url) ? body.backdrop_url.trim() : null;
+
+  const rawVote =
+    body.vote_average !== null && body.vote_average !== undefined && body.vote_average !== ''
+      ? Number(body.vote_average)
+      : null;
+  const voteAverage =
+    rawVote !== null && Number.isFinite(rawVote) && rawVote >= 0 && rawVote <= 10
+      ? Math.round(rawVote * 10) / 10
+      : null;
+
   const rawNotes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 1000) : '';
 
   return {
     ok: true,
     data: {
       title,
+      normalized_title: normalizeRequestTitle(title),
       media_type: mediaType,
+      tmdb_id: rawTmdbId,
       release_year: rawYear || null,
-      requester_name: rawRequester || null,
+      poster_url: posterUrl,
+      backdrop_url: backdropUrl,
+      vote_average: voteAverage,
       notes: rawNotes || null,
     },
   };

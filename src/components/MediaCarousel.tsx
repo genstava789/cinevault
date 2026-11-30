@@ -1,10 +1,10 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type * as React from 'react';
-import { useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { MovieCard } from '@/components/MovieCard';
 import { SectionHeader } from '@/components/SectionHeader';
-import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import type { MediaCardItem } from '@/types/media';
 
 interface MediaCarouselProps {
@@ -23,54 +23,47 @@ export function MediaCarousel({
   loading,
 }: MediaCarouselProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
   const cappedItems = items.slice(0, 20);
+
+  const updateScrollState = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const maxScrollLeft = el.scrollWidth - el.clientWidth;
+    setCanScrollLeft(el.scrollLeft > 8);
+    setCanScrollRight(maxScrollLeft - el.scrollLeft > 8);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    updateScrollState();
+
+    const ro =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollState) : null;
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+    };
+  }, [cappedItems.length, loading, updateScrollState]);
 
   const scrollByAmount = (direction: -1 | 1) => {
     const el = scrollerRef.current;
     if (!el) return;
-    const distance = Math.max(320, el.clientWidth * 0.75);
+    const distance = Math.max(320, el.clientWidth * 0.78);
     el.scrollBy({ left: direction * distance, behavior: 'smooth' });
   };
 
-  const rightSlot = (
-    <div className="flex items-center gap-2">
-      {headerExtra}
-      <div className="hidden items-center gap-1.5 md:flex">
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="size-9 rounded-full border-line bg-transparent text-zinc-200 hover:border-white/25 hover:bg-white/8"
-          onClick={() => scrollByAmount(-1)}
-          aria-label={`Geser ${title} ke kiri`}
-        >
-          <ChevronLeft className="size-4" />
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="size-9 rounded-full border-line bg-transparent text-zinc-200 hover:border-white/25 hover:bg-white/8"
-          onClick={() => scrollByAmount(1)}
-          aria-label={`Geser ${title} ke kanan`}
-        >
-          <ChevronRight className="size-4" />
-        </Button>
-      </div>
-    </div>
-  );
-
   return (
     <section>
-      <SectionHeader title={title} actionHref={viewAllTo} rightSlot={rightSlot} />
+      <SectionHeader title={title} actionHref={viewAllTo} rightSlot={headerExtra} />
 
       {loading ? (
         <div className="flex gap-3 overflow-hidden pb-1 md:gap-4">
           {Array.from({ length: 7 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="w-36 shrink-0 sm:w-42 md:w-48 lg:w-52 xl:w-56 2xl:w-60"
-            >
+            <div key={idx} className="w-36 shrink-0 sm:w-42 md:w-48 lg:w-52 xl:w-56 2xl:w-60">
               <MovieCardSkeleton />
             </div>
           ))}
@@ -80,18 +73,52 @@ export function MediaCarousel({
           Belum ada konten untuk kategori ini.
         </div>
       ) : (
-        <div
-          ref={scrollerRef}
-          className="scrollbar-none flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth pb-1 md:gap-4"
-        >
-          {cappedItems.map((item) => (
-            <div
-              key={item.id}
-              className="w-36 shrink-0 snap-start contain-content sm:w-42 md:w-48 lg:w-52 xl:w-56 2xl:w-60"
-            >
-              <MovieCard item={item} />
-            </div>
-          ))}
+        <div className="group/carousel relative">
+          {/* Desktop Side Overlay Navigation Arrows */}
+          <button
+            type="button"
+            onClick={() => scrollByAmount(-1)}
+            aria-label={`Geser ${title} ke kiri`}
+            disabled={!canScrollLeft}
+            className={cn(
+              'absolute top-[calc(50%-1.5rem)] -left-3 z-30 hidden size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-card/90 text-white shadow-2xl shadow-black/80 backdrop-blur-md transition-all duration-200 hover:scale-105 hover:border-primary/60 hover:bg-primary-strong focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none md:flex lg:-left-5',
+              canScrollLeft
+                ? 'opacity-0 group-hover/carousel:opacity-100'
+                : 'pointer-events-none opacity-0'
+            )}
+          >
+            <ChevronLeft className="size-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => scrollByAmount(1)}
+            aria-label={`Geser ${title} ke kanan`}
+            disabled={!canScrollRight}
+            className={cn(
+              'absolute top-[calc(50%-1.5rem)] -right-3 z-30 hidden size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-card/90 text-white shadow-2xl shadow-black/80 backdrop-blur-md transition-all duration-200 hover:scale-105 hover:border-primary/60 hover:bg-primary-strong focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none md:flex lg:-right-5',
+              canScrollRight
+                ? 'opacity-0 group-hover/carousel:opacity-100'
+                : 'pointer-events-none opacity-0'
+            )}
+          >
+            <ChevronRight className="size-5" />
+          </button>
+
+          <div
+            ref={scrollerRef}
+            onScroll={updateScrollState}
+            className="scrollbar-none flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth pb-1 md:gap-4"
+          >
+            {cappedItems.map((item) => (
+              <div
+                key={item.id}
+                className="w-36 shrink-0 snap-start contain-content sm:w-42 md:w-48 lg:w-52 xl:w-56 2xl:w-60"
+              >
+                <MovieCard item={item} />
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </section>

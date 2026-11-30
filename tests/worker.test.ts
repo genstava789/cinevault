@@ -1439,35 +1439,213 @@ describe('Username Display, Bookmarks & Watch History', () => {
   });
 });
 
-describe('Content Request -> Telegram Bot Endpoint', () => {
-  it('validates input and sends formatted HTML message to Telegram Bot sendMessage API', async () => {
+describe('Community Content Requests, Anti-Duplicate, CMS Check & Voting', () => {
+  it('enforces login, detects existing CMS posts & duplicates, sends Telegram, and tracks votes', async () => {
+    const requestRows: Array<Record<string, unknown>> = [];
+    const voteRows: Array<{ request_id: number; account_key: string; vote: number }> = [];
+    const publishedPosts = [
+      {
+        id: 7,
+        tmdb_id: 157336,
+        media_type: 'movie',
+        title: 'Interstellar',
+        slug: 'interstellar',
+        thumbnail_url: 'https://image.tmdb.org/t/p/w342/interstellar.jpg',
+        release_year: '2014',
+        vote_average: 8.6,
+      },
+    ];
+    let nextReqId = 1;
+
+    const mockReqDb = {
+      async batch(stmts: Array<{ run?: () => Promise<unknown> }>) {
+        for (const s of stmts) {
+          if (s.run) await s.run();
+        }
+        return [];
+      },
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        const stmt = {
+          bind(...args: unknown[]) {
+            bound = args;
+            return stmt;
+          },
+          async all<T>() {
+            if (sql.includes('FROM content_requests r')) {
+              const viewerKey = String(bound[0] ?? '');
+              const items = requestRows.map((r) => {
+                const v = voteRows.find(
+                  (vr) => vr.request_id === r.id && vr.account_key === viewerKey
+                );
+                return {
+                  ...r,
+                  user_vote: v ? v.vote : 0,
+                  available_post_slug: null,
+                  available_tmdb_id: null,
+                  available_media_type: null,
+                };
+              });
+              return { results: items as T[] };
+            }
+            return { results: [] as T[] };
+          },
+          async first<T>() {
+            if (sql.includes('FROM posts') && sql.includes('tmdb_id = ?')) {
+              const [, tmdbId, mediaType] = bound;
+              const hit = publishedPosts.find(
+                (p) => p.tmdb_id === tmdbId && p.media_type === mediaType
+              );
+              return (hit ?? null) as T | null;
+            }
+            if (sql.includes('FROM posts') && sql.includes('LOWER(TRIM(title)) = ?')) {
+              const [, normTitle] = bound;
+              const hit = publishedPosts.find((p) => p.title.toLowerCase() === normTitle);
+              return (hit ?? null) as T | null;
+            }
+            if (sql.includes('FROM content_requests r') && sql.includes('r.tmdb_id = ?')) {
+              const [viewerKey, tmdbId, mediaType] = bound;
+              const dup = requestRows.find(
+                (r) => r.tmdb_id === tmdbId && r.media_type === mediaType
+              );
+              if (!dup) return null;
+              const v = voteRows.find(
+                (vr) => vr.request_id === dup.id && vr.account_key === viewerKey
+              );
+              return { ...dup, user_vote: v ? v.vote : 0 } as T;
+            }
+            if (sql.includes('FROM content_requests r') && sql.includes('r.normalized_title = ?')) {
+              const [viewerKey, normTitle] = bound;
+              const dup = requestRows.find((r) => r.normalized_title === normTitle);
+              if (!dup) return null;
+              const v = voteRows.find(
+                (vr) => vr.request_id === dup.id && vr.account_key === viewerKey
+              );
+              return { ...dup, user_vote: v ? v.vote : 0 } as T;
+            }
+            if (sql.includes('INSERT INTO content_requests')) {
+              const row = {
+                id: nextReqId++,
+                account_key: bound[0],
+                requester_username: bound[1],
+                tmdb_id: bound[2],
+                media_type: bound[3],
+                title: bound[4],
+                normalized_title: bound[5],
+                release_year: bound[6],
+                poster_url: bound[7],
+                backdrop_url: bound[8],
+                vote_average: bound[9],
+                notes: bound[10],
+                status: 'pending',
+                upvotes: 1,
+                downvotes: 0,
+                score: 1,
+                created_at: bound[11],
+                updated_at: bound[12],
+              };
+              requestRows.push(row);
+              return row as T;
+            }
+            if (sql.includes('SELECT id FROM content_requests WHERE id = ?')) {
+              const found = requestRows.find((r) => r.id === bound[0]);
+              return (found ? { id: found.id } : null) as T | null;
+            }
+            if (sql.includes('UPDATE content_requests')) {
+              const reqId = Number(bound[5]);
+              const target = requestRows.find((r) => r.id === reqId);
+              if (!target) return null;
+              const up = voteRows.filter((v) => v.request_id === reqId && v.vote === 1).length;
+              const down = voteRows.filter((v) => v.request_id === reqId && v.vote === -1).length;
+              target.upvotes = up;
+              target.downvotes = down;
+              target.score = up - down;
+              return { id: reqId, upvotes: up, downvotes: down, score: up - down } as T;
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes('INSERT INTO content_request_votes')) {
+              const reqId = Number(bound[0]);
+              const accKey = String(bound[1]);
+              const vote = Number(bound[2]);
+              const idx = voteRows.findIndex(
+                (v) => v.request_id === reqId && v.account_key === accKey
+              );
+              if (idx >= 0) voteRows[idx].vote = vote;
+              else voteRows.push({ request_id: reqId, account_key: accKey, vote });
+            }
+            if (sql.includes('DELETE FROM content_request_votes WHERE request_id = ? AND account_key = ?')) {
+              const reqId = Number(bound[0]);
+              const accKey = String(bound[1]);
+              const idx = voteRows.findIndex(
+                (v) => v.request_id === reqId && v.account_key === accKey
+              );
+              if (idx >= 0) voteRows.splice(idx, 1);
+            }
+            return { success: true, meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+    } as unknown as D1Database;
+
     const reqEnv: Env = {
+      DB: mockReqDb,
+      JWT_SECRET: 'demo-jwt-secret-32-characters-minimum',
       TELEGRAM_BOT_TOKEN: '123456:TEST-BOT-TOKEN',
       TELEGRAM_CHAT_ID: '1487943213',
     };
 
-    const invalidRes = await app.request(
-      '/api/request',
+    // 1. Unauthenticated submission must be rejected with 401 AUTH_REQUIRED
+    const unauthRes = await app.request(
+      '/api/requests',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: '', media_type: 'movie', release_year: 'abcd' }),
+        body: JSON.stringify({ title: 'Arcane Season 2', media_type: 'tv' }),
       },
       reqEnv
     );
-    expect(invalidRes.status).toBe(400);
+    expect(unauthRes.status).toBe(401);
 
-    const missingEnvRes = await app.request(
-      '/api/request',
+    const { token: user1Token } = await signJwt('101', reqEnv.JWT_SECRET!, 3600, {
+      role: 'user',
+      username: 'budi',
+    });
+    const { token: user2Token } = await signJwt('202', reqEnv.JWT_SECRET!, 3600, {
+      role: 'user',
+      username: 'siti',
+    });
+
+    // 2. Requesting a movie already in CMS returns 409 ALREADY_IN_CMS with existingPost
+    const cmsHitRes = await app.request(
+      '/api/requests',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'Dune: Part Two', media_type: 'movie' }),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user1Token}`,
+        },
+        body: JSON.stringify({
+          title: 'Interstellar',
+          media_type: 'movie',
+          tmdb_id: 157336,
+          release_year: '2014',
+        }),
       },
-      {}
+      reqEnv
     );
-    expect(missingEnvRes.status).toBe(503);
+    expect(cmsHitRes.status).toBe(409);
+    const cmsHitJson = (await cmsHitRes.json()) as {
+      ok: boolean;
+      code: string;
+      existingPost?: { slug: string; tmdb_id: number };
+    };
+    expect(cmsHitJson.code).toBe('ALREADY_IN_CMS');
+    expect(cmsHitJson.existingPost?.slug).toBe('interstellar');
 
+    // 3. Valid new request persists in D1, starts at 1 upvote, and sends Telegram notification
     const origFetch = globalThis.fetch;
     let capturedUrl = '';
     let capturedBody: Record<string, unknown> | null = null;
@@ -1481,36 +1659,117 @@ describe('Content Request -> Telegram Bot Endpoint', () => {
       });
     }) as typeof fetch;
 
+    let createdId = 0;
     try {
       const okRes = await app.request(
-        '/api/request',
+        '/api/requests',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${user1Token}`,
+          },
           body: JSON.stringify({
             title: 'Arcane <Season 2>',
             media_type: 'tv',
+            tmdb_id: 94605,
             release_year: '2024',
-            requester_name: 'Budi',
-            notes: 'Sub Indo 1080p',
+            notes: 'Sub Indo BluRay',
           }),
         },
         reqEnv
       );
-      expect(okRes.status).toBe(200);
-      const json = (await okRes.json()) as { ok: boolean };
+      expect(okRes.status).toBe(201);
+      const json = (await okRes.json()) as {
+        ok: boolean;
+        item: { id: number; upvotes: number; user_vote: number };
+      };
       expect(json.ok).toBe(true);
+      expect(json.item.upvotes).toBe(1);
+      expect(json.item.user_vote).toBe(1);
+      createdId = json.item.id;
+
       expect(capturedUrl).toBe('https://api.telegram.org/bot123456:TEST-BOT-TOKEN/sendMessage');
       expect(capturedBody?.chat_id).toBe('1487943213');
-      expect(capturedBody?.parse_mode).toBe('HTML');
       expect(String(capturedBody?.text)).toContain('Arcane &lt;Season 2&gt;');
-      expect(String(capturedBody?.text)).toContain('Serial TV');
-      expect(String(capturedBody?.text)).toContain('2024');
-      expect(String(capturedBody?.text)).toContain('Budi');
-      expect(String(capturedBody?.text)).toContain('Sub Indo 1080p');
+      expect(String(capturedBody?.text)).toContain('@budi');
+      expect(String(capturedBody?.text)).toContain('Sub Indo BluRay');
     } finally {
       globalThis.fetch = origFetch;
     }
+
+    // 4. Duplicate request by User 2 is blocked with 409 DUPLICATE_REQUEST
+    const dupRes = await app.request(
+      '/api/requests',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user2Token}`,
+        },
+        body: JSON.stringify({
+          title: 'Arcane <Season 2>',
+          media_type: 'tv',
+          tmdb_id: 94605,
+          release_year: '2024',
+        }),
+      },
+      reqEnv
+    );
+    expect(dupRes.status).toBe(409);
+    const dupJson = (await dupRes.json()) as { code: string; existingRequest?: { id: number } };
+    expect(dupJson.code).toBe('DUPLICATE_REQUEST');
+    expect(dupJson.existingRequest?.id).toBe(createdId);
+
+    // 5. User 2 upvotes instead -> upvotes becomes 2, score becomes 2
+    const voteUpRes = await app.request(
+      `/api/requests/${createdId}/vote`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user2Token}`,
+        },
+        body: JSON.stringify({ vote: 1 }),
+      },
+      reqEnv
+    );
+    expect(voteUpRes.status).toBe(200);
+    const voteUpJson = (await voteUpRes.json()) as {
+      upvotes: number;
+      downvotes: number;
+      score: number;
+      user_vote: number;
+    };
+    expect(voteUpJson.upvotes).toBe(2);
+    expect(voteUpJson.downvotes).toBe(0);
+    expect(voteUpJson.score).toBe(2);
+    expect(voteUpJson.user_vote).toBe(1);
+
+    // 6. User 2 switches to downvote -> upvotes=1, downvotes=1, score=0
+    const voteDownRes = await app.request(
+      `/api/requests/${createdId}/vote`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user2Token}`,
+        },
+        body: JSON.stringify({ vote: -1 }),
+      },
+      reqEnv
+    );
+    expect(voteDownRes.status).toBe(200);
+    const voteDownJson = (await voteDownRes.json()) as {
+      upvotes: number;
+      downvotes: number;
+      score: number;
+      user_vote: number;
+    };
+    expect(voteDownJson.upvotes).toBe(1);
+    expect(voteDownJson.downvotes).toBe(1);
+    expect(voteDownJson.score).toBe(0);
+    expect(voteDownJson.user_vote).toBe(-1);
   });
 });
 

@@ -38,11 +38,7 @@ export function CarouselRowSkeleton({
               <div className="h-full w-14 skeleton-block rounded-full" />
             </div>
           ) : null}
-          {showViewAll ? <div className="h-4 w-20 skeleton-block rounded" /> : null}
-          <div className="hidden items-center gap-1.5 md:flex">
-            <div className="size-9 skeleton-block rounded-full border border-line" />
-            <div className="size-9 skeleton-block rounded-full border border-line" />
-          </div>
+          {showViewAll ? <div className="h-7 w-28 skeleton-block rounded-full" /> : null}
         </div>
       </div>
 
@@ -259,30 +255,45 @@ export function GenreSkeleton() {
 export function RequestSkeleton() {
   return (
     <main
-      className="mx-auto w-full max-w-3xl flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14"
+      className="mx-auto w-full max-w-5xl flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14"
       aria-busy="true"
       aria-label="Memuat halaman request"
     >
       <div className="mb-8 space-y-3 md:mb-10">
-        <div className="flex items-center gap-2.5">
-          <div className="size-9 skeleton-block rounded-xl" />
-          <div className="h-5 w-24 skeleton-block rounded-[4px]" />
-        </div>
+        <div className="h-3 w-28 skeleton-block rounded" />
         <div className="h-10 w-72 max-w-full skeleton-block rounded-lg sm:h-12 sm:w-96" />
         <div className="h-4 w-full max-w-xl skeleton-block rounded" />
       </div>
 
-      <div className="space-y-4 rounded-2xl p-5 glass-panel sm:p-8">
-        <div className="h-10 w-48 skeleton-block rounded-full" />
-        <div className="h-10 w-full skeleton-block rounded-lg" />
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="h-10 w-full skeleton-block rounded-lg" />
-          <div className="h-10 w-full skeleton-block rounded-lg" />
+      <div className="space-y-4 rounded-2xl p-5 glass-panel sm:p-7">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+          <div className="h-10 w-full skeleton-block rounded-lg md:col-span-8" />
+          <div className="h-10 w-full skeleton-block rounded-lg md:col-span-4" />
         </div>
-        <div className="h-24 w-full skeleton-block rounded-lg" />
+        <div className="h-20 w-full skeleton-block rounded-lg" />
         <div className="flex justify-end">
           <div className="h-10 w-36 skeleton-block rounded-full" />
         </div>
+      </div>
+
+      <div className="mt-10 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="h-7 w-56 skeleton-block rounded-lg" />
+          <div className="h-9 w-44 skeleton-block rounded-full" />
+        </div>
+        {Array.from({ length: 4 }).map((_, idx) => (
+          <div
+            key={idx}
+            className="flex items-center gap-4 rounded-2xl border border-line bg-card p-4"
+          >
+            <div className="aspect-[2/3] w-14 shrink-0 skeleton-block rounded-lg sm:w-16" />
+            <div className="flex-1 space-y-2">
+              <div className="h-4 w-48 max-w-full skeleton-block rounded" />
+              <div className="h-3 w-28 skeleton-block rounded" />
+            </div>
+            <div className="h-9 w-24 skeleton-block rounded-full" />
+          </div>
+        ))}
       </div>
     </main>
   );
