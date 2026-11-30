@@ -734,9 +734,6 @@ export function WatchPage() {
             {/* TMDB Overview */}
             {detail?.overview ? (
               <div className="rounded-2xl border border-white/10 bg-[#12131a] p-5 sm:p-6">
-                <h2 className="mb-2 text-xs font-semibold tracking-wide text-zinc-400 uppercase sm:text-sm">
-                  Sinopsis (TMDB)
-                </h2>
                 <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
                   {detail.overview}
                 </p>
