@@ -4,17 +4,15 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
 
-export default defineConfig(({ command, mode }) => {
+export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
 
-  // Forward .env demo admin credentials & TMDB fallback to Worker during local dev
-  const devWorkerVars: Record<string, string> = {};
-  if (command === 'serve') {
-    for (const key of ['ADMIN_USERNAME', 'ADMIN_PASSWORD', 'JWT_SECRET', 'TMDB_API_KEY'] as const) {
-      const val = env[key]?.trim();
-      if (val) {
-        devWorkerVars[key] = val;
-      }
+  // Forward .env demo admin credentials & fallback config to Worker (local dev & demo deploy)
+  const workerEnvVars: Record<string, string> = {};
+  for (const key of ['ADMIN_USERNAME', 'ADMIN_PASSWORD', 'JWT_SECRET', 'TMDB_API_KEY'] as const) {
+    const val = env[key]?.trim();
+    if (val) {
+      workerEnvVars[key] = val;
     }
   }
 
@@ -26,11 +24,11 @@ export default defineConfig(({ command, mode }) => {
         configPath: './wrangler.jsonc',
         persistState: true,
         config:
-          Object.keys(devWorkerVars).length > 0
+          Object.keys(workerEnvVars).length > 0
             ? (workerConfig) => ({
                 vars: {
                   ...workerConfig.vars,
-                  ...devWorkerVars,
+                  ...workerEnvVars,
                 },
               })
             : undefined,

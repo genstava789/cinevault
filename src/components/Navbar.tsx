@@ -16,7 +16,6 @@ import {
   ShieldCheck,
   Tv,
   User,
-  UserPlus,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -146,14 +145,6 @@ export function Navbar() {
                   className="relative cursor-pointer border-0 bg-transparent p-2 text-neutral-300 transition-all hover:text-white focus:outline-none active:scale-95"
                 >
                   <User className="h-5 w-5" strokeWidth={1.75} />
-                  {isAuthenticated ? (
-                    <span
-                      className={cn(
-                        'absolute top-1.5 right-1.5 size-2 rounded-full ring-2 ring-[#0b0c10]',
-                        isAdmin ? 'bg-indigo-400' : 'bg-emerald-400'
-                      )}
-                    />
-                  ) : null}
                 </button>
               </DropdownMenuPrimitive.Trigger>
 
@@ -217,32 +208,19 @@ export function Navbar() {
                         </p>
                       </div>
 
-                      <div className="space-y-2">
-                        <DropdownMenuPrimitive.Item asChild>
-                          <button
-                            type="button"
-                            onClick={() => openAuthModal('login')}
-                            className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 focus:outline-none"
-                          >
-                            <span className="inline-flex items-center gap-2">
-                              <LogIn className="size-4" />
-                              Masuk
-                            </span>
-                            <ArrowRight className="size-4" />
-                          </button>
-                        </DropdownMenuPrimitive.Item>
-
-                        <DropdownMenuPrimitive.Item asChild>
-                          <button
-                            type="button"
-                            onClick={() => openAuthModal('register')}
-                            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus:outline-none"
-                          >
-                            <UserPlus className="size-3.5 text-indigo-400" />
-                            Daftar Akun Baru
-                          </button>
-                        </DropdownMenuPrimitive.Item>
-                      </div>
+                      <DropdownMenuPrimitive.Item asChild>
+                        <button
+                          type="button"
+                          onClick={() => openAuthModal('login')}
+                          className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 focus:outline-none"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <LogIn className="size-4" />
+                            Masuk
+                          </span>
+                          <ArrowRight className="size-4" />
+                        </button>
+                      </DropdownMenuPrimitive.Item>
                     </div>
                   )}
                 </DropdownMenuPrimitive.Content>
