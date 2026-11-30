@@ -9,7 +9,14 @@ export default defineConfig(({ mode }) => {
 
   // Forward .env demo admin credentials & fallback config to Worker (local dev & demo deploy)
   const workerEnvVars: Record<string, string> = {};
-  for (const key of ['ADMIN_USERNAME', 'ADMIN_PASSWORD', 'JWT_SECRET', 'TMDB_API_KEY'] as const) {
+  for (const key of [
+    'ADMIN_USERNAME',
+    'ADMIN_PASSWORD',
+    'JWT_SECRET',
+    'TMDB_API_KEY',
+    'TELEGRAM_BOT_TOKEN',
+    'TELEGRAM_CHAT_ID',
+  ] as const) {
     const val = env[key]?.trim();
     if (val) {
       workerEnvVars[key] = val;

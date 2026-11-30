@@ -515,3 +515,45 @@ export function validateWatchHistoryPayload(
     },
   };
 }
+
+export interface ValidatedContentRequestPayload {
+  title: string;
+  media_type: MediaType;
+  release_year: string | null;
+  requester_name: string | null;
+  notes: string | null;
+}
+
+export function validateContentRequestPayload(
+  body: Record<string, unknown>
+): { ok: true; data: ValidatedContentRequestPayload } | { ok: false; error: string } {
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  if (!title || title.length > 200) {
+    return {
+      ok: false,
+      error: 'Judul film atau serial wajib diisi (maksimal 200 karakter).',
+    };
+  }
+
+  const mediaType: MediaType = body.media_type === 'tv' ? 'tv' : 'movie';
+
+  const rawYear = typeof body.release_year === 'string' ? body.release_year.trim() : '';
+  if (rawYear && !/^\d{4}$/.test(rawYear)) {
+    return { ok: false, error: 'Tahun rilis harus berupa 4 digit angka (contoh: 2024).' };
+  }
+
+  const rawRequester =
+    typeof body.requester_name === 'string' ? body.requester_name.trim().slice(0, 80) : '';
+  const rawNotes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 1000) : '';
+
+  return {
+    ok: true,
+    data: {
+      title,
+      media_type: mediaType,
+      release_year: rawYear || null,
+      requester_name: rawRequester || null,
+      notes: rawNotes || null,
+    },
+  };
+}

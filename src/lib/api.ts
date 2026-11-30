@@ -668,3 +668,43 @@ export async function clearWatchHistory(authenticated: boolean): Promise<void> {
     throw new Error(data.error || 'Gagal mengosongkan riwayat tonton.');
   }
 }
+
+export interface ContentRequestInput {
+  title: string;
+  media_type: MediaType;
+  release_year?: string;
+  requester_name?: string;
+  notes?: string;
+}
+
+export async function submitContentRequest(
+  input: ContentRequestInput
+): Promise<{ ok: boolean; message?: string; error?: string }> {
+  const res = await fetch(buildUrl('/api/request'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({
+      title: input.title.trim(),
+      media_type: input.media_type,
+      release_year: input.release_year?.trim() || '',
+      requester_name: input.requester_name?.trim() || '',
+      notes: input.notes?.trim() || '',
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    message?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    return {
+      ok: false,
+      error: data.error || 'Gagal mengirim request ke server.',
+    };
+  }
+  return {
+    ok: true,
+    message: data.message || 'Request berhasil dikirim ke admin via Telegram.',
+  };
+}

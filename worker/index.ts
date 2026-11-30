@@ -18,6 +18,7 @@ import {
   isSafeHttpUrl,
   type ValidatedEpisodeInput,
   validateBookmarkPayload,
+  validateContentRequestPayload,
   validateLoginPayload,
   validatePostPayload,
   validateRegisterPayload,
@@ -386,6 +387,109 @@ function isBlockedInternalHostname(hostname: string): boolean {
   }
   return false;
 }
+
+function escapeTelegramHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// ---------- Public Content Request -> Telegram Bot ----------
+
+app.post('/api/request', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+
+  const ip = getClientIp(c);
+  const limit = checkRateLimit(`request:${ip}`, 5, 10 * 60 * 1000);
+  if (!limit.allowed) {
+    c.header('Retry-After', String(limit.retryAfterSeconds));
+    return c.json(
+      {
+        error: `Terlalu banyak request. Coba lagi dalam ${limit.retryAfterSeconds} detik.`,
+      },
+      429
+    );
+  }
+
+  const botToken = (c.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (c.env.TELEGRAM_CHAT_ID || '').trim();
+  if (!botToken || !chatId) {
+    return c.json(
+      { error: 'Konfigurasi Telegram Bot (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) belum diatur.' },
+      503
+    );
+  }
+
+  const rawBody = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawBody) {
+    return c.json({ error: 'Payload JSON tidak valid.' }, 400);
+  }
+
+  const validated = validateContentRequestPayload(rawBody);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+
+  const session = await getAuthenticatedSession(c);
+  const d = validated.data;
+  const typeLabel = d.media_type === 'tv' ? 'Serial TV' : 'Film';
+  const requesterLabel = d.requester_name
+    ? session?.username
+      ? `${d.requester_name} (${session.username})`
+      : d.requester_name
+    : session?.username || 'Pengunjung';
+
+  const lines = [
+    '<b>Request Konten Baru - LeviStream</b>',
+    '',
+    `<b>Judul:</b> ${escapeTelegramHtml(d.title)}`,
+    `<b>Tipe:</b> ${typeLabel}`,
+  ];
+  if (d.release_year) {
+    lines.push(`<b>Tahun Rilis:</b> ${escapeTelegramHtml(d.release_year)}`);
+  }
+  lines.push(`<b>Pemohon:</b> ${escapeTelegramHtml(requesterLabel)}`);
+  if (d.notes) {
+    lines.push(`<b>Catatan:</b> ${escapeTelegramHtml(d.notes)}`);
+  }
+  lines.push(`<b>Waktu:</b> ${new Date().toISOString()}`);
+
+  try {
+    const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: lines.join('\n'),
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const tgJson = (await tgRes.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+    } | null;
+
+    if (!tgRes.ok || !tgJson?.ok) {
+      console.error('Telegram sendMessage failed:', tgRes.status, tgJson?.description);
+      return c.json(
+        { error: 'Gagal mengirim request ke bot Telegram. Silakan coba lagi nanti.' },
+        502
+      );
+    }
+
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ok: true,
+      message: 'Request berhasil dikirim ke admin via Telegram.',
+    });
+  } catch (err) {
+    console.error('POST /api/request Telegram error:', err);
+    return c.json({ error: 'Koneksi ke layanan Telegram timeout atau gagal.' }, 502);
+  }
+});
 
 // CORS-safe HTTP Range proxy for client-side mp4box/subtitle extraction
 app.get('/api/subtitle-extract', async (c) => {

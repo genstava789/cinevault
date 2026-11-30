@@ -18,6 +18,9 @@ const BookmarkPage = lazy(() =>
 const HistoryPage = lazy(() =>
   import('@/pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
 );
+const RequestPage = lazy(() =>
+  import('@/pages/RequestPage').then((m) => ({ default: m.RequestPage }))
+);
 const AdminPage = lazy(() => import('@/pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 
 const queryClient = new QueryClient({
@@ -84,6 +87,14 @@ export function App() {
                 element={
                   <Suspense fallback={<GridSkeleton />}>
                     <HistoryPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/request"
+                element={
+                  <Suspense fallback={<GridSkeleton />}>
+                    <RequestPage />
                   </Suspense>
                 }
               />

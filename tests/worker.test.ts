@@ -1437,3 +1437,78 @@ describe('Username Display, Bookmarks & Watch History', () => {
     expect(historyRows).toHaveLength(0);
   });
 });
+
+describe('Content Request -> Telegram Bot Endpoint', () => {
+  it('validates input and sends formatted HTML message to Telegram Bot sendMessage API', async () => {
+    const reqEnv: Env = {
+      TELEGRAM_BOT_TOKEN: '123456:TEST-BOT-TOKEN',
+      TELEGRAM_CHAT_ID: '1487943213',
+    };
+
+    const invalidRes = await app.request(
+      '/api/request',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: '', media_type: 'movie', release_year: 'abcd' }),
+      },
+      reqEnv
+    );
+    expect(invalidRes.status).toBe(400);
+
+    const missingEnvRes = await app.request(
+      '/api/request',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Dune: Part Two', media_type: 'movie' }),
+      },
+      {}
+    );
+    expect(missingEnvRes.status).toBe(503);
+
+    const origFetch = globalThis.fetch;
+    let capturedUrl = '';
+    let capturedBody: Record<string, unknown> | null = null;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl = typeof input === 'string' ? input : input.toString();
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 99 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const okRes = await app.request(
+        '/api/request',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: 'Arcane <Season 2>',
+            media_type: 'tv',
+            release_year: '2024',
+            requester_name: 'Budi',
+            notes: 'Sub Indo 1080p',
+          }),
+        },
+        reqEnv
+      );
+      expect(okRes.status).toBe(200);
+      const json = (await okRes.json()) as { ok: boolean };
+      expect(json.ok).toBe(true);
+      expect(capturedUrl).toBe('https://api.telegram.org/bot123456:TEST-BOT-TOKEN/sendMessage');
+      expect(capturedBody?.chat_id).toBe('1487943213');
+      expect(capturedBody?.parse_mode).toBe('HTML');
+      expect(String(capturedBody?.text)).toContain('Arcane &lt;Season 2&gt;');
+      expect(String(capturedBody?.text)).toContain('Serial TV');
+      expect(String(capturedBody?.text)).toContain('2024');
+      expect(String(capturedBody?.text)).toContain('Budi');
+      expect(String(capturedBody?.text)).toContain('Sub Indo 1080p');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

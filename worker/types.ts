@@ -9,6 +9,8 @@ export interface Env {
   TMDB_API_KEY?: string;
   VITE_TMDB_API_KEY?: string;
   VIDEO_SOURCE_WORKER_URL?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
   S3_ENDPOINT?: string;
   S3_REGION?: string;
   S3_BUCKET?: string;

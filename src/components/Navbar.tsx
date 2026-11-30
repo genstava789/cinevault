@@ -13,6 +13,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  MessageSquarePlus,
   Search,
   Shapes,
   ShieldCheck,
@@ -82,6 +83,7 @@ export function Navbar() {
     { to: '/movies', label: 'Film', icon: Film },
     { to: '/tv', label: 'Serial TV', icon: Tv },
     { to: '/genre', label: 'Genre', icon: Shapes },
+    { to: '/request', label: 'Request', icon: MessageSquarePlus },
   ];
 
   const mobileBottomNavItems = [
@@ -120,7 +122,7 @@ export function Navbar() {
                   key={item.to}
                   to={item.to}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-medium transition-colors',
+                    'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium transition-colors lg:px-3.5',
                     isNavActive(item.to)
                       ? 'bg-white/14 text-white'
                       : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
@@ -134,7 +136,7 @@ export function Navbar() {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/8 hover:text-zinc-100"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/8 hover:text-zinc-100 lg:px-3.5"
             >
               <Search className="size-3.5" />
               Cari

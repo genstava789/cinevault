@@ -4,6 +4,10 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=admin123
 JWT_SECRET=levistream-demo-jwt-secret-key-at-least-32-chars
 
+# Optional: Telegram Bot for /request content submissions
+# TELEGRAM_BOT_TOKEN=your_telegram_bot_token
+# TELEGRAM_CHAT_ID=your_telegram_chat_id
+
 # Optional: fallback TMDB API Key / Read Access Token if not set via CMS D1 Settings
 # TMDB_API_KEY=your_tmdb_api_key_or_read_access_token
 # Optional: URL of the separated video-source-worker for VideoObject contentUrl
