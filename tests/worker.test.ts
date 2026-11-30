@@ -6,6 +6,7 @@ import {
   decodeBatchCues,
   extractMkvSubtitleSessionFromBuffer,
   formatSubtitleTrackLabel,
+  hasDetectedSubtitleLanguage,
   sortExtractedSubtitleTracks,
   srtToWebVtt,
 } from '../src/lib/subtitles';
@@ -689,6 +690,67 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
 
     expect(sorted.map((t) => t.label)).toEqual(['Indonesia', 'English', 'Thai', 'Japanese']);
     expect(sorted.map((t) => t.isDefault)).toEqual([true, false, false, false]);
+  });
+
+  it('leaves all subtitle tracks non-default when language metadata is undetected (Track 1 / Track 2)', () => {
+    expect(hasDetectedSubtitleLanguage({ label: 'Track 1', srclang: 'und', isIndonesian: false })).toBe(
+      false
+    );
+    expect(hasDetectedSubtitleLanguage({ label: 'English', srclang: 'en', isIndonesian: false })).toBe(
+      true
+    );
+
+    const undetectedOnly = sortExtractedSubtitleTracks([
+      {
+        id: '1',
+        label: 'Track 1',
+        srclang: 'und',
+        isIndonesian: false,
+        isDefault: false,
+        format: 'vtt',
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+      {
+        id: '2',
+        label: 'Track 2',
+        srclang: 'und',
+        isIndonesian: false,
+        isDefault: false,
+        format: 'vtt',
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+    ]);
+
+    expect(undetectedOnly.map((t) => t.label)).toEqual(['Track 1', 'Track 2']);
+    expect(undetectedOnly.map((t) => t.isDefault)).toEqual([false, false]);
+
+    const mixedTracks = sortExtractedSubtitleTracks([
+      {
+        id: '1',
+        label: 'Track 1',
+        srclang: 'und',
+        isIndonesian: false,
+        isDefault: false,
+        format: 'vtt',
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+      {
+        id: '2',
+        label: 'Japanese',
+        srclang: 'ja',
+        isIndonesian: false,
+        isDefault: false,
+        format: 'vtt',
+        vttContent: 'WEBVTT\n\n',
+        initialCueKeys: [],
+      },
+    ]);
+
+    expect(mixedTracks.map((t) => t.label)).toEqual(['Japanese', 'Track 1']);
+    expect(mixedTracks.map((t) => t.isDefault)).toEqual([true, false]);
   });
 
   it('computes MP4 elst sync offset and decodes tx3g cues using absolute cts and empty-sample filtering', () => {

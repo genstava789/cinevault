@@ -127,6 +127,17 @@ export function formatSubtitleTrackLabel(
   };
 }
 
+export function hasDetectedSubtitleLanguage(track: {
+  srclang?: string | null;
+  label?: string | null;
+  isIndonesian?: boolean;
+}): boolean {
+  if (track.isIndonesian) return true;
+  const lang = (track.srclang || '').trim().toLowerCase();
+  if (!lang || lang === 'und' || lang === 'unk') return false;
+  return true;
+}
+
 export function sortExtractedSubtitleTracks(
   tracks: ExtractedSubtitleTrack[]
 ): ExtractedSubtitleTrack[] {
@@ -134,16 +145,18 @@ export function sortExtractedSubtitleTracks(
     const lang = (track.srclang || '').trim().toLowerCase();
     if (track.isIndonesian || lang === 'id' || lang === 'ind') return 0;
     if (lang === 'en' || lang === 'eng' || /^english$/i.test(track.label)) return 1;
-    return 2;
+    if (hasDetectedSubtitleLanguage(track)) return 2;
+    return 3;
   };
 
   const sorted = [...tracks].sort((a, b) => rank(a) - rank(b));
   const indoIdx = sorted.findIndex((t) => t.isIndonesian || (t.srclang || '').toLowerCase() === 'id');
-  const defaultIdx = indoIdx >= 0 ? indoIdx : 0;
+  const detectedIdx = sorted.findIndex((t) => hasDetectedSubtitleLanguage(t));
+  const defaultIdx = indoIdx >= 0 ? indoIdx : detectedIdx;
 
   return sorted.map((t, idx) => ({
     ...t,
-    isDefault: idx === defaultIdx,
+    isDefault: defaultIdx >= 0 && idx === defaultIdx,
   }));
 }
 
