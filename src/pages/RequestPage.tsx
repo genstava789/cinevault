@@ -32,6 +32,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { PaginationBar } from '@/components/ui/pagination';
 import {
   deleteContentRequest,
   fetchAuthSession,
@@ -52,6 +53,8 @@ import type {
 } from '@/types/media';
 
 type BoardSort = 'popular' | 'newest';
+
+const REQUESTS_PER_PAGE = 10;
 
 const RELEASE_YEAR_OPTIONS: readonly string[] = (() => {
   const maxYear = new Date().getFullYear() + 1;
@@ -103,6 +106,7 @@ export function RequestPage() {
   // Community board state (displayed right at the top of the page)
   const [boardSort, setBoardSort] = useState<BoardSort>('popular');
   const [boardSearch, setBoardSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [highlightedRequestId, setHighlightedRequestId] = useState<number | null>(null);
   const [votingId, setVotingId] = useState<number | null>(null);
 
@@ -178,6 +182,13 @@ export function RequestPage() {
         (item.release_year && item.release_year.includes(q))
     );
   }, [allCommunityItems, boardSearch]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredCommunityItems.length / REQUESTS_PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedCommunityItems = useMemo(() => {
+    const start = (safePage - 1) * REQUESTS_PER_PAGE;
+    return filteredCommunityItems.slice(start, start + REQUESTS_PER_PAGE);
+  }, [filteredCommunityItems, safePage]);
 
   const cmsMatches = useMemo(
     () => (cmsCheckQuery.data?.offlineFallback ? [] : (cmsCheckQuery.data?.items ?? [])),
@@ -258,11 +269,15 @@ export function RequestPage() {
   };
 
   const scrollToRequestCard = (requestId: number) => {
+    const idx = filteredCommunityItems.findIndex((r) => r.id === requestId);
+    if (idx >= 0) {
+      setPage(Math.floor(idx / REQUESTS_PER_PAGE) + 1);
+    }
     setHighlightedRequestId(requestId);
     window.setTimeout(() => {
       const el = document.getElementById(`request-card-${requestId}`);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 80);
+    }, 100);
     window.setTimeout(() => {
       setHighlightedRequestId((curr) => (curr === requestId ? null : curr));
     }, 3500);
@@ -479,6 +494,7 @@ export function RequestPage() {
 
       setFormModalOpen(false);
       resetForm();
+      setPage(1);
       await queryClient.invalidateQueries({ queryKey: ['community-requests'] });
       showToast('Request berhasil dipublikasikan!', 'success');
       scrollToRequestCard(res.item.id);
@@ -495,12 +511,9 @@ export function RequestPage() {
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end md:mb-8">
         <div>
           <p className="eyebrow">Komunitas &amp; Katalog</p>
-          <div className="mt-2 flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[2rem] leading-[1.05] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
-              Request film &amp; <span className="text-signal">serial</span>
-            </h1>
-            <Badge variant="accent">{allCommunityItems.length} Judul</Badge>
-          </div>
+          <h1 className="mt-2 text-[2rem] leading-[1.05] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
+            Request film &amp; <span className="text-signal">serial</span>
+          </h1>
           <p className="mt-2 max-w-xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
             Pantau daftar request komunitas, berikan Upvote agar judul lebih cepat diprioritaskan,
             atau ajukan request baru.
@@ -521,14 +534,20 @@ export function RequestPage() {
             <input
               type="text"
               value={boardSearch}
-              onChange={(e) => setBoardSearch(e.target.value)}
+              onChange={(e) => {
+                setBoardSearch(e.target.value);
+                setPage(1);
+              }}
               placeholder="Cari di daftar request..."
               className="h-9 w-full rounded-full border border-line bg-card pr-8 pl-9 text-xs text-foreground placeholder:text-zinc-500 focus:border-primary focus:outline-none"
             />
             {boardSearch ? (
               <button
                 type="button"
-                onClick={() => setBoardSearch('')}
+                onClick={() => {
+                  setBoardSearch('');
+                  setPage(1);
+                }}
                 aria-label="Bersihkan pencarian"
                 className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-zinc-400 hover:text-white"
               >
@@ -544,7 +563,10 @@ export function RequestPage() {
           >
             <button
               type="button"
-              onClick={() => setBoardSort('popular')}
+              onClick={() => {
+                setBoardSort('popular');
+                setPage(1);
+              }}
               className={cn(
                 'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
                 boardSort === 'popular'
@@ -557,7 +579,10 @@ export function RequestPage() {
             </button>
             <button
               type="button"
-              onClick={() => setBoardSort('newest')}
+              onClick={() => {
+                setBoardSort('newest');
+                setPage(1);
+              }}
               className={cn(
                 'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
                 boardSort === 'newest'
@@ -608,8 +633,9 @@ export function RequestPage() {
             </div>
           </div>
         ) : (
-          <div className="space-y-3">
-            {filteredCommunityItems.map((req) => {
+          <>
+            <div className="space-y-3">
+              {pagedCommunityItems.map((req) => {
               const isAvailableInCms = Boolean(
                 req.available_post_slug && req.available_tmdb_id && req.available_media_type
               );
@@ -755,7 +781,15 @@ export function RequestPage() {
                 </article>
               );
             })}
-          </div>
+            </div>
+
+            <PaginationBar
+              page={safePage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              ariaLabel="Navigasi halaman request komunitas"
+            />
+          </>
         )}
       </section>
 

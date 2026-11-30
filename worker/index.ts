@@ -745,7 +745,7 @@ app.get('/api/requests', async (c) => {
   const viewerKey = session ? getAccountKey(session) : '';
   const sort = c.req.query('sort') === 'newest' ? 'newest' : 'popular';
   const search = c.req.query('q')?.trim().toLowerCase() || '';
-  const limit = Math.min(100, Math.max(1, Number.parseInt(c.req.query('limit') || '60', 10) || 60));
+  const limit = Math.min(200, Math.max(1, Number.parseInt(c.req.query('limit') || '200', 10) || 200));
 
   const orderClause =
     sort === 'newest'

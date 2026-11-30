@@ -6,10 +6,13 @@ import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PaginationBar } from '@/components/ui/pagination';
 import { fetchAuthSession, fetchBookmarks, removeBookmark } from '@/lib/api';
 import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import { cn, formatDisplayUsername, formatRelativeDate } from '@/lib/utils';
 import type { BookmarkItem, MediaType } from '@/types/media';
+
+const BOOKMARKS_PER_PAGE = 12;
 
 function buildBookmarkWatchUrl(item: BookmarkItem): string {
   const base = `/watch/${item.media_type}/${item.tmdb_id}`;
@@ -19,6 +22,7 @@ function buildBookmarkWatchUrl(item: BookmarkItem): string {
 export function BookmarkPage() {
   const queryClient = useQueryClient();
   const [mediaFilter, setMediaFilter] = useState<'all' | MediaType>('all');
+  const [page, setPage] = useState(1);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
 
   const authQuery = useQuery({
@@ -44,6 +48,13 @@ export function BookmarkPage() {
     if (mediaFilter === 'all') return list;
     return list.filter((item) => item.media_type === mediaFilter);
   }, [isAuthenticated, bookmarksQuery.data, mediaFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(items.length / BOOKMARKS_PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedItems = useMemo(() => {
+    const start = (safePage - 1) * BOOKMARKS_PER_PAGE;
+    return items.slice(start, start + BOOKMARKS_PER_PAGE);
+  }, [items, safePage]);
 
   const handleRemove = async (item: BookmarkItem) => {
     const key = `${item.media_type}:${item.tmdb_id}`;
@@ -93,7 +104,10 @@ export function BookmarkPage() {
               <button
                 key={tab.value}
                 type="button"
-                onClick={() => setMediaFilter(tab.value)}
+                onClick={() => {
+                  setMediaFilter(tab.value);
+                  setPage(1);
+                }}
                 className={cn(
                   'cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors',
                   mediaFilter === tab.value
@@ -162,8 +176,9 @@ export function BookmarkPage() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          {items.map((item) => {
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {pagedItems.map((item) => {
             const watchUrl = buildBookmarkWatchUrl(item);
             const itemKey = `${item.media_type}:${item.tmdb_id}`;
             const isRemoving = removingKey === itemKey;
@@ -252,7 +267,15 @@ export function BookmarkPage() {
               </article>
             );
           })}
-        </div>
+          </div>
+
+          <PaginationBar
+            page={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            ariaLabel="Navigasi halaman bookmark"
+          />
+        </>
       )}
     </main>
   );

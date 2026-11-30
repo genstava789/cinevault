@@ -6,6 +6,7 @@ import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PaginationBar } from '@/components/ui/pagination';
 import {
   clearWatchHistory,
   fetchAuthSession,
@@ -42,9 +43,12 @@ function buildHistoryWatchUrl(item: WatchHistoryItem): string {
   return `/watch/${item.media_type}/${item.tmdb_id}${qs ? `?${qs}` : ''}`;
 }
 
+const HISTORY_PER_PAGE = 12;
+
 export function HistoryPage() {
   const queryClient = useQueryClient();
   const [mediaFilter, setMediaFilter] = useState<'all' | MediaType>('all');
+  const [page, setPage] = useState(1);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [clearingAll, setClearingAll] = useState(false);
 
@@ -70,6 +74,13 @@ export function HistoryPage() {
     if (mediaFilter === 'all') return list;
     return list.filter((item) => item.media_type === mediaFilter);
   }, [historyQuery.data, mediaFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(items.length / HISTORY_PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedItems = useMemo(() => {
+    const start = (safePage - 1) * HISTORY_PER_PAGE;
+    return items.slice(start, start + HISTORY_PER_PAGE);
+  }, [items, safePage]);
 
   const handleRemoveItem = async (item: WatchHistoryItem) => {
     const key = `${item.media_type}:${item.tmdb_id}`;
@@ -142,7 +153,10 @@ export function HistoryPage() {
               <button
                 key={tab.value}
                 type="button"
-                onClick={() => setMediaFilter(tab.value)}
+                onClick={() => {
+                  setMediaFilter(tab.value);
+                  setPage(1);
+                }}
                 className={cn(
                   'cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors',
                   mediaFilter === tab.value
@@ -191,8 +205,9 @@ export function HistoryPage() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          {items.map((item) => {
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {pagedItems.map((item) => {
             const watchUrl = buildHistoryWatchUrl(item);
             const itemKey = `${item.media_type}:${item.tmdb_id}`;
             const isRemoving = removingKey === itemKey;
@@ -326,7 +341,15 @@ export function HistoryPage() {
               </article>
             );
           })}
-        </div>
+          </div>
+
+          <PaginationBar
+            page={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            ariaLabel="Navigasi halaman riwayat tonton"
+          />
+        </>
       )}
     </main>
   );
