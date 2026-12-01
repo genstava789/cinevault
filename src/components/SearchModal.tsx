@@ -25,6 +25,7 @@ import type { MediaCardItem, MediaType } from '@/types/media';
 interface SearchModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialQuery?: string;
 }
 
 type SearchFilterType = 'multi' | MediaType;
@@ -55,10 +56,10 @@ function writeHistory(items: string[]): void {
   }
 }
 
-export function SearchModal({ open, onOpenChange }: SearchModalProps) {
+export function SearchModal({ open, onOpenChange, initialQuery }: SearchModalProps) {
   const navigate = useNavigate();
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
+  const [debouncedQuery, setDebouncedQuery] = useState((initialQuery ?? '').trim());
   const [filterType, setFilterType] = useState<SearchFilterType>('multi');
   const [showFilters, setShowFilters] = useState(false);
   const [history, setHistory] = useState<string[]>(readHistory);
@@ -362,45 +363,45 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                     ) : (
                       <div className="space-y-2">
                         {trendingList.map((item, idx) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => handleSelectResult(item)}
-                          className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-white/3 p-2.5 text-left transition-colors hover:border-white/15 hover:bg-white/7"
-                        >
-                          <div className="h-15 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
-                            <PosterImage src={item.posterUrl} alt={item.title} compact />
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold text-white">
-                              {item.title}
-                            </p>
-                            <div className="mt-1 flex items-center gap-2 text-xs text-zinc-400">
-                              {typeof item.rating === 'number' && item.rating > 0 ? (
-                                <span className="inline-flex items-center gap-1 text-amber-300">
-                                  <Star className="size-3 fill-amber-400 text-amber-400" />
-                                  {item.rating.toFixed(1)}
-                                </span>
-                              ) : null}
-                              {item.releaseYear ? (
-                                <>
-                                  {item.rating ? <span>•</span> : null}
-                                  <span>{item.releaseYear}</span>
-                                </>
-                              ) : null}
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectResult(item)}
+                            className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-white/3 p-2.5 text-left transition-colors hover:border-white/15 hover:bg-white/7"
+                          >
+                            <div className="h-15 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                              <PosterImage src={item.posterUrl} alt={item.title} compact />
                             </div>
-                          </div>
 
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <Badge variant="muted" className="px-2 py-0.5 text-[10px] uppercase">
-                              {item.mediaType === 'tv' ? 'TV' : 'Movie'}
-                            </Badge>
-                            <Badge variant="accent" className="px-2 py-0.5 text-[10px] font-bold">
-                              #{idx + 1}
-                            </Badge>
-                          </div>
-                        </button>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-semibold text-white">
+                                {item.title}
+                              </p>
+                              <div className="mt-1 flex items-center gap-2 text-xs text-zinc-400">
+                                {typeof item.rating === 'number' && item.rating > 0 ? (
+                                  <span className="inline-flex items-center gap-1 text-amber-300">
+                                    <Star className="size-3 fill-amber-400 text-amber-400" />
+                                    {item.rating.toFixed(1)}
+                                  </span>
+                                ) : null}
+                                {item.releaseYear ? (
+                                  <>
+                                    {item.rating ? <span>•</span> : null}
+                                    <span>{item.releaseYear}</span>
+                                  </>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <Badge variant="muted" className="px-2 py-0.5 text-[10px] uppercase">
+                                {item.mediaType === 'tv' ? 'TV' : 'Movie'}
+                              </Badge>
+                              <Badge variant="accent" className="px-2 py-0.5 text-[10px] font-bold">
+                                #{idx + 1}
+                              </Badge>
+                            </div>
+                          </button>
                         ))}
                       </div>
                     )}

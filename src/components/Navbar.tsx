@@ -48,6 +48,9 @@ export function Navbar() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
+  const [searchInitialQuery, setSearchInitialQuery] = useState<string | undefined>(undefined);
+  const [searchInstanceKey, setSearchInstanceKey] = useState(0);
+  const [drawerSearchQuery, setDrawerSearchQuery] = useState('');
   const [donateOpen, setDonateOpen] = useState(false);
   const [donateMounted, setDonateMounted] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -57,8 +60,14 @@ export function Navbar() {
   const [authReason, setAuthReason] = useState<string | null>(null);
   const authSuccessCallbackRef = useRef<((user?: AuthUser) => void) | undefined>(undefined);
 
-  const openSearch = (nextOpen: boolean) => {
-    if (nextOpen) setSearchMounted(true);
+  const openSearch = (nextOpen: boolean, initialQuery?: string) => {
+    if (nextOpen) {
+      setSearchMounted(true);
+      if (initialQuery !== undefined) {
+        setSearchInitialQuery(initialQuery);
+        setSearchInstanceKey((k) => k + 1);
+      }
+    }
     setSearchOpen(nextOpen);
   };
 
@@ -498,7 +507,12 @@ export function Navbar() {
       {/* Command Search Modal (lazy-mounted) */}
       {searchMounted ? (
         <Suspense fallback={null}>
-          <SearchModal open={searchOpen} onOpenChange={openSearch} />
+          <SearchModal
+            key={searchInstanceKey}
+            open={searchOpen}
+            onOpenChange={(next) => openSearch(next)}
+            initialQuery={searchInitialQuery}
+          />
         </Suspense>
       ) : null}
 
@@ -517,43 +531,102 @@ export function Navbar() {
             aria-describedby={undefined}
             className="fixed inset-y-0 right-0 z-50 flex h-dvh w-[min(19rem,84vw)] flex-col overflow-hidden rounded-l-2xl border-l border-line bg-card/95 text-zinc-100 shadow-2xl shadow-black/80 backdrop-blur-2xl focus:outline-none"
           >
-            <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
-              <DialogPrimitive.Title className="inline-flex items-center gap-2.5 select-none">
-                <span className="grid size-7 place-items-center rounded-lg bg-linear-to-br from-primary-strong to-signal-cyan font-sans text-xs font-semibold tracking-[-0.06em] text-white shadow-md shadow-primary/25">
-                  L
-                </span>
-                <span className="inline-flex h-6 items-center text-[19px] leading-[24px] font-medium tracking-[-0.04em]">
-                  <span className="text-foreground">Levi</span>
-                  <span className="text-signal">Stream</span>
-                </span>
-              </DialogPrimitive.Title>
-              <DialogPrimitive.Close
-                aria-label="Tutup menu"
-                className="grid size-8 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/8 hover:text-white"
-              >
-                <X className="size-4" />
-              </DialogPrimitive.Close>
+            {/* Account / Login Header (replaces LeviStream wordmark) */}
+            <div className="shrink-0 border-b border-line px-4 py-3">
+              {isAuthenticated && sessionUser ? (
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="relative grid size-9 shrink-0 place-items-center rounded-full border border-line bg-elevated font-mono text-xs font-semibold text-foreground uppercase">
+                      {avatarInitial}
+                      <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-400" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <DialogPrimitive.Title className="truncate text-sm font-semibold text-white">
+                          {formatDisplayUsername(sessionUser.username)}
+                        </DialogPrimitive.Title>
+                        <Badge variant={isAdmin ? 'accent' : 'emerald'}>
+                          {isAdmin ? 'Admin' : 'User'}
+                        </Badge>
+                      </div>
+                      {sessionUser.email ? (
+                        <p className="truncate text-[11px] text-zinc-400">{sessionUser.email}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <DialogPrimitive.Close
+                    aria-label="Tutup menu"
+                    className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/8 hover:text-white"
+                  >
+                    <X className="size-4" />
+                  </DialogPrimitive.Close>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <DialogPrimitive.Title className="text-sm font-semibold text-white">
+                      Masuk Akun
+                    </DialogPrimitive.Title>
+                    <DialogPrimitive.Close
+                      aria-label="Tutup menu"
+                      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/8 hover:text-white"
+                    >
+                      <X className="size-4" />
+                    </DialogPrimitive.Close>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        openAuthModal('login');
+                      }}
+                      className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary-strong px-3 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
+                    >
+                      <LogIn className="size-3.5" />
+                      Masuk
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        openAuthModal('register');
+                      }}
+                      className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-line bg-white/4 px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:bg-white/8 hover:text-white"
+                    >
+                      Daftar
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto px-3 py-2.5">
+              {/* Quick Search */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const q = drawerSearchQuery.trim();
+                  setDrawerOpen(false);
+                  setDrawerSearchQuery('');
+                  openSearch(true, q);
+                }}
+                className="relative mb-3"
+              >
+                <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-400" />
+                <input
+                  type="search"
+                  value={drawerSearchQuery}
+                  onChange={(e) => setDrawerSearchQuery(e.target.value)}
+                  placeholder="Cari film, serial..."
+                  aria-label="Cari film atau serial"
+                  className="h-9 w-full rounded-xl border border-line bg-elevated/75 pr-3 pl-8.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-primary/60 focus:bg-elevated focus:outline-none"
+                />
+              </form>
+
               <section className="space-y-0.5">
                 <p className="px-3 pb-1 eyebrow">Jelajahi</p>
                 {desktopNavItems.map(renderDrawerNavItem)}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    openSearch(true);
-                  }}
-                  className="group flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/6 hover:text-white"
-                >
-                  <Search
-                    className="size-[18px] shrink-0 text-zinc-400 transition-colors group-hover:text-zinc-200"
-                    strokeWidth={1.75}
-                  />
-                  <span>Pencarian</span>
-                </button>
               </section>
 
               <div className="my-2 h-px bg-line" />
@@ -592,76 +665,21 @@ export function Navbar() {
               ) : null}
             </div>
 
-            <section className="shrink-0 border-t border-line bg-elevated/50 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-              {isAuthenticated && sessionUser ? (
-                <div className="flex items-center justify-between gap-2.5">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="relative grid size-9 shrink-0 place-items-center rounded-full border border-line bg-card font-mono text-xs font-semibold text-foreground uppercase">
-                      {avatarInitial}
-                      <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-400" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-white">
-                          {formatDisplayUsername(sessionUser.username)}
-                        </span>
-                        <Badge variant={isAdmin ? 'accent' : 'emerald'}>
-                          {isAdmin ? 'Admin' : 'User'}
-                        </Badge>
-                      </div>
-                      {sessionUser.email ? (
-                        <p className="truncate text-[11px] text-zinc-400">{sessionUser.email}</p>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerOpen(false);
-                      void handleLogout();
-                    }}
-                    aria-label="Keluar dari akun"
-                    title="Keluar"
-                    className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-rose-400 transition-colors hover:bg-rose-500/15"
-                  >
-                    <LogOut className="size-4" />
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <div>
-                    <p className="text-xs font-semibold text-white">Akun LeviStream</p>
-                    <p className="text-[11px] text-zinc-400">
-                      Simpan bookmark &amp; lanjutkan riwayat.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDrawerOpen(false);
-                        openAuthModal('login');
-                      }}
-                      className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary-strong px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
-                    >
-                      <LogIn className="size-3.5" />
-                      Masuk
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDrawerOpen(false);
-                        openAuthModal('register');
-                      }}
-                      className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-line bg-white/4 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:bg-white/8 hover:text-white"
-                    >
-                      Daftar
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
+            {isAuthenticated && sessionUser ? (
+              <div className="shrink-0 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    void handleLogout();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-rose-400/75 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
+                >
+                  <LogOut className="size-4 shrink-0" strokeWidth={1.75} />
+                  <span>Keluar</span>
+                </button>
+              </div>
+            ) : null}
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
