@@ -32,13 +32,20 @@ function useHeroSlideAssets(
   const isSavedTmdbImage = extractTmdbImagePath(item.backdropUrl) !== null;
 
   const query = useQuery({
-    queryKey: ['tmdb-hero-assets', item.mediaType, item.tmdbId, item.backdropUrl || ''],
+    queryKey: [
+      'tmdb-hero-assets',
+      item.mediaType,
+      item.tmdbId,
+      item.backdropUrl || '',
+      item.originalLanguage || '',
+    ],
     queryFn: () =>
       fetchHeroSlideAssets({
         mediaType: item.mediaType,
         tmdbId: item.tmdbId,
         savedBackdropUrl: item.backdropUrl,
         savedLogoUrl: item.logoUrl,
+        originalLanguage: item.originalLanguage,
       }),
     enabled: enabled && hasTmdbId,
     staleTime: 24 * 60 * 60_000,

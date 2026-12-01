@@ -1180,9 +1180,9 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     }
   });
 
-  it('prevents duplicate title on Featured Hero by upgrading texted/poster backdrops and suppressing fallback logos', () => {
-    // 1. Texted backdrop (e.g. Spider-Man 'en' banner) is upgraded to clean textless backdrop + PNG logo
-    const spiderAssets = selectCleanHeroAssets({
+  it('respects TMDB language backdrops and overlays official poster title logo on textless backdrops', () => {
+    // 1. Admin-chosen language backdrop (e.g. 'en') is preserved cleanly with duplicate title overlay suppressed
+    const spiderLangAssets = selectCleanHeroAssets({
       savedBackdropUrl: 'https://image.tmdb.org/t/p/w1280/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg',
       backdrops: [
         { file_path: '/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg', iso_639_1: 'en', width: 1920, height: 1080 },
@@ -1191,14 +1191,47 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
       posters: [],
       logos: [{ file_path: '/dGMb0iSnNp7UMAHkKX63Kh6AJvy.png', iso_639_1: 'en', width: 2000, height: 500 }],
     });
-    expect(spiderAssets).toEqual({
+    expect(spiderLangAssets).toEqual({
+      backdropUrl: 'https://image.tmdb.org/t/p/w1280/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg',
+      logoUrl: null,
+      suppressTitleOverlay: true,
+    });
+
+    // 2. Textless (no-language) backdrop receives official TMDB poster title PNG logo overlay
+    const textlessWithLogo = selectCleanHeroAssets({
+      savedBackdropUrl: 'https://image.tmdb.org/t/p/w1280/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg',
+      backdrops: [
+        { file_path: '/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg', iso_639_1: 'en', width: 1920, height: 1080 },
+        { file_path: '/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg', iso_639_1: null, width: 3840, height: 2160 },
+      ],
+      posters: [],
+      logos: [{ file_path: '/dGMb0iSnNp7UMAHkKX63Kh6AJvy.png', iso_639_1: 'en', width: 2000, height: 500 }],
+    });
+    expect(textlessWithLogo).toEqual({
       backdropUrl: 'https://image.tmdb.org/t/p/w1280/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg',
       logoUrl: 'https://image.tmdb.org/t/p/w500/dGMb0iSnNp7UMAHkKX63Kh6AJvy.png',
       suppressTitleOverlay: false,
     });
 
-    // 2. Vertical 2:3 poster saved as backdrop_url is upgraded to clean 16:9 textless backdrop
-    const posterUpgrade = selectCleanHeroAssets({
+    // 3. Vertical 2:3 poster saved as backdrop_url upgrades to language backdrop first, or textless + logo when none exist
+    const posterUpgradeToLang = selectCleanHeroAssets({
+      savedBackdropUrl: 'https://image.tmdb.org/t/p/w780/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg',
+      backdrops: [
+        { file_path: '/26jdW1jUZ4RBRqhDx53oqSpXfoR.jpg', iso_639_1: null, width: 1920, height: 1080 },
+        { file_path: '/lang-en.jpg', iso_639_1: 'en', width: 1920, height: 1080 },
+      ],
+      posters: [
+        { file_path: '/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg', iso_639_1: 'id', width: 900, height: 1350 },
+      ],
+      logos: [{ file_path: '/logo.png', iso_639_1: 'en', width: 1000, height: 300 }],
+    });
+    expect(posterUpgradeToLang).toEqual({
+      backdropUrl: 'https://image.tmdb.org/t/p/w1280/lang-en.jpg',
+      logoUrl: null,
+      suppressTitleOverlay: true,
+    });
+
+    const posterUpgradeTextlessFallback = selectCleanHeroAssets({
       savedBackdropUrl: 'https://image.tmdb.org/t/p/w780/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg',
       backdrops: [
         { file_path: '/26jdW1jUZ4RBRqhDx53oqSpXfoR.jpg', iso_639_1: null, width: 1920, height: 1080 },
@@ -1208,25 +1241,10 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
       ],
       logos: [{ file_path: '/logo.png', iso_639_1: 'en', width: 1000, height: 300 }],
     });
-    expect(posterUpgrade).toEqual({
+    expect(posterUpgradeTextlessFallback).toEqual({
       backdropUrl: 'https://image.tmdb.org/t/p/w1280/26jdW1jUZ4RBRqhDx53oqSpXfoR.jpg',
       logoUrl: 'https://image.tmdb.org/t/p/w500/logo.png',
       suppressTitleOverlay: false,
-    });
-
-    // 3. When only texted backdrop exists (zero textless options), suppress overlay title/logo to avoid duplication
-    const textedOnly = selectCleanHeroAssets({
-      savedBackdropUrl: 'https://image.tmdb.org/t/p/w1280/texted.jpg',
-      backdrops: [
-        { file_path: '/texted.jpg', iso_639_1: 'en', width: 1920, height: 1080 },
-      ],
-      posters: [],
-      logos: [{ file_path: '/logo.png', iso_639_1: 'en', width: 1000, height: 300 }],
-    });
-    expect(textedOnly).toEqual({
-      backdropUrl: 'https://image.tmdb.org/t/p/w1280/texted.jpg',
-      logoUrl: null,
-      suppressTitleOverlay: true,
     });
   });
 });

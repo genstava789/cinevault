@@ -194,6 +194,7 @@ async function tmdbFetch<T>(
         proxyUrl.searchParams.set(k, String(v));
       }
       if (
+        !path.endsWith('/images') &&
         !proxyUrl.searchParams.has('language') &&
         !proxyUrl.searchParams.has('include_image_language')
       ) {
@@ -230,7 +231,11 @@ async function tmdbFetch<T>(
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, String(v));
   }
-  if (!url.searchParams.has('language') && !url.searchParams.has('include_image_language')) {
+  if (
+    !path.endsWith('/images') &&
+    !url.searchParams.has('language') &&
+    !url.searchParams.has('include_image_language')
+  ) {
     url.searchParams.set('language', 'en-US');
   }
   if (!isBearer) {
@@ -319,43 +324,115 @@ interface RawTmdbImagesResponse {
   backdrops?: RawTmdbImageItem[];
 }
 
+function getImageLanguagePriority(
+  lang: string | null | undefined,
+  originalLanguage?: string | null
+): number {
+  const norm = lang?.trim().toLowerCase() || null;
+  if (norm === 'en') return 0;
+  if (norm === 'id') return 1;
+  const orig = originalLanguage?.trim().toLowerCase() || null;
+  if (orig && norm === orig) return 2;
+  if (norm !== null) return 3;
+  return 10;
+}
+
+function compareTmdbImages(
+  a: RawTmdbImageItem,
+  b: RawTmdbImageItem,
+  originalLanguage?: string | null
+): number {
+  const langDiff =
+    getImageLanguagePriority(a.iso_639_1, originalLanguage) -
+    getImageLanguagePriority(b.iso_639_1, originalLanguage);
+  if (langDiff !== 0) return langDiff;
+  const hdDiff = (b.width >= 1280 ? 1 : 0) - (a.width >= 1280 ? 1 : 0);
+  if (hdDiff !== 0) return hdDiff;
+  const voteDiff = (b.vote_average ?? 0) - (a.vote_average ?? 0);
+  if (voteDiff !== 0) return voteDiff;
+  return b.width - a.width;
+}
+
+function pickPreferredPngLogo(
+  logos: RawTmdbImageItem[],
+  originalLanguage?: string | null
+): string | null {
+  if (logos.length === 0) return null;
+  const pngLogos = logos.filter((l) => !l.file_path.toLowerCase().endsWith('.svg'));
+  const pool = [...(pngLogos.length > 0 ? pngLogos : logos)].sort((a, b) =>
+    compareTmdbImages(a, b, originalLanguage)
+  );
+  const preferred = pool[0];
+  return preferred?.file_path ? getTmdbImageUrl(preferred.file_path, 'w500') : null;
+}
+
+function pickPreferredLanguageBackdrop(
+  backdrops: RawTmdbImageItem[],
+  originalLanguage?: string | null
+): RawTmdbImageItem | null {
+  const withLanguage = backdrops
+    .filter((b) => Boolean(b.file_path) && b.iso_639_1 !== null)
+    .sort((a, b) => compareTmdbImages(a, b, originalLanguage));
+  return withLanguage[0] ?? null;
+}
+
 export async function fetchMediaImageGallery(
   mediaType: MediaType,
-  tmdbId: number
+  tmdbId: number,
+  originalLanguage?: string | null
 ): Promise<TmdbMediaGallery> {
+  // Fetch ALL languages (en, id, ja, ko, zh, null, etc.) so language backdrops are never hidden
   const res = await tmdbFetch<RawTmdbImagesResponse>(
     `/${mediaType}/${tmdbId}/images`,
-    { include_image_language: 'en,id,null' },
+    {},
     24 * 60 * 60 * 1000
   );
 
-  // Put clean textless (iso_639_1 === null) backdrops first so CMS editors pick natural artwork
-  const sortedBackdrops = [...(res.backdrops ?? [])].sort((a, b) => {
-    const aTextless = a.iso_639_1 === null ? 0 : 1;
-    const bTextless = b.iso_639_1 === null ? 0 : 1;
-    return aTextless - bTextless;
-  });
+  const rawBackdrops = (res.backdrops ?? []).filter((img) => Boolean(img.file_path));
+  const languageBackdrops = rawBackdrops
+    .filter((img) => img.iso_639_1 !== null)
+    .sort((a, b) => compareTmdbImages(a, b, originalLanguage))
+    .slice(0, 48);
+  const textlessBackdrops = rawBackdrops
+    .filter((img) => img.iso_639_1 === null)
+    .sort((a, b) => compareTmdbImages(a, b, originalLanguage))
+    .slice(0, 24);
+  const sortedBackdrops = [...languageBackdrops, ...textlessBackdrops];
+
+  const sortedPosters = [...(res.posters ?? [])]
+    .filter((img) => Boolean(img.file_path))
+    .sort((a, b) => compareTmdbImages(a, b, originalLanguage))
+    .slice(0, 36);
+
+  const sortedLogos = [...(res.logos ?? [])]
+    .filter((img) => Boolean(img.file_path))
+    .sort((a, b) => compareTmdbImages(a, b, originalLanguage))
+    .slice(0, 20);
 
   const mapPool = (
-    items: RawTmdbImageItem[] | undefined,
-    previewSize: 'w342' | 'w780',
-    fullSize: 'w780' | 'w1280'
+    items: RawTmdbImageItem[],
+    previewSize: 'w342' | 'w500' | 'w780',
+    fullSize: 'w500' | 'w780' | 'w1280'
   ): TmdbGalleryImage[] =>
-    (items ?? [])
-      .filter((img) => Boolean(img.file_path))
-      .slice(0, 24)
-      .map((img) => ({
-        filePath: img.file_path,
-        previewUrl: getTmdbImageUrl(img.file_path, previewSize),
-        fullUrl: getTmdbImageUrl(img.file_path, fullSize),
-        width: img.width,
-        height: img.height,
-        language: img.iso_639_1,
-      }));
+    items.map((img) => ({
+      filePath: img.file_path,
+      previewUrl: getTmdbImageUrl(img.file_path, previewSize),
+      fullUrl: getTmdbImageUrl(img.file_path, fullSize),
+      width: img.width,
+      height: img.height,
+      language: img.iso_639_1,
+    }));
+
+  const preferredLangBackdrop = languageBackdrops[0] ?? null;
 
   return {
-    posters: mapPool(res.posters, 'w342', 'w780'),
+    posters: mapPool(sortedPosters, 'w342', 'w780'),
     backdrops: mapPool(sortedBackdrops, 'w780', 'w1280'),
+    logos: mapPool(sortedLogos, 'w500', 'w500'),
+    preferredLogoUrl: pickPreferredPngLogo(sortedLogos, originalLanguage),
+    preferredLanguageBackdropUrl: preferredLangBackdrop
+      ? getTmdbImageUrl(preferredLangBackdrop.file_path, 'w1280')
+      : null,
   };
 }
 
@@ -371,24 +448,13 @@ export interface HeroSlideAssets {
   suppressTitleOverlay: boolean;
 }
 
-function pickPreferredPngLogo(logos: RawTmdbImageItem[]): string | null {
-  if (logos.length === 0) return null;
-  const pngLogos = logos.filter((l) => !l.file_path.toLowerCase().endsWith('.svg'));
-  const pool = pngLogos.length > 0 ? pngLogos : logos;
-  const preferred =
-    pool.find((l) => l.iso_639_1 === 'en') ||
-    pool.find((l) => l.iso_639_1 === 'id') ||
-    pool.find((l) => l.iso_639_1 === null) ||
-    pool[0];
-  return preferred?.file_path ? getTmdbImageUrl(preferred.file_path, 'w500') : null;
-}
-
 export function selectCleanHeroAssets(params: {
   backdrops?: RawTmdbImageItem[];
   posters?: RawTmdbImageItem[];
   logos?: RawTmdbImageItem[];
   savedBackdropUrl?: string | null;
   savedLogoUrl?: string | null;
+  originalLanguage?: string | null;
 }): HeroSlideAssets {
   const backdrops = (params.backdrops ?? []).filter((b) => Boolean(b.file_path));
   const posters = (params.posters ?? []).filter((p) => Boolean(p.file_path));
@@ -400,13 +466,17 @@ export function selectCleanHeroAssets(params: {
   if (savedBackdrop && !savedPath) {
     return {
       backdropUrl: savedBackdrop,
-      logoUrl: params.savedLogoUrl || pickPreferredPngLogo(logos),
+      logoUrl: params.savedLogoUrl || pickPreferredPngLogo(logos, params.originalLanguage),
       suppressTitleOverlay: false,
     };
   }
 
   const matchedBackdrop = savedPath ? backdrops.find((b) => b.file_path === savedPath) : undefined;
   const matchedPoster = savedPath ? posters.find((p) => p.file_path === savedPath) : undefined;
+  const preferredLanguageBackdrop = pickPreferredLanguageBackdrop(
+    backdrops,
+    params.originalLanguage
+  );
   const textlessBackdrop =
     backdrops.find((b) => b.iso_639_1 === null && b.width >= 1280) ||
     backdrops.find((b) => b.iso_639_1 === null);
@@ -414,26 +484,33 @@ export function selectCleanHeroAssets(params: {
   let resolvedBackdropUrl: string | null = null;
   let backdropHasBakedTitle = false;
 
-  if (matchedBackdrop && matchedBackdrop.iso_639_1 === null) {
-    // Saved backdrop is already a clean textless 16:9 image
-    resolvedBackdropUrl = getHeroBackdropUrl(savedBackdrop);
-  } else if (textlessBackdrop) {
-    // Upgrade texted backdrop or vertical 2:3 poster to clean textless landscape artwork
-    resolvedBackdropUrl = getTmdbImageUrl(textlessBackdrop.file_path, 'w1280');
-  } else if (matchedBackdrop) {
+  if (matchedBackdrop) {
+    // Respect admin's selected TMDB backdrop:
+    // - Language backdrop (iso_639_1 !== null) already carries baked-in title artwork -> suppress duplicate overlay
+    // - No-language/textless backdrop (iso_639_1 === null) -> overlay official TMDB poster title logo
     resolvedBackdropUrl = getHeroBackdropUrl(savedBackdrop);
     backdropHasBakedTitle = matchedBackdrop.iso_639_1 !== null;
+  } else if (preferredLanguageBackdrop) {
+    // Default/upgrade vertical 2:3 poster or empty backdrop to a language backdrop from TMDB first
+    resolvedBackdropUrl = getTmdbImageUrl(preferredLanguageBackdrop.file_path, 'w1280');
+    backdropHasBakedTitle = true;
+  } else if (textlessBackdrop) {
+    // Fallback to clean textless backdrop + official poster title logo overlay
+    resolvedBackdropUrl = getTmdbImageUrl(textlessBackdrop.file_path, 'w1280');
+    backdropHasBakedTitle = false;
   } else if (backdrops.length > 0) {
     resolvedBackdropUrl = getTmdbImageUrl(backdrops[0].file_path, 'w1280');
     backdropHasBakedTitle = backdrops[0].iso_639_1 !== null;
   } else if (savedBackdrop) {
     resolvedBackdropUrl = getHeroBackdropUrl(savedBackdrop);
-    backdropHasBakedTitle = matchedPoster ? matchedPoster.iso_639_1 !== null : Boolean(savedPath);
+    backdropHasBakedTitle = matchedPoster ? matchedPoster.iso_639_1 !== null : false;
   }
 
   return {
     backdropUrl: resolvedBackdropUrl,
-    logoUrl: backdropHasBakedTitle ? null : params.savedLogoUrl || pickPreferredPngLogo(logos),
+    logoUrl: backdropHasBakedTitle
+      ? null
+      : params.savedLogoUrl || pickPreferredPngLogo(logos, params.originalLanguage),
     suppressTitleOverlay: backdropHasBakedTitle,
   };
 }
@@ -443,11 +520,12 @@ export async function fetchHeroSlideAssets(params: {
   tmdbId: number;
   savedBackdropUrl?: string | null;
   savedLogoUrl?: string | null;
+  originalLanguage?: string | null;
 }): Promise<HeroSlideAssets> {
   try {
     const res = await tmdbFetch<RawTmdbImagesResponse>(
       `/${params.mediaType}/${params.tmdbId}/images`,
-      { include_image_language: 'en,id,null' },
+      {},
       24 * 60 * 60 * 1000
     );
     const selected = selectCleanHeroAssets({
@@ -456,6 +534,7 @@ export async function fetchHeroSlideAssets(params: {
       logos: res.logos,
       savedBackdropUrl: params.savedBackdropUrl,
       savedLogoUrl: params.savedLogoUrl,
+      originalLanguage: params.originalLanguage,
     });
     if (selected.backdropUrl) return selected;
     const fallbackBackdrop = await fetchTmdbBackdropUrl(params.mediaType, params.tmdbId);
@@ -495,7 +574,7 @@ export async function fetchMediaLogoUrl(
   try {
     const res = await tmdbFetch<RawTmdbImagesResponse>(
       `/${mediaType}/${tmdbId}/images`,
-      { include_image_language: 'en,id,null' },
+      {},
       24 * 60 * 60 * 1000
     );
     return pickPreferredPngLogo(res.logos ?? []);

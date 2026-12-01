@@ -22,6 +22,8 @@ function warmPlayerChunks(type: 'hls' | 'html5' | 'youtube' | 'vimeo' | 'iframe'
 interface VideoPlayerProps {
   url: string;
   poster?: string | null;
+  posterTitleLogoUrl?: string | null;
+  showPosterTitleOverlay?: boolean;
   title?: string;
   initialTimeSeconds?: number;
   onProgress?: (positionSeconds: number, durationSeconds: number | null) => void;
@@ -86,6 +88,8 @@ function isDirectVideoUrl(url: string): boolean {
 export function VideoPlayer({
   url,
   poster,
+  posterTitleLogoUrl,
+  showPosterTitleOverlay = false,
   title,
   initialTimeSeconds = 0,
   onProgress,
@@ -95,6 +99,8 @@ export function VideoPlayer({
       key={url}
       url={url}
       poster={poster}
+      posterTitleLogoUrl={posterTitleLogoUrl}
+      showPosterTitleOverlay={showPosterTitleOverlay}
       title={title}
       initialTimeSeconds={initialTimeSeconds}
       onProgress={onProgress}
@@ -105,12 +111,15 @@ export function VideoPlayer({
 function VideoPlayerInner({
   url,
   poster,
+  posterTitleLogoUrl,
+  showPosterTitleOverlay = false,
   title,
   initialTimeSeconds = 0,
   onProgress,
 }: VideoPlayerProps) {
   const playerHostRef = useRef<HTMLDivElement | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState(false);
   const [activated, setActivated] = useState(false);
   const [engineLoading, setEngineLoading] = useState(false);
   const [activationStartSeconds, setActivationStartSeconds] = useState(0);
@@ -899,6 +908,24 @@ function VideoPlayerInner({
               : 'Putar Video'}
           </span>
         </div>
+
+        {/* Official TMDB poster title logo overlay for textless (no-language) backdrops */}
+        {showPosterTitleOverlay ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end p-4 sm:p-6">
+            {posterTitleLogoUrl && !logoError ? (
+              <img
+                src={posterTitleLogoUrl}
+                alt={title || ''}
+                onError={() => setLogoError(true)}
+                className="max-h-10 w-auto max-w-[56%] object-contain object-left drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)] sm:max-h-16 md:max-h-20"
+              />
+            ) : title ? (
+              <span className="line-clamp-1 max-w-[72%] text-base font-semibold tracking-[-0.03em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)] sm:text-2xl">
+                {title}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </button>
     );
   }

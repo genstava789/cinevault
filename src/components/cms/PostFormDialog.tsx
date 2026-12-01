@@ -7,6 +7,7 @@ import {
   FileText,
   Film,
   Flame,
+  Globe,
   Image as ImageIcon,
   Images,
   Loader2,
@@ -46,7 +47,9 @@ import {
 } from '@/lib/api';
 import {
   autocompleteTmdbInput,
+  extractTmdbImagePath,
   fetchMediaDetails,
+  fetchMediaImageGallery,
   fetchTmdbSeasonEpisodes,
   parseTmdbSmartInput,
 } from '@/lib/tmdb';
@@ -168,6 +171,34 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const parsedTmdbIdNum = Number.parseInt(tmdbId, 10);
   const hasValidTmdbId = Number.isInteger(parsedTmdbIdNum) && parsedTmdbIdNum > 0;
 
+  // Shared TMDB gallery query (language backdrops + official poster title PNG logos)
+  const mediaGalleryQuery = useQuery({
+    queryKey: ['tmdb-gallery', mediaType, parsedTmdbIdNum, originalLanguage || ''],
+    queryFn: () => fetchMediaImageGallery(mediaType, parsedTmdbIdNum, originalLanguage),
+    enabled: hasValidTmdbId,
+    staleTime: 24 * 60 * 60_000,
+  });
+
+  const activeHeroBackdropMeta = useMemo(() => {
+    const gallery = mediaGalleryQuery.data;
+    if (!gallery || !backdropUrl.trim()) {
+      return {
+        language: null as string | null,
+        isTextless: false,
+        preferredLanguageBackdropUrl: gallery?.preferredLanguageBackdropUrl ?? null,
+        preferredLogoUrl: gallery?.preferredLogoUrl ?? null,
+      };
+    }
+    const path = extractTmdbImagePath(backdropUrl);
+    const matched = path ? gallery.backdrops.find((b) => b.filePath === path) : undefined;
+    return {
+      language: matched?.language ?? null,
+      isTextless: matched ? matched.language === null : false,
+      preferredLanguageBackdropUrl: gallery.preferredLanguageBackdropUrl,
+      preferredLogoUrl: gallery.preferredLogoUrl,
+    };
+  }, [mediaGalleryQuery.data, backdropUrl]);
+
   // Close autocomplete dropdown on outside click
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -284,12 +315,19 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     }
 
     try {
-      const { detail } = await fetchMediaDetails(targetType, targetId);
+      const [{ detail }, gallery] = await Promise.all([
+        fetchMediaDetails(targetType, targetId),
+        fetchMediaImageGallery(targetType, targetId, previewCard?.originalLanguage).catch(
+          () => null
+        ),
+      ]);
       setTmdbId(String(detail.tmdbId));
       setMediaType(detail.mediaType);
       setTitle(detail.title);
       if (detail.posterUrl) setThumbnailUrl(detail.posterUrl);
-      if (detail.backdropUrl) setBackdropUrl(detail.backdropUrl);
+      // Prefer a TMDB backdrop with language (EN / ID / original) instead of default No Language
+      const preferredBackdrop = gallery?.preferredLanguageBackdropUrl || detail.backdropUrl;
+      if (preferredBackdrop) setBackdropUrl(preferredBackdrop);
       setReleaseYear(detail.releaseYear || previewCard?.releaseYear || '');
       setOriginalLanguage(detail.originalLanguage || previewCard?.originalLanguage || '');
       setVoteAverage(
@@ -1172,30 +1210,69 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
             </div>
           </div>
 
-          <div className="space-y-1.5 rounded-xl border border-line bg-elevated/30 p-3">
-            <div className="flex items-center justify-between gap-1.5">
-              <label className="text-xs font-medium text-zinc-200">
-                Backdrop <span className="text-zinc-500">(Hero/Player)</span>
+          <div className="space-y-2 rounded-xl border border-line bg-elevated/30 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                <Globe className="size-3.5 text-indigo-400" />
+                URL Hero &amp; Player
+                {activeHeroBackdropMeta.language ? (
+                  <Badge variant="accent">{activeHeroBackdropMeta.language.toUpperCase()}</Badge>
+                ) : activeHeroBackdropMeta.isTextless ? (
+                  <Badge variant="emerald">Tanpa Teks + Judul</Badge>
+                ) : null}
               </label>
-              <button
-                type="button"
-                disabled={!hasValidTmdbId}
-                onClick={() => {
-                  setGalleryTarget('backdrop');
-                  setGalleryInitialTab('backdrops');
-                  setGalleryOpen(true);
-                }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Images className="size-3 text-indigo-400" />
-                Galeri
-              </button>
+              <div className="flex items-center gap-1">
+                {activeHeroBackdropMeta.isTextless &&
+                activeHeroBackdropMeta.preferredLanguageBackdropUrl ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBackdropUrl(activeHeroBackdropMeta.preferredLanguageBackdropUrl!)
+                    }
+                    title="Ganti ke backdrop berbahasa dari TMDB"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:bg-primary/25"
+                  >
+                    <Globe className="size-3" />
+                    Pakai Bahasa
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={!hasValidTmdbId}
+                  onClick={() => {
+                    setGalleryTarget('backdrop');
+                    setGalleryInitialTab('backdrops');
+                    setGalleryOpen(true);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Images className="size-3 text-indigo-400" />
+                  Galeri
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-2.5">
-              <div className="aspect-video w-14 shrink-0 overflow-hidden rounded-md border border-line bg-card">
+              <div className="relative aspect-video w-20 shrink-0 overflow-hidden rounded-md border border-line bg-card">
                 {backdropUrl ? (
-                  <img src={backdropUrl} alt="Backdrop" className="size-full object-cover" />
+                  <>
+                    <img src={backdropUrl} alt="Backdrop Hero" className="size-full object-cover" />
+                    {activeHeroBackdropMeta.isTextless ? (
+                      <div className="pointer-events-none absolute inset-0 flex items-end bg-linear-to-t from-black/85 via-black/25 to-transparent p-1.5">
+                        {activeHeroBackdropMeta.preferredLogoUrl ? (
+                          <img
+                            src={activeHeroBackdropMeta.preferredLogoUrl}
+                            alt={title || 'Judul Poster'}
+                            className="max-h-5 w-auto max-w-[85%] object-contain object-left drop-shadow"
+                          />
+                        ) : title ? (
+                          <span className="line-clamp-1 text-[9px] font-semibold text-white">
+                            {title}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
                 ) : (
                   <div className="flex size-full items-center justify-center text-zinc-600">
                     <ImageIcon className="size-3.5" />
@@ -1389,8 +1466,10 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           onOpenChange={setGalleryOpen}
           mediaType={mediaType}
           tmdbId={parsedTmdbIdNum}
+          title={title}
+          originalLanguage={originalLanguage}
           initialTab={galleryInitialTab}
-          targetLabel={galleryTarget === 'backdrop' ? 'Backdrop Hero & Player' : 'Poster Thumbnail'}
+          targetLabel={galleryTarget === 'backdrop' ? 'URL Hero & Player' : 'Poster Thumbnail'}
           selectedUrl={galleryTarget === 'backdrop' ? backdropUrl : thumbnailUrl}
           onSelectImage={(url) => {
             if (galleryTarget === 'backdrop') {

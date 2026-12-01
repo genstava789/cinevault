@@ -38,7 +38,7 @@ import {
   saveBookmark,
   saveWatchHistory,
 } from '@/lib/api';
-import { fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
+import { fetchHeroSlideAssets, fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
 import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import { cn, formatFullDateTime } from '@/lib/utils';
 import type { BookmarkItem, MediaType, WatchHistoryItem } from '@/types/media';
@@ -342,7 +342,34 @@ export function WatchPage() {
   const displayTitle = cmsPost?.title || detail?.title || `TMDB #${tmdbId}`;
   const displayPoster = cmsPost?.thumbnail_url || detail?.posterUrl || '';
   const displayBackdrop = cmsPost?.backdrop_url || detail?.backdropUrl || displayPoster;
-  const playerPoster = cmsPost?.backdrop_url || activeEpisode?.stillUrl || displayBackdrop;
+  const usingEpisodeStill = Boolean(!cmsPost?.backdrop_url && activeEpisode?.stillUrl);
+  const playerHeroAssetsQuery = useQuery({
+    queryKey: [
+      'tmdb-hero-assets',
+      mediaType,
+      tmdbId,
+      cmsPost?.backdrop_url || detail?.backdropUrl || '',
+      detail?.originalLanguage || cmsPost?.original_language || '',
+    ],
+    queryFn: () =>
+      fetchHeroSlideAssets({
+        mediaType,
+        tmdbId,
+        savedBackdropUrl: cmsPost?.backdrop_url || detail?.backdropUrl || null,
+        originalLanguage: detail?.originalLanguage || cmsPost?.original_language || null,
+      }),
+    enabled: !isInitialLoading && Number.isInteger(tmdbId) && tmdbId > 0 && !usingEpisodeStill,
+    staleTime: 24 * 60 * 60_000,
+  });
+  const playerPoster = usingEpisodeStill
+    ? activeEpisode?.stillUrl || displayBackdrop
+    : cmsPost?.backdrop_url || playerHeroAssetsQuery.data?.backdropUrl || displayBackdrop;
+  const showPlayerTitleOverlay =
+    !usingEpisodeStill &&
+    Boolean(playerHeroAssetsQuery.data && !playerHeroAssetsQuery.data.suppressTitleOverlay);
+  const playerTitleLogoUrl = showPlayerTitleOverlay
+    ? (playerHeroAssetsQuery.data?.logoUrl ?? null)
+    : null;
   const displayRating = detail?.voteAverage ?? cmsPost?.vote_average ?? null;
   const displayYear = detail?.releaseYear || cmsPost?.release_year || null;
   const resolvedSeriesStatus = cmsPost?.series_status ?? detail?.seriesStatus ?? null;
@@ -657,6 +684,8 @@ export function WatchPage() {
             <VideoPlayer
               url={activeVideoUrl}
               poster={playerPoster}
+              posterTitleLogoUrl={playerTitleLogoUrl}
+              showPosterTitleOverlay={showPlayerTitleOverlay}
               title={
                 activeEpisode
                   ? `${displayTitle} - S${activeEpisode.seasonNumber}E${activeEpisode.episodeNumber}`

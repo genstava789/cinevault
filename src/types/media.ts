@@ -211,6 +211,9 @@ export interface TmdbGalleryImage {
 export interface TmdbMediaGallery {
   posters: TmdbGalleryImage[];
   backdrops: TmdbGalleryImage[];
+  logos: TmdbGalleryImage[];
+  preferredLogoUrl: string | null;
+  preferredLanguageBackdropUrl: string | null;
 }
 
 export type RequestStatus = 'pending' | 'approved' | 'added' | 'rejected';

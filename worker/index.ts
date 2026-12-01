@@ -1083,6 +1083,7 @@ app.get('/api/tmdb/*', async (c) => {
     }
   });
   if (
+    !tmdbPath.endsWith('/images') &&
     !upstreamUrl.searchParams.has('language') &&
     !upstreamUrl.searchParams.has('include_image_language')
   ) {
