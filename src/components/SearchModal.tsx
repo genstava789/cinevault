@@ -25,7 +25,6 @@ import type { MediaCardItem, MediaType } from '@/types/media';
 interface SearchModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  initialQuery?: string;
 }
 
 type SearchFilterType = 'multi' | MediaType;
@@ -56,10 +55,10 @@ function writeHistory(items: string[]): void {
   }
 }
 
-export function SearchModal({ open, onOpenChange, initialQuery }: SearchModalProps) {
+export function SearchModal({ open, onOpenChange }: SearchModalProps) {
   const navigate = useNavigate();
-  const [query, setQuery] = useState(initialQuery ?? '');
-  const [debouncedQuery, setDebouncedQuery] = useState((initialQuery ?? '').trim());
+  const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [filterType, setFilterType] = useState<SearchFilterType>('multi');
   const [showFilters, setShowFilters] = useState(false);
   const [history, setHistory] = useState<string[]>(readHistory);

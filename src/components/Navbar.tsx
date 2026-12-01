@@ -48,9 +48,6 @@ export function Navbar() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
-  const [searchInitialQuery, setSearchInitialQuery] = useState<string | undefined>(undefined);
-  const [searchInstanceKey, setSearchInstanceKey] = useState(0);
-  const [drawerSearchQuery, setDrawerSearchQuery] = useState('');
   const [donateOpen, setDonateOpen] = useState(false);
   const [donateMounted, setDonateMounted] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -60,14 +57,8 @@ export function Navbar() {
   const [authReason, setAuthReason] = useState<string | null>(null);
   const authSuccessCallbackRef = useRef<((user?: AuthUser) => void) | undefined>(undefined);
 
-  const openSearch = (nextOpen: boolean, initialQuery?: string) => {
-    if (nextOpen) {
-      setSearchMounted(true);
-      if (initialQuery !== undefined) {
-        setSearchInitialQuery(initialQuery);
-        setSearchInstanceKey((k) => k + 1);
-      }
-    }
+  const openSearch = (nextOpen: boolean) => {
+    if (nextOpen) setSearchMounted(true);
     setSearchOpen(nextOpen);
   };
 
@@ -507,12 +498,7 @@ export function Navbar() {
       {/* Command Search Modal (lazy-mounted) */}
       {searchMounted ? (
         <Suspense fallback={null}>
-          <SearchModal
-            key={searchInstanceKey}
-            open={searchOpen}
-            onOpenChange={(next) => openSearch(next)}
-            initialQuery={searchInitialQuery}
-          />
+          <SearchModal open={searchOpen} onOpenChange={openSearch} />
         </Suspense>
       ) : null}
 
@@ -602,28 +588,6 @@ export function Navbar() {
             </div>
 
             <div className="flex-1 overflow-y-auto px-3 py-2.5">
-              {/* Quick Search */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const q = drawerSearchQuery.trim();
-                  setDrawerOpen(false);
-                  setDrawerSearchQuery('');
-                  openSearch(true, q);
-                }}
-                className="relative mb-3"
-              >
-                <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-400" />
-                <input
-                  type="search"
-                  value={drawerSearchQuery}
-                  onChange={(e) => setDrawerSearchQuery(e.target.value)}
-                  placeholder="Cari film, serial..."
-                  aria-label="Cari film atau serial"
-                  className="h-9 w-full rounded-xl border border-line bg-elevated/75 pr-3 pl-8.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-primary/60 focus:bg-elevated focus:outline-none"
-                />
-              </form>
-
               <section className="space-y-0.5">
                 <p className="px-3 pb-1 eyebrow">Jelajahi</p>
                 {desktopNavItems.map(renderDrawerNavItem)}
