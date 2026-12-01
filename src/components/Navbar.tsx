@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Bookmark,
   ChevronRight,
-  Database,
   Film,
   History,
   House,
@@ -26,8 +25,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { AuthModalMode } from '@/components/AuthModal';
 import { Badge } from '@/components/ui/badge';
-import { fetchAuthSession, fetchCapabilities, logoutAccount } from '@/lib/api';
-import { hydrateRemoteTmdbConfig, isTmdbConfigured } from '@/lib/tmdb';
+import { fetchAuthSession, logoutAccount } from '@/lib/api';
 import { showToast, subscribeAuthPrompt } from '@/lib/uiPrompt';
 import { cn, formatDisplayUsername } from '@/lib/utils';
 import type { AuthUser } from '@/types/media';
@@ -86,25 +84,9 @@ export function Navbar() {
     retry: false,
   });
 
-  const capabilitiesQuery = useQuery({
-    queryKey: ['capabilities'],
-    queryFn: fetchCapabilities,
-    enabled: drawerOpen,
-    staleTime: 5 * 60_000,
-  });
-
-  const configQuery = useQuery({
-    queryKey: ['app-config'],
-    queryFn: () => hydrateRemoteTmdbConfig(),
-    enabled: drawerOpen,
-    staleTime: 60_000,
-  });
-
   const sessionUser = authQuery.data?.authenticated ? authQuery.data.user : null;
   const isAuthenticated = Boolean(sessionUser);
   const isAdmin = sessionUser?.role === 'admin';
-  const dbReady = Boolean(capabilitiesQuery.data?.dbConfigured);
-  const tmdbReady = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
 
   const openAuthModal = (mode: AuthModalMode) => {
     setAuthMounted(true);
@@ -466,7 +448,7 @@ export function Navbar() {
         </Suspense>
       ) : null}
 
-      {/* Clean Slide-Over Dark-Glass Sidebar Drawer (Navigasi & Status Katalog) */}
+      {/* Clean Slide-Over Dark-Glass Sidebar Drawer */}
       <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/75 transition-opacity" />
@@ -487,7 +469,7 @@ export function Navbar() {
               </DialogPrimitive.Close>
             </div>
 
-            <div className="flex flex-1 flex-col justify-between gap-6 overflow-y-auto">
+            <div className="flex flex-1 flex-col gap-6 overflow-y-auto">
               <section className="space-y-1.5">
                 <p className="px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
                   Navigasi
@@ -532,22 +514,6 @@ export function Navbar() {
                   </span>
                   <ChevronRight className="size-4 text-zinc-500" />
                 </button>
-              </section>
-
-              {/* Connection Status Footer */}
-              <section className="rounded-xl border border-line bg-white/3 p-3 text-xs text-zinc-400">
-                <div className="mb-1.5 flex items-center gap-1.5 font-medium text-zinc-300">
-                  <Database className="size-3.5 text-indigo-400" />
-                  Status Katalog
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <Badge variant={dbReady ? 'emerald' : 'muted'}>
-                    {dbReady ? 'D1 Terhubung' : 'Mode Offline'}
-                  </Badge>
-                  <Badge variant={tmdbReady ? 'accent' : 'muted'}>
-                    {tmdbReady ? 'TMDB Aktif' : 'TMDB Fallback'}
-                  </Badge>
-                </div>
               </section>
             </div>
           </DialogPrimitive.Content>
