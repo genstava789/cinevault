@@ -14,6 +14,7 @@ import { useSearchParams } from 'react-router';
 import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { MovieCard } from '@/components/MovieCard';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
+import { SITE_NAME, usePageSeo } from '@/lib/seo';
 import {
   CATALOG_GENRES,
   type CatalogSortOption,
@@ -181,6 +182,39 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
     cmsQuery.isLoading ||
     (Boolean(searchQuery) && tmdbSearchQuery.isLoading) ||
     (needsTmdbDiscover && tmdbDiscoverQuery.isLoading);
+
+  const basePath = mediaType === 'tv' ? '/tv' : '/movies';
+  const typeLabel = mediaType === 'tv' ? 'Serial TV' : 'Film';
+  const catalogCanonicalPath = searchQuery
+    ? basePath
+    : `${basePath}${page > 1 ? `?page=${page}` : ''}`;
+  const catalogTitle = searchQuery
+    ? `Pencarian ${typeLabel}: "${searchQuery}" — ${SITE_NAME}`
+    : `Katalog ${typeLabel} Terbaru${page > 1 ? ` — Halaman ${page}` : ''} — ${SITE_NAME}`;
+  const catalogDescription = searchQuery
+    ? `Hasil pencarian ${typeLabel.toLowerCase()} untuk "${searchQuery}" di ${SITE_NAME}.`
+    : mediaType === 'tv'
+      ? `Jelajahi katalog serial TV, drama, dan anime terbaru lengkap dengan daftar episode di ${SITE_NAME}.`
+      : `Jelajahi katalog film terbaru dan populer kualitas HD dengan sinopsis lengkap di ${SITE_NAME}.`;
+  const catalogOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+
+  usePageSeo({
+    title: catalogTitle,
+    description: catalogDescription,
+    canonicalPath: catalogCanonicalPath,
+    robots: searchQuery ? 'noindex, follow' : 'index, follow, max-image-preview:large',
+    imageUrl: items[0]?.backdropUrl || items[0]?.posterUrl || null,
+    structuredData:
+      !searchQuery && catalogOrigin
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'CollectionPage',
+            name: catalogTitle,
+            description: catalogDescription,
+            url: `${catalogOrigin}${catalogCanonicalPath}`,
+          }
+        : null,
+  });
 
   const handlePageChange = (nextPage: number) => {
     if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;

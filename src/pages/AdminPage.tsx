@@ -50,6 +50,7 @@ import {
   logoutAccount,
   saveAppSettings,
 } from '@/lib/api';
+import { SITE_NAME, usePageSeo } from '@/lib/seo';
 import {
   getTmdbCredential,
   hydrateRemoteTmdbConfig,
@@ -73,6 +74,12 @@ function readInitialViewMode(): AdminViewMode {
 
 export function AdminPage() {
   const queryClient = useQueryClient();
+  usePageSeo({
+    title: `CMS Studio — ${SITE_NAME}`,
+    description: `Panel administrasi konten ${SITE_NAME}.`,
+    canonicalPath: '/admin',
+    robots: 'noindex, nofollow',
+  });
 
   const [authMode, setAuthMode] = useState<AuthModalMode>('login');
 

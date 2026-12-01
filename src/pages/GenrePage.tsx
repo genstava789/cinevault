@@ -1,12 +1,30 @@
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { SITE_NAME, usePageSeo } from '@/lib/seo';
 import { CATALOG_GENRES } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 import type { MediaType } from '@/types/media';
 
 export function GenrePage() {
   const [mediaType, setMediaType] = useState<MediaType>('movie');
+  const genreOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const genreDescription = `Temukan film dan serial TV berdasarkan genre favorit seperti Action, Drama, Comedy, Horror, dan Sci-Fi di ${SITE_NAME}.`;
+
+  usePageSeo({
+    title: `Jelajahi Genre Film & Serial TV — ${SITE_NAME}`,
+    description: genreDescription,
+    canonicalPath: '/genre',
+    structuredData: genreOrigin
+      ? {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: `Jelajahi Genre — ${SITE_NAME}`,
+          description: genreDescription,
+          url: `${genreOrigin}/genre`,
+        }
+      : null,
+  });
 
   return (
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-12 sm:px-6 md:px-10 md:pt-28 lg:px-14">

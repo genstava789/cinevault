@@ -5,9 +5,7 @@ import {
   EPISODES_PER_PAGE,
   findPageForEpisode,
   getEpisodePageCount,
-  getEpisodePageRangeLabel,
   getPagedEpisodes,
-  getVisibleEpisodePages,
 } from '../src/lib/episodePagination';
 
 function makeEpisodes(count: number, seasonNumber = 1) {
@@ -33,24 +31,13 @@ describe('TV Episode Pagination Helpers', () => {
     expect(clampEpisodePage(99, 3)).toBe(3);
   });
 
-  it('slices paged episodes and formats episode range labels accurately', () => {
+  it('slices paged episodes safely across partial last pages', () => {
     const eps12 = makeEpisodes(12);
     expect(getPagedEpisodes(eps12, 1).map((e) => e.episodeNumber)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
     ]);
     expect(getPagedEpisodes(eps12, 2).map((e) => e.episodeNumber)).toEqual([11, 12]);
-    expect(getEpisodePageRangeLabel(eps12, 1)).toBe('1–10');
-    expect(getEpisodePageRangeLabel(eps12, 2)).toBe('11–12');
-
-    const eps21 = makeEpisodes(21);
-    expect(getEpisodePageRangeLabel(eps21, 3)).toBe('21');
-  });
-
-  it('computes sliding visible page windows for large series', () => {
-    expect(getVisibleEpisodePages(1, 3, 5)).toEqual([1, 2, 3]);
-    expect(getVisibleEpisodePages(1, 12, 5)).toEqual([1, 2, 3, 4, 5]);
-    expect(getVisibleEpisodePages(6, 12, 5)).toEqual([4, 5, 6, 7, 8]);
-    expect(getVisibleEpisodePages(12, 12, 5)).toEqual([8, 9, 10, 11, 12]);
+    expect(getPagedEpisodes(eps12, 99).map((e) => e.episodeNumber)).toEqual([11, 12]);
   });
 
   it('resolves the starting page containing the active episode', () => {

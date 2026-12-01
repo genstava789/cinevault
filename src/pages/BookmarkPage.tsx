@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PaginationBar } from '@/components/ui/pagination';
 import { fetchAuthSession, fetchBookmarks, removeBookmark } from '@/lib/api';
+import { SITE_NAME, usePageSeo } from '@/lib/seo';
 import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import { cn, formatDisplayUsername, formatRelativeDate } from '@/lib/utils';
 import type { BookmarkItem, MediaType } from '@/types/media';
@@ -21,6 +22,12 @@ function buildBookmarkWatchUrl(item: BookmarkItem): string {
 
 export function BookmarkPage() {
   const queryClient = useQueryClient();
+  usePageSeo({
+    title: `Bookmark Saya — ${SITE_NAME}`,
+    description: `Daftar film dan serial TV tersimpan milikmu di ${SITE_NAME}.`,
+    canonicalPath: '/bookmark',
+    robots: 'noindex, nofollow',
+  });
   const [mediaFilter, setMediaFilter] = useState<'all' | MediaType>('all');
   const [page, setPage] = useState(1);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
@@ -179,94 +186,94 @@ export function BookmarkPage() {
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {pagedItems.map((item) => {
-            const watchUrl = buildBookmarkWatchUrl(item);
-            const itemKey = `${item.media_type}:${item.tmdb_id}`;
-            const isRemoving = removingKey === itemKey;
-            return (
-              <article
-                key={itemKey}
-                className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-colors duration-200 hover:border-white/25"
-              >
-                <Link
-                  to={watchUrl}
-                  className="relative aspect-[2/3] w-full overflow-hidden bg-card"
+              const watchUrl = buildBookmarkWatchUrl(item);
+              const itemKey = `${item.media_type}:${item.tmdb_id}`;
+              const isRemoving = removingKey === itemKey;
+              return (
+                <article
+                  key={itemKey}
+                  className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-colors duration-200 hover:border-white/25"
                 >
-                  <PosterImage src={item.poster_url} alt={item.title} hideFallbackTitle />
+                  <Link
+                    to={watchUrl}
+                    className="relative aspect-[2/3] w-full overflow-hidden bg-card"
+                  >
+                    <PosterImage src={item.poster_url} alt={item.title} hideFallbackTitle />
 
-                  {typeof item.vote_average === 'number' && item.vote_average > 0 ? (
-                    <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-100">
-                      <Star className="size-2.5 fill-amber-400 text-amber-400" />
-                      {item.vote_average.toFixed(1)}
+                    {typeof item.vote_average === 'number' && item.vote_average > 0 ? (
+                      <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-100">
+                        <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                        {item.vote_average.toFixed(1)}
+                      </span>
+                    ) : null}
+
+                    <span className="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-100 uppercase">
+                      {item.media_type === 'tv' ? (
+                        <>
+                          <Tv className="size-2.5" /> TV
+                        </>
+                      ) : (
+                        <>
+                          <Film className="size-2.5" /> Movie
+                        </>
+                      )}
                     </span>
-                  ) : null}
 
-                  <span className="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-100 uppercase">
-                    {item.media_type === 'tv' ? (
-                      <>
-                        <Tv className="size-2.5" /> TV
-                      </>
-                    ) : (
-                      <>
-                        <Film className="size-2.5" /> Movie
-                      </>
-                    )}
-                  </span>
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-linear-to-t from-card to-transparent" />
 
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-linear-to-t from-card to-transparent" />
-
-                  <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-strong px-4 py-2 text-xs font-medium text-white">
-                      <Play className="size-3.5 fill-current" />
-                      Tonton
-                    </span>
-                  </div>
-                </Link>
-
-                <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
-                  <div className="space-y-1">
-                    <Link
-                      to={watchUrl}
-                      className="line-clamp-2 min-h-[2.25rem] text-[13px] leading-tight font-semibold text-zinc-100 transition-colors group-hover:text-indigo-300 sm:text-sm"
-                      title={item.title}
-                    >
-                      {item.title}
-                    </Link>
-
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400">
-                      {item.release_year ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="size-2.5" />
-                          {item.release_year}
-                        </span>
-                      ) : null}
-                      {item.created_at ? (
-                        <span>• {formatRelativeDate(item.created_at)}</span>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-1.5 pt-0.5">
-                    <div className="flex min-w-0 items-center gap-1">
-                      <span className="truncate rounded-[4px] border border-line bg-elevated px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wide text-zinc-300">
-                        {item.release_type || 'WEB-DL'}
+                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-strong px-4 py-2 text-xs font-medium text-white">
+                        <Play className="size-3.5 fill-current" />
+                        Tonton
                       </span>
                     </div>
+                  </Link>
 
-                    <button
-                      type="button"
-                      disabled={isRemoving}
-                      onClick={() => void handleRemove(item)}
-                      aria-label={`Hapus ${item.title} dari bookmark`}
-                      title="Hapus bookmark"
-                      className="shrink-0 cursor-pointer rounded-lg border border-line bg-white/4 p-1.5 text-zinc-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
+                  <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
+                    <div className="space-y-1">
+                      <Link
+                        to={watchUrl}
+                        className="line-clamp-2 min-h-[2.25rem] text-[13px] leading-tight font-semibold text-zinc-100 transition-colors group-hover:text-indigo-300 sm:text-sm"
+                        title={item.title}
+                      >
+                        {item.title}
+                      </Link>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400">
+                        {item.release_year ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="size-2.5" />
+                            {item.release_year}
+                          </span>
+                        ) : null}
+                        {item.created_at ? (
+                          <span>• {formatRelativeDate(item.created_at)}</span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                      <div className="flex min-w-0 items-center gap-1">
+                        <span className="truncate rounded-[4px] border border-line bg-elevated px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wide text-zinc-300">
+                          {item.release_type || 'WEB-DL'}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isRemoving}
+                        onClick={() => void handleRemove(item)}
+                        aria-label={`Hapus ${item.title} dari bookmark`}
+                        title="Hapus bookmark"
+                        className="shrink-0 cursor-pointer rounded-lg border border-line bg-white/4 p-1.5 text-zinc-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </article>
-            );
-          })}
+                </article>
+              );
+            })}
           </div>
 
           <PaginationBar

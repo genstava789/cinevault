@@ -13,6 +13,7 @@ import {
   fetchWatchHistory,
   removeWatchHistory,
 } from '@/lib/api';
+import { SITE_NAME, usePageSeo } from '@/lib/seo';
 import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import {
   cn,
@@ -47,6 +48,12 @@ const HISTORY_PER_PAGE = 12;
 
 export function HistoryPage() {
   const queryClient = useQueryClient();
+  usePageSeo({
+    title: `Riwayat Tonton — ${SITE_NAME}`,
+    description: `Lanjutkan tontonan film dan serial TV terakhirmu di ${SITE_NAME}.`,
+    canonicalPath: '/history',
+    robots: 'noindex, nofollow',
+  });
   const [mediaFilter, setMediaFilter] = useState<'all' | MediaType>('all');
   const [page, setPage] = useState(1);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
@@ -208,139 +215,139 @@ export function HistoryPage() {
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {pagedItems.map((item) => {
-            const watchUrl = buildHistoryWatchUrl(item);
-            const itemKey = `${item.media_type}:${item.tmdb_id}`;
-            const isRemoving = removingKey === itemKey;
-            const progressPercent =
-              item.duration_seconds && item.duration_seconds > 0
-                ? Math.min(
-                    100,
-                    Math.max(2, Math.round((item.position_seconds / item.duration_seconds) * 100))
-                  )
-                : null;
+              const watchUrl = buildHistoryWatchUrl(item);
+              const itemKey = `${item.media_type}:${item.tmdb_id}`;
+              const isRemoving = removingKey === itemKey;
+              const progressPercent =
+                item.duration_seconds && item.duration_seconds > 0
+                  ? Math.min(
+                      100,
+                      Math.max(2, Math.round((item.position_seconds / item.duration_seconds) * 100))
+                    )
+                  : null;
 
-            return (
-              <article
-                key={itemKey}
-                className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-colors duration-200 hover:border-white/25"
-              >
-                <Link
-                  to={watchUrl}
-                  className="relative aspect-[2/3] w-full overflow-hidden bg-card"
+              return (
+                <article
+                  key={itemKey}
+                  className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-colors duration-200 hover:border-white/25"
                 >
-                  <PosterImage src={item.poster_url} alt={item.title} hideFallbackTitle />
+                  <Link
+                    to={watchUrl}
+                    className="relative aspect-[2/3] w-full overflow-hidden bg-card"
+                  >
+                    <PosterImage src={item.poster_url} alt={item.title} hideFallbackTitle />
 
-                  {typeof item.vote_average === 'number' && item.vote_average > 0 ? (
-                    <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-100">
-                      <Star className="size-2.5 fill-amber-400 text-amber-400" />
-                      {item.vote_average.toFixed(1)}
-                    </span>
-                  ) : null}
-
-                  <span className="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-100 uppercase">
-                    {item.media_type === 'tv' ? (
-                      <>
-                        <Tv className="size-2.5" />
-                        {item.season_number && item.episode_number
-                          ? `S${item.season_number}E${item.episode_number}`
-                          : 'TV'}
-                      </>
-                    ) : (
-                      <>
-                        <Film className="size-2.5" /> Movie
-                      </>
-                    )}
-                  </span>
-
-                  {/* Watch position badge + optional progress bar */}
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-linear-to-t from-card via-card/80 to-transparent px-2 pt-8 pb-2">
-                    <div className="inline-flex items-center gap-1 rounded-md border border-indigo-400/35 bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
-                      <Clock className="size-2.5" />
-                      <span>
-                        {formatWatchTimestamp(item.position_seconds)}
-                        {item.duration_seconds && item.duration_seconds > 0
-                          ? ` / ${formatWatchTimestamp(item.duration_seconds)}`
-                          : ''}
+                    {typeof item.vote_average === 'number' && item.vote_average > 0 ? (
+                      <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-100">
+                        <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                        {item.vote_average.toFixed(1)}
                       </span>
-                    </div>
-
-                    {progressPercent !== null ? (
-                      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/15">
-                        <div
-                          className="h-full rounded-full bg-linear-to-r from-primary to-signal-cyan"
-                          style={{ width: `${progressPercent}%` }}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-strong px-4 py-2 text-xs font-medium text-white">
-                      <Play className="size-3.5 fill-current" />
-                      Lanjutkan
-                    </span>
-                  </div>
-                </Link>
-
-                <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
-                  <div className="space-y-1">
-                    <Link
-                      to={watchUrl}
-                      className="line-clamp-2 min-h-[2.25rem] text-[13px] leading-tight font-semibold text-zinc-100 transition-colors group-hover:text-indigo-300 sm:text-sm"
-                      title={item.title}
-                    >
-                      {item.title}
-                    </Link>
-
-                    {item.media_type === 'tv' && item.episode_title ? (
-                      <p className="line-clamp-1 text-[11px] text-indigo-300/90">
-                        S{item.season_number ?? 1} E{item.episode_number ?? 1} •{' '}
-                        {item.episode_title}
-                      </p>
                     ) : null}
 
-                    <p className="flex items-center gap-1 text-[11px] font-medium text-zinc-300">
-                      <Clock className="size-3 shrink-0 text-indigo-400" />
-                      <span className="truncate">
-                        {formatWatchMinuteLabel(item.position_seconds)}
-                      </span>
-                    </p>
+                    <span className="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-md border border-line bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-100 uppercase">
+                      {item.media_type === 'tv' ? (
+                        <>
+                          <Tv className="size-2.5" />
+                          {item.season_number && item.episode_number
+                            ? `S${item.season_number}E${item.episode_number}`
+                            : 'TV'}
+                        </>
+                      ) : (
+                        <>
+                          <Film className="size-2.5" /> Movie
+                        </>
+                      )}
+                    </span>
 
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400">
-                      {item.release_year ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="size-2.5" />
-                          {item.release_year}
+                    {/* Watch position badge + optional progress bar */}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-linear-to-t from-card via-card/80 to-transparent px-2 pt-8 pb-2">
+                      <div className="inline-flex items-center gap-1 rounded-md border border-indigo-400/35 bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+                        <Clock className="size-2.5" />
+                        <span>
+                          {formatWatchTimestamp(item.position_seconds)}
+                          {item.duration_seconds && item.duration_seconds > 0
+                            ? ` / ${formatWatchTimestamp(item.duration_seconds)}`
+                            : ''}
                         </span>
-                      ) : null}
-                      {item.watched_at ? (
-                        <span>• {formatRelativeDate(item.watched_at)}</span>
+                      </div>
+
+                      {progressPercent !== null ? (
+                        <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/15">
+                          <div
+                            className="h-full rounded-full bg-linear-to-r from-primary to-signal-cyan"
+                            style={{ width: `${progressPercent}%` }}
+                          />
+                        </div>
                       ) : null}
                     </div>
-                  </div>
 
-                  <div className="flex items-center justify-between gap-1.5 pt-0.5">
-                    <div className="flex min-w-0 items-center gap-1">
-                      <span className="truncate rounded-[4px] border border-line bg-elevated px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wide text-zinc-300">
-                        {item.release_type || 'WEB-DL'}
+                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-strong px-4 py-2 text-xs font-medium text-white">
+                        <Play className="size-3.5 fill-current" />
+                        Lanjutkan
                       </span>
                     </div>
+                  </Link>
 
-                    <button
-                      type="button"
-                      disabled={isRemoving}
-                      onClick={() => void handleRemoveItem(item)}
-                      aria-label={`Hapus ${item.title} dari riwayat`}
-                      title="Hapus dari riwayat"
-                      className="shrink-0 cursor-pointer rounded-lg border border-line bg-white/4 p-1.5 text-zinc-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
+                  <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
+                    <div className="space-y-1">
+                      <Link
+                        to={watchUrl}
+                        className="line-clamp-2 min-h-[2.25rem] text-[13px] leading-tight font-semibold text-zinc-100 transition-colors group-hover:text-indigo-300 sm:text-sm"
+                        title={item.title}
+                      >
+                        {item.title}
+                      </Link>
+
+                      {item.media_type === 'tv' && item.episode_title ? (
+                        <p className="line-clamp-1 text-[11px] text-indigo-300/90">
+                          S{item.season_number ?? 1} E{item.episode_number ?? 1} •{' '}
+                          {item.episode_title}
+                        </p>
+                      ) : null}
+
+                      <p className="flex items-center gap-1 text-[11px] font-medium text-zinc-300">
+                        <Clock className="size-3 shrink-0 text-indigo-400" />
+                        <span className="truncate">
+                          {formatWatchMinuteLabel(item.position_seconds)}
+                        </span>
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400">
+                        {item.release_year ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="size-2.5" />
+                            {item.release_year}
+                          </span>
+                        ) : null}
+                        {item.watched_at ? (
+                          <span>• {formatRelativeDate(item.watched_at)}</span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                      <div className="flex min-w-0 items-center gap-1">
+                        <span className="truncate rounded-[4px] border border-line bg-elevated px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wide text-zinc-300">
+                          {item.release_type || 'WEB-DL'}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isRemoving}
+                        onClick={() => void handleRemoveItem(item)}
+                        aria-label={`Hapus ${item.title} dari riwayat`}
+                        title="Hapus dari riwayat"
+                        className="shrink-0 cursor-pointer rounded-lg border border-line bg-white/4 p-1.5 text-zinc-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </article>
-            );
-          })}
+                </article>
+              );
+            })}
           </div>
 
           <PaginationBar

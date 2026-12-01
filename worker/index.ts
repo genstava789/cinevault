@@ -15,6 +15,14 @@ import {
 import { checkRateLimit } from './lib/rateLimit';
 import { isS3Configured, uploadImageToS3 } from './lib/s3';
 import {
+  buildRobotsTxt,
+  buildSitemapXml,
+  buildStaticRouteSeoMetadata,
+  buildWatchSeoMetadata,
+  injectSeoIntoHtml,
+  type SitemapPostEntry,
+} from './lib/seo';
+import {
   isSafeHttpUrl,
   type ValidatedEpisodeInput,
   validateBookmarkPayload,
@@ -2308,6 +2316,9 @@ function toIsoUploadDate(
 
 interface TmdbWatchMeta {
   title: string;
+  overview: string | null;
+  genres: string[];
+  voteAverage: number | null;
   releaseDate: string | null;
   releaseYear: string | null;
   runtimeMinutes: number | null;
@@ -2344,6 +2355,9 @@ async function fetchTmdbWatchMeta(
     const data = (await res.json()) as {
       title?: string;
       name?: string;
+      overview?: string;
+      genres?: { id: number; name: string }[];
+      vote_average?: number;
       release_date?: string;
       first_air_date?: string;
       runtime?: number | null;
@@ -2359,6 +2373,9 @@ async function fetchTmdbWatchMeta(
 
     return {
       title: (data.title || data.name || '').trim() || `TMDB #${tmdbId}`,
+      overview: data.overview?.trim() || null,
+      genres: (data.genres ?? []).map((g) => g.name).filter(Boolean),
+      voteAverage: typeof data.vote_average === 'number' ? data.vote_average : null,
       releaseDate,
       releaseYear,
       runtimeMinutes,
@@ -2457,45 +2474,40 @@ function buildVideoSourceContentUrl(
   return target.toString();
 }
 
-async function injectVideoSchemaIntoHtml(
-  assetResponse: Response,
-  schemaPayload: Record<string, unknown>
-): Promise<Response> {
-  const prettyJson = JSON.stringify(schemaPayload, null, 2).replace(/</g, '\\u003c');
-  const scriptTag = `\n  <script type="application/ld+json" id="video-schema">\n${prettyJson}\n  </script>\n`;
+app.get('/robots.txt', (c) => {
+  const origin = new URL(c.req.url).origin;
+  c.header('Cache-Control', 'public, max-age=3600');
+  return c.text(buildRobotsTxt(origin), 200);
+});
 
-  const headers = new Headers(assetResponse.headers);
-  headers.set('Content-Type', 'text/html; charset=utf-8');
-  headers.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-  headers.delete('Content-Length');
-
-  if (typeof HTMLRewriter !== 'undefined') {
-    const rewritten = new HTMLRewriter()
-      .on('body', {
-        element(el) {
-          el.append(scriptTag, { html: true });
-        },
-      })
-      .transform(
-        new Response(assetResponse.body, {
-          status: assetResponse.status,
-          statusText: assetResponse.statusText,
-          headers,
-        })
-      );
-    return rewritten;
+app.get('/sitemap.xml', async (c) => {
+  const origin = new URL(c.req.url).origin;
+  let posts: SitemapPostEntry[] = [];
+  if (c.env.DB) {
+    try {
+      const nowIso = new Date().toISOString();
+      const rows = await c.env.DB.prepare(
+        `SELECT tmdb_id, media_type, slug, updated_at, published_at
+         FROM posts
+         WHERE status = 'published' AND published_at <= ?
+         ORDER BY published_at DESC
+         LIMIT 5000`
+      )
+        .bind(nowIso)
+        .all<SitemapPostEntry>();
+      posts = rows.results ?? [];
+    } catch (err) {
+      console.error('GET /sitemap.xml DB error:', err);
+    }
   }
-
-  const html = await assetResponse.text();
-  const injectedHtml = /<\/body>/i.test(html)
-    ? html.replace(/<\/body>/i, `${scriptTag}</body>`)
-    : `${html}${scriptTag}`;
-  return new Response(injectedHtml, {
-    status: assetResponse.status,
-    statusText: assetResponse.statusText,
-    headers,
+  return new Response(buildSitemapXml(origin, posts), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=300, stale-while-revalidate=600',
+    },
   });
-}
+});
 
 app.get('/watch/:mediaType/:tmdbId', async (c) => {
   const assetResponse = await fetchSpaIndexHtml(c);
@@ -2503,10 +2515,20 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     return c.text('Not Found', 404);
   }
 
+  const reqUrl = new URL(c.req.url);
   const rawType = c.req.param('mediaType');
   const tmdbId = Number.parseInt(c.req.param('tmdbId'), 10);
   if ((rawType !== 'movie' && rawType !== 'tv') || !Number.isInteger(tmdbId) || tmdbId <= 0) {
-    return assetResponse;
+    const fallbackSeo = buildWatchSeoMetadata({
+      origin: reqUrl.origin,
+      mediaType: rawType === 'tv' ? 'tv' : 'movie',
+      tmdbId: Number.isInteger(tmdbId) && tmdbId > 0 ? tmdbId : 0,
+      slug: null,
+      title: 'Konten Tidak Ditemukan',
+      releaseYear: null,
+      hasMetadata: false,
+    });
+    return injectSeoIntoHtml(assetResponse, fallbackSeo);
   }
 
   const mediaType: MediaType = rawType;
@@ -2523,7 +2545,16 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
   ]);
 
   if (!post && !tmdbMeta) {
-    return assetResponse;
+    const missingSeo = buildWatchSeoMetadata({
+      origin: reqUrl.origin,
+      mediaType,
+      tmdbId,
+      slug: postParam,
+      title: `TMDB #${tmdbId}`,
+      releaseYear: null,
+      hasMetadata: false,
+    });
+    return injectSeoIntoHtml(assetResponse, missingSeo);
   }
 
   const title = post?.title || tmdbMeta?.title || `TMDB #${tmdbId}`;
@@ -2566,8 +2597,81 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     contentUrl,
   };
 
-  return injectVideoSchemaIntoHtml(assetResponse, schemaPayload);
+  const seoMeta = buildWatchSeoMetadata({
+    origin: reqUrl.origin,
+    mediaType,
+    tmdbId,
+    slug: resolvedSlug,
+    title,
+    releaseYear,
+    releaseDate: tmdbMeta?.releaseDate || post?.published_at || null,
+    overview: tmdbMeta?.overview ?? null,
+    markdownContent: post?.markdown_content ?? null,
+    imageUrl: thumbnail || null,
+    genres: tmdbMeta?.genres ?? [],
+    voteAverage: tmdbMeta?.voteAverage ?? post?.vote_average ?? null,
+    resolution: post?.resolution ?? null,
+    season: seasonParam,
+    episode: episodeParam,
+    hasMetadata: true,
+  });
+
+  return injectSeoIntoHtml(assetResponse, seoMeta, schemaPayload);
 });
+
+const SEO_SPA_ROUTES = [
+  '/',
+  '/movies',
+  '/tv',
+  '/genre',
+  '/request',
+  '/bookmark',
+  '/history',
+  '/admin',
+] as const;
+
+for (const routePath of SEO_SPA_ROUTES) {
+  app.get(routePath, async (c) => {
+    const assetResponse = await fetchSpaIndexHtml(c);
+    if (!assetResponse) {
+      return c.text('Not Found', 404);
+    }
+
+    const reqUrl = new URL(c.req.url);
+    let featuredImageUrl: string | null = null;
+    if (c.env.DB && (routePath === '/' || routePath === '/movies' || routePath === '/tv')) {
+      try {
+        const nowIso = new Date().toISOString();
+        const mediaClause =
+          routePath === '/movies'
+            ? "AND media_type = 'movie'"
+            : routePath === '/tv'
+              ? "AND media_type = 'tv'"
+              : '';
+        const row = await c.env.DB.prepare(
+          `SELECT backdrop_url, thumbnail_url
+           FROM posts
+           WHERE status = 'published' AND published_at <= ? ${mediaClause}
+           ORDER BY is_featured DESC, published_at DESC
+           LIMIT 1`
+        )
+          .bind(nowIso)
+          .first<{ backdrop_url: string | null; thumbnail_url: string | null }>();
+        featuredImageUrl = row?.backdrop_url || toHighResTmdbUrl(row?.thumbnail_url) || null;
+      } catch {
+        featuredImageUrl = null;
+      }
+    }
+
+    const seoMeta = buildStaticRouteSeoMetadata(
+      reqUrl.origin,
+      routePath,
+      reqUrl.searchParams,
+      featuredImageUrl
+    );
+    return injectSeoIntoHtml(assetResponse, seoMeta);
+  });
+}
 
 app.all('/api/*', (c) => c.json({ error: 'Endpoint API tidak ditemukan.' }, 404));
 

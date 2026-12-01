@@ -41,6 +41,7 @@ import {
   submitContentRequest,
   voteContentRequest,
 } from '@/lib/api';
+import { SITE_NAME, usePageSeo } from '@/lib/seo';
 import { searchTmdb } from '@/lib/tmdb';
 import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import { cn, formatRelativeDate } from '@/lib/utils';
@@ -91,6 +92,23 @@ function postToSummary(post: PostRecord): ExistingCmsPostSummary {
 export function RequestPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const reqOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const reqDescription = `Ajukan permintaan film dan serial TV favoritmu atau dukung request komunitas di ${SITE_NAME}.`;
+
+  usePageSeo({
+    title: `Request Film & Serial TV — ${SITE_NAME}`,
+    description: reqDescription,
+    canonicalPath: '/request',
+    structuredData: reqOrigin
+      ? {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: `Request Film & Serial TV — ${SITE_NAME}`,
+          description: reqDescription,
+          url: `${reqOrigin}/request`,
+        }
+      : null,
+  });
 
   // Request Form Modal state
   const [formModalOpen, setFormModalOpen] = useState(false);
@@ -112,8 +130,9 @@ export function RequestPage() {
 
   // Popups for "Already in CMS" & "Duplicate Community Request"
   const [existingCmsPopup, setExistingCmsPopup] = useState<ExistingCmsPostSummary | null>(null);
-  const [duplicateRequestPopup, setDuplicateRequestPopup] =
-    useState<CommunityRequestItem | null>(null);
+  const [duplicateRequestPopup, setDuplicateRequestPopup] = useState<CommunityRequestItem | null>(
+    null
+  );
 
   const authQuery = useQuery({
     queryKey: ['auth'],
@@ -168,18 +187,14 @@ export function RequestPage() {
     staleTime: 15_000,
   });
 
-  const allCommunityItems = useMemo(
-    () => communityQuery.data ?? [],
-    [communityQuery.data]
-  );
+  const allCommunityItems = useMemo(() => communityQuery.data ?? [], [communityQuery.data]);
 
   const filteredCommunityItems = useMemo(() => {
     const q = boardSearch.trim().toLowerCase();
     if (!q) return allCommunityItems;
     return allCommunityItems.filter(
       (item) =>
-        item.title.toLowerCase().includes(q) ||
-        (item.release_year && item.release_year.includes(q))
+        item.title.toLowerCase().includes(q) || (item.release_year && item.release_year.includes(q))
     );
   }, [allCommunityItems, boardSearch]);
 
@@ -214,8 +229,7 @@ export function RequestPage() {
     if (!norm) return null;
     const byTitle = cmsMatches.find(
       (p) =>
-        normalizeTitleKey(p.title) === norm &&
-        (!year || !p.release_year || p.release_year === year)
+        normalizeTitleKey(p.title) === norm && (!year || !p.release_year || p.release_year === year)
     );
     return byTitle ? postToSummary(byTitle) : null;
   };
@@ -236,8 +250,7 @@ export function RequestPage() {
     if (!norm) return null;
     return (
       allCommunityItems.find(
-        (r) =>
-          r.normalized_title === norm && (!year || !r.release_year || r.release_year === year)
+        (r) => r.normalized_title === norm && (!year || !r.release_year || r.release_year === year)
       ) ?? null
     );
   };
@@ -520,7 +533,11 @@ export function RequestPage() {
           </p>
         </div>
 
-        <Button type="button" onClick={handleOpenRequestModal} className="w-full shrink-0 sm:w-auto">
+        <Button
+          type="button"
+          onClick={handleOpenRequestModal}
+          className="w-full shrink-0 sm:w-auto"
+        >
           <Plus className="size-4" />
           Buat Request
         </Button>
@@ -636,151 +653,151 @@ export function RequestPage() {
           <>
             <div className="space-y-3">
               {pagedCommunityItems.map((req) => {
-              const isAvailableInCms = Boolean(
-                req.available_post_slug && req.available_tmdb_id && req.available_media_type
-              );
-              const availableWatchUrl = isAvailableInCms
-                ? `/watch/${req.available_media_type}/${req.available_tmdb_id}?post=${encodeURIComponent(req.available_post_slug!)}`
-                : null;
-              const canDelete =
-                isAdmin || (currentAccountKey !== '' && req.account_key === currentAccountKey);
+                const isAvailableInCms = Boolean(
+                  req.available_post_slug && req.available_tmdb_id && req.available_media_type
+                );
+                const availableWatchUrl = isAvailableInCms
+                  ? `/watch/${req.available_media_type}/${req.available_tmdb_id}?post=${encodeURIComponent(req.available_post_slug!)}`
+                  : null;
+                const canDelete =
+                  isAdmin || (currentAccountKey !== '' && req.account_key === currentAccountKey);
 
-              return (
-                <article
-                  key={req.id}
-                  id={`request-card-${req.id}`}
-                  className={cn(
-                    'flex flex-col justify-between gap-4 rounded-2xl border bg-card p-3.5 transition-all sm:flex-row sm:items-center sm:p-4',
-                    highlightedRequestId === req.id
-                      ? 'border-primary ring-2 ring-primary/40'
-                      : 'border-line hover:border-white/20'
-                  )}
-                >
-                  <div className="flex min-w-0 items-start gap-3.5">
-                    <div className="aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-elevated sm:w-16">
-                      <PosterImage src={req.poster_url} alt={req.title} compact />
+                return (
+                  <article
+                    key={req.id}
+                    id={`request-card-${req.id}`}
+                    className={cn(
+                      'flex flex-col justify-between gap-4 rounded-2xl border bg-card p-3.5 transition-all sm:flex-row sm:items-center sm:p-4',
+                      highlightedRequestId === req.id
+                        ? 'border-primary ring-2 ring-primary/40'
+                        : 'border-line hover:border-white/20'
+                    )}
+                  >
+                    <div className="flex min-w-0 items-start gap-3.5">
+                      <div className="aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-elevated sm:w-16">
+                        <PosterImage src={req.poster_url} alt={req.title} compact />
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h2 className="truncate text-sm font-medium text-white sm:text-base">
+                            {req.title}
+                          </h2>
+                          {req.release_year ? (
+                            <span className="font-mono text-xs text-zinc-400">
+                              ({req.release_year})
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="muted">
+                            {req.media_type === 'tv' ? (
+                              <>
+                                <Tv className="size-2.5" /> Serial TV
+                              </>
+                            ) : (
+                              <>
+                                <Film className="size-2.5" /> Film
+                              </>
+                            )}
+                          </Badge>
+
+                          {typeof req.vote_average === 'number' && req.vote_average > 0 ? (
+                            <Badge variant="amber">
+                              <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                              {req.vote_average.toFixed(1)}
+                            </Badge>
+                          ) : null}
+
+                          {isAvailableInCms || req.status === 'added' ? (
+                            <Badge variant="emerald">
+                              <CheckCircle2 className="size-2.5" />
+                              Tersedia di Katalog
+                            </Badge>
+                          ) : req.status === 'approved' ? (
+                            <Badge variant="accent">Diproses</Badge>
+                          ) : (
+                            <Badge variant="glass">Menunggu</Badge>
+                          )}
+                        </div>
+
+                        {req.notes ? (
+                          <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                            &ldquo;{req.notes}&rdquo;
+                          </p>
+                        ) : null}
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                          <span>{formatRelativeDate(req.created_at)}</span>
+                          {canDelete ? (
+                            <>
+                              <span>•</span>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteRequest(req)}
+                                aria-label={`Hapus request ${req.title}`}
+                                className="inline-flex cursor-pointer items-center gap-1 text-zinc-500 transition-colors hover:text-rose-400"
+                              >
+                                <Trash2 className="size-3" />
+                                Hapus
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h2 className="truncate text-sm font-medium text-white sm:text-base">
-                          {req.title}
-                        </h2>
-                        {req.release_year ? (
-                          <span className="font-mono text-xs text-zinc-400">
-                            ({req.release_year})
-                          </span>
-                        ) : null}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="muted">
-                          {req.media_type === 'tv' ? (
-                            <>
-                              <Tv className="size-2.5" /> Serial TV
-                            </>
-                          ) : (
-                            <>
-                              <Film className="size-2.5" /> Film
-                            </>
-                          )}
-                        </Badge>
-
-                        {typeof req.vote_average === 'number' && req.vote_average > 0 ? (
-                          <Badge variant="amber">
-                            <Star className="size-2.5 fill-amber-400 text-amber-400" />
-                            {req.vote_average.toFixed(1)}
-                          </Badge>
-                        ) : null}
-
-                        {isAvailableInCms || req.status === 'added' ? (
-                          <Badge variant="emerald">
-                            <CheckCircle2 className="size-2.5" />
-                            Tersedia di Katalog
-                          </Badge>
-                        ) : req.status === 'approved' ? (
-                          <Badge variant="accent">Diproses</Badge>
-                        ) : (
-                          <Badge variant="glass">Menunggu</Badge>
-                        )}
-                      </div>
-
-                      {req.notes ? (
-                        <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
-                          &ldquo;{req.notes}&rdquo;
-                        </p>
+                    {/* Right Actions: Watch CTA (if added) + Upvote / Downvote Controls */}
+                    <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line pt-2.5 sm:border-0 sm:pt-0">
+                      {availableWatchUrl ? (
+                        <Button asChild size="sm">
+                          <Link to={availableWatchUrl}>
+                            <Play className="size-3.5 fill-current" />
+                            Tonton
+                          </Link>
+                        </Button>
                       ) : null}
 
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                        <span>{formatRelativeDate(req.created_at)}</span>
-                        {canDelete ? (
-                          <>
-                            <span>•</span>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteRequest(req)}
-                              aria-label={`Hapus request ${req.title}`}
-                              className="inline-flex cursor-pointer items-center gap-1 text-zinc-500 transition-colors hover:text-rose-400"
-                            >
-                              <Trash2 className="size-3" />
-                              Hapus
-                            </button>
-                          </>
-                        ) : null}
+                      <div className="inline-flex items-center gap-1 rounded-full border border-line bg-elevated p-1">
+                        <button
+                          type="button"
+                          disabled={votingId === req.id}
+                          onClick={() => void handleVote(req, 1)}
+                          aria-label={`Upvote ${req.title}`}
+                          aria-pressed={req.user_vote === 1}
+                          className={cn(
+                            'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-medium transition-colors',
+                            req.user_vote === 1
+                              ? 'bg-primary-strong text-white shadow-sm'
+                              : 'text-zinc-300 hover:bg-white/8 hover:text-white'
+                          )}
+                        >
+                          <ThumbsUp className="size-3.5" />
+                          <span>{req.upvotes}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={votingId === req.id}
+                          onClick={() => void handleVote(req, -1)}
+                          aria-label={`Downvote ${req.title}`}
+                          aria-pressed={req.user_vote === -1}
+                          className={cn(
+                            'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-medium transition-colors',
+                            req.user_vote === -1
+                              ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-500/40'
+                              : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-200'
+                          )}
+                        >
+                          <ThumbsDown className="size-3.5" />
+                          <span>{req.downvotes}</span>
+                        </button>
                       </div>
                     </div>
-                  </div>
-
-                  {/* Right Actions: Watch CTA (if added) + Upvote / Downvote Controls */}
-                  <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line pt-2.5 sm:border-0 sm:pt-0">
-                    {availableWatchUrl ? (
-                      <Button asChild size="sm">
-                        <Link to={availableWatchUrl}>
-                          <Play className="size-3.5 fill-current" />
-                          Tonton
-                        </Link>
-                      </Button>
-                    ) : null}
-
-                    <div className="inline-flex items-center gap-1 rounded-full border border-line bg-elevated p-1">
-                      <button
-                        type="button"
-                        disabled={votingId === req.id}
-                        onClick={() => void handleVote(req, 1)}
-                        aria-label={`Upvote ${req.title}`}
-                        aria-pressed={req.user_vote === 1}
-                        className={cn(
-                          'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-medium transition-colors',
-                          req.user_vote === 1
-                            ? 'bg-primary-strong text-white shadow-sm'
-                            : 'text-zinc-300 hover:bg-white/8 hover:text-white'
-                        )}
-                      >
-                        <ThumbsUp className="size-3.5" />
-                        <span>{req.upvotes}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={votingId === req.id}
-                        onClick={() => void handleVote(req, -1)}
-                        aria-label={`Downvote ${req.title}`}
-                        aria-pressed={req.user_vote === -1}
-                        className={cn(
-                          'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-medium transition-colors',
-                          req.user_vote === -1
-                            ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-500/40'
-                            : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-200'
-                        )}
-                      >
-                        <ThumbsDown className="size-3.5" />
-                        <span>{req.downvotes}</span>
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+                  </article>
+                );
+              })}
             </div>
 
             <PaginationBar
@@ -1058,11 +1075,7 @@ export function RequestPage() {
             </div>
 
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:items-center sm:justify-end">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setFormModalOpen(false)}
-              >
+              <Button type="button" variant="ghost" onClick={() => setFormModalOpen(false)}>
                 Batal
               </Button>
               <Button type="submit" disabled={submitting}>
@@ -1125,11 +1138,7 @@ export function RequestPage() {
               </div>
 
               <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setExistingCmsPopup(null)}
-                >
+                <Button type="button" variant="ghost" onClick={() => setExistingCmsPopup(null)}>
                   Tutup
                 </Button>
                 <Button

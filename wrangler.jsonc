@@ -7,7 +7,20 @@
   "assets": {
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/watch/*"]
+    "run_worker_first": [
+      "/api/*",
+      "/watch/*",
+      "/",
+      "/movies",
+      "/tv",
+      "/genre",
+      "/request",
+      "/bookmark",
+      "/history",
+      "/admin",
+      "/robots.txt",
+      "/sitemap.xml"
+    ]
   },
   "vars": {
     "VIDEO_SOURCE_WORKER_URL": "https://levistream-source.storage03.workers.dev"

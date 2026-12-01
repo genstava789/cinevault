@@ -38,46 +38,6 @@ export function getPagedEpisodes<T>(
 }
 
 /**
- * Computes a sliding window of visible 1-based page numbers centered around the current page.
- */
-export function getVisibleEpisodePages(
-  currentPage: number,
-  totalPages: number,
-  maxButtons = 5
-): number[] {
-  const safeTotal = Math.max(1, Math.floor(totalPages));
-  const safeMax = Math.max(1, Math.floor(maxButtons));
-  const safeCurrent = clampEpisodePage(currentPage, safeTotal);
-
-  if (safeTotal <= safeMax) {
-    return Array.from({ length: safeTotal }, (_, i) => i + 1);
-  }
-
-  const half = Math.floor(safeMax / 2);
-  let start = Math.max(1, safeCurrent - half);
-  const end = Math.min(safeTotal, start + safeMax - 1);
-  start = Math.max(1, end - safeMax + 1);
-  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
-}
-
-/**
- * Formats an episode number range label (e.g. "1–10" or "21") for a given pagination page.
- */
-export function getEpisodePageRangeLabel(
-  episodes: readonly { episodeNumber: number }[],
-  page: number,
-  perPage = EPISODES_PER_PAGE
-): string {
-  const slice = getPagedEpisodes(episodes, page, perPage);
-  if (slice.length === 0) {
-    return String(clampEpisodePage(page, getEpisodePageCount(episodes.length, perPage)));
-  }
-  const first = slice[0].episodeNumber;
-  const last = slice[slice.length - 1].episodeNumber;
-  return first === last ? `${first}` : `${first}–${last}`;
-}
-
-/**
  * Finds the 1-based page containing the given season & episode, defaulting to 1.
  */
 export function findPageForEpisode(

@@ -4,6 +4,7 @@ import { HomeSkeleton } from '@/components/DetailSkeleton';
 import { HeroBanner } from '@/components/HeroBanner';
 import { MediaCarousel } from '@/components/MediaCarousel';
 import { fetchHomeFeed, postRecordToCard } from '@/lib/api';
+import { DEFAULT_SITE_DESCRIPTION, SITE_NAME, usePageSeo } from '@/lib/seo';
 import { fetchTopRatedMerged, fetchTrendingAllDay } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 
@@ -88,6 +89,29 @@ export function HomePage() {
   const needsTmdbForHero = !homeFeedQuery.isLoading && featuredCards.length === 0;
   const isInitialLoading =
     homeFeedQuery.isLoading || (needsTmdbForHero && tmdbTrendingQuery.isLoading);
+
+  const homeOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const heroPreviewImage = featuredCards[0]?.backdropUrl || featuredCards[0]?.posterUrl || null;
+  usePageSeo({
+    title: `${SITE_NAME} — Katalog & Streaming Film / Serial TV`,
+    description: DEFAULT_SITE_DESCRIPTION,
+    canonicalPath: '/',
+    imageUrl: heroPreviewImage,
+    structuredData: homeOrigin
+      ? {
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: SITE_NAME,
+          url: `${homeOrigin}/`,
+          description: DEFAULT_SITE_DESCRIPTION,
+          potentialAction: {
+            '@type': 'SearchAction',
+            target: `${homeOrigin}/movies?q={search_term_string}`,
+            'query-input': 'required name=search_term_string',
+          },
+        }
+      : null,
+  });
 
   if (isInitialLoading) {
     return <HomeSkeleton />;
