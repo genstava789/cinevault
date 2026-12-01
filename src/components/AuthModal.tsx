@@ -2,16 +2,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Bookmark, Eye, EyeOff, Lock, LogIn, Mail, User, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { loginAccount, registerAccount } from '@/lib/api';
+import { cn } from '@/lib/utils';
 import type { AuthUser } from '@/types/media';
 
 export type AuthModalMode = 'login' | 'register';
@@ -23,6 +18,8 @@ interface AuthFormProps {
   onCancel?: () => void;
   showCancel?: boolean;
   loginIdentifierPlaceholder?: string;
+  tabsListClassName?: string;
+  reason?: string | null;
 }
 
 export function AuthForm({
@@ -32,6 +29,8 @@ export function AuthForm({
   onCancel,
   showCancel = false,
   loginIdentifierPlaceholder = 'Username atau email...',
+  tabsListClassName,
+  reason,
 }: AuthFormProps) {
   const queryClient = useQueryClient();
 
@@ -137,7 +136,7 @@ export function AuthForm({
 
   return (
     <Tabs value={mode} onValueChange={handleTabChange} className="w-full">
-      <TabsList className="mb-4 grid w-full grid-cols-2">
+      <TabsList className={cn('mb-4 grid w-full grid-cols-2', tabsListClassName)}>
         <TabsTrigger value="login" className="w-full">
           <LogIn className="size-3.5" />
           Masuk
@@ -147,6 +146,13 @@ export function AuthForm({
           Daftar
         </TabsTrigger>
       </TabsList>
+
+      {reason ? (
+        <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-primary/40 bg-primary/12 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-100">
+          <Bookmark className="mt-0.5 size-4 shrink-0 text-primary" />
+          <span>{reason}</span>
+        </div>
+      ) : null}
 
       {error ? (
         <div className="mb-4 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
@@ -333,40 +339,19 @@ export function AuthModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            {activeMode === 'login' ? (
-              <>
-                <Lock className="size-4 text-indigo-400" />
-                Masuk ke LeviStream
-              </>
-            ) : (
-              <>
-                <UserPlus className="size-4 text-indigo-400" />
-                Daftar Akun Baru
-              </>
-            )}
-          </DialogTitle>
-          <DialogDescription>
-            {activeMode === 'login'
-              ? 'Masuk sebagai pengguna atau admin menggunakan username/email dan password.'
-              : 'Buat akun baru menggunakan username, email, dan password.'}
-          </DialogDescription>
-        </DialogHeader>
-
-        {reason ? (
-          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-primary/40 bg-primary/12 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-100">
-            <Bookmark className="mt-0.5 size-4 shrink-0 text-primary" />
-            <span>{reason}</span>
-          </div>
-        ) : null}
+      <DialogContent
+        aria-describedby={undefined}
+        className="max-w-sm px-5 pt-4 pb-5 sm:px-6 sm:pb-6"
+      >
+        <DialogTitle className="sr-only">
+          {activeMode === 'login' ? 'Masuk' : 'Daftar Akun'}
+        </DialogTitle>
 
         <AuthForm
           mode={activeMode}
           onModeChange={handleModeChange}
-          showCancel
-          onCancel={() => onOpenChange(false)}
+          reason={reason}
+          tabsListClassName="mr-10 mb-5 w-auto"
           onSuccess={(user) => {
             onOpenChange(false);
             onSuccess?.(user);
