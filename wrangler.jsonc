@@ -3,6 +3,7 @@
   "name": "cinevault",
   "main": "./worker/index.ts",
   "compatibility_date": "2026-01-01",
+  "keep_vars": true,
   "assets": {
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
