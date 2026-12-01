@@ -590,27 +590,29 @@ async function handleCreateContentRequest(c: Context<{ Bindings: Env }>): Promis
     let duplicate: ContentRequestRecord | null = null;
 
     if (d.tmdb_id !== null) {
-      duplicate = await c.env.DB!.prepare(
-        `SELECT r.*, COALESCE(v.vote, 0) AS user_vote
+      duplicate = await c.env
+        .DB!.prepare(
+          `SELECT r.*, COALESCE(v.vote, 0) AS user_vote
          FROM content_requests r
          LEFT JOIN content_request_votes v ON v.request_id = r.id AND v.account_key = ?
          WHERE r.tmdb_id = ? AND r.media_type = ?
          LIMIT 1`
-      )
+        )
         .bind(accountKey, d.tmdb_id, d.media_type)
         .first<ContentRequestRecord>();
     }
 
     if (!duplicate) {
-      duplicate = await c.env.DB!.prepare(
-        `SELECT r.*, COALESCE(v.vote, 0) AS user_vote
+      duplicate = await c.env
+        .DB!.prepare(
+          `SELECT r.*, COALESCE(v.vote, 0) AS user_vote
          FROM content_requests r
          LEFT JOIN content_request_votes v ON v.request_id = r.id AND v.account_key = ?
          WHERE r.normalized_title = ?
            AND (? IS NULL OR r.release_year IS NULL OR r.release_year = ?)
          ORDER BY r.score DESC, r.id ASC
          LIMIT 1`
-      )
+        )
         .bind(accountKey, d.normalized_title, d.release_year, d.release_year)
         .first<ContentRequestRecord>();
     }
@@ -619,14 +621,15 @@ async function handleCreateContentRequest(c: Context<{ Bindings: Env }>): Promis
       return { kind: 'duplicate' as const, duplicate };
     }
 
-    const created = await c.env.DB!.prepare(
-      `INSERT INTO content_requests (
+    const created = await c.env
+      .DB!.prepare(
+        `INSERT INTO content_requests (
         account_key, requester_username, tmdb_id, media_type, title, normalized_title,
         release_year, poster_url, backdrop_url, vote_average, notes,
         status, upvotes, downvotes, score, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, 0, 1, ?, ?)
       RETURNING *`
-    )
+      )
       .bind(
         accountKey,
         requesterUsername,
@@ -648,11 +651,12 @@ async function handleCreateContentRequest(c: Context<{ Bindings: Env }>): Promis
       throw new Error('Failed to insert content request');
     }
 
-    await c.env.DB!.prepare(
-      `INSERT INTO content_request_votes (request_id, account_key, vote, created_at, updated_at)
+    await c.env
+      .DB!.prepare(
+        `INSERT INTO content_request_votes (request_id, account_key, vote, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(request_id, account_key) DO UPDATE SET vote = excluded.vote, updated_at = excluded.updated_at`
-    )
+      )
       .bind(created.id, accountKey, 1, nowIso, nowIso)
       .run();
 
@@ -745,7 +749,10 @@ app.get('/api/requests', async (c) => {
   const viewerKey = session ? getAccountKey(session) : '';
   const sort = c.req.query('sort') === 'newest' ? 'newest' : 'popular';
   const search = c.req.query('q')?.trim().toLowerCase() || '';
-  const limit = Math.min(200, Math.max(1, Number.parseInt(c.req.query('limit') || '200', 10) || 200));
+  const limit = Math.min(
+    200,
+    Math.max(1, Number.parseInt(c.req.query('limit') || '200', 10) || 200)
+  );
 
   const orderClause =
     sort === 'newest'
@@ -755,12 +762,11 @@ app.get('/api/requests', async (c) => {
   try {
     const items = await runWithRequestTables(c.env.DB, async () => {
       const whereSql = search ? 'WHERE r.normalized_title LIKE ?' : '';
-      const bindings: unknown[] = search
-        ? [viewerKey, `%${search}%`, limit]
-        : [viewerKey, limit];
+      const bindings: unknown[] = search ? [viewerKey, `%${search}%`, limit] : [viewerKey, limit];
 
-      const res = await c.env.DB!.prepare(
-        `SELECT
+      const res = await c.env
+        .DB!.prepare(
+          `SELECT
            r.id, r.account_key, r.requester_username, r.tmdb_id, r.media_type,
            r.title, r.normalized_title, r.release_year, r.poster_url, r.backdrop_url,
            r.vote_average, r.notes, r.status, r.upvotes, r.downvotes, r.score,
@@ -798,7 +804,7 @@ app.get('/api/requests', async (c) => {
          ${whereSql}
          ${orderClause}
          LIMIT ?`
-      )
+        )
         .bind(...bindings)
         .all<ContentRequestRecord>();
 
@@ -852,31 +858,33 @@ app.post('/api/requests/:id/vote', async (c) => {
   const nowIso = new Date().toISOString();
 
   const updated = await runWithRequestTables(c.env.DB, async () => {
-    const exists = await c.env.DB!.prepare('SELECT id FROM content_requests WHERE id = ? LIMIT 1')
+    const exists = await c.env
+      .DB!.prepare('SELECT id FROM content_requests WHERE id = ? LIMIT 1')
       .bind(requestId)
       .first<{ id: number }>();
     if (!exists) return null;
 
     if (rawVote === 0) {
-      await c.env.DB!.prepare(
-        'DELETE FROM content_request_votes WHERE request_id = ? AND account_key = ?'
-      )
+      await c.env
+        .DB!.prepare('DELETE FROM content_request_votes WHERE request_id = ? AND account_key = ?')
         .bind(requestId, accountKey)
         .run();
     } else {
-      await c.env.DB!.prepare(
-        `INSERT INTO content_request_votes (request_id, account_key, vote, created_at, updated_at)
+      await c.env
+        .DB!.prepare(
+          `INSERT INTO content_request_votes (request_id, account_key, vote, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(request_id, account_key) DO UPDATE SET
            vote = excluded.vote,
            updated_at = excluded.updated_at`
-      )
+        )
         .bind(requestId, accountKey, rawVote, nowIso, nowIso)
         .run();
     }
 
-    const row = await c.env.DB!.prepare(
-      `UPDATE content_requests
+    const row = await c.env
+      .DB!.prepare(
+        `UPDATE content_requests
        SET
          upvotes = (SELECT COUNT(*) FROM content_request_votes WHERE request_id = ? AND vote = 1),
          downvotes = (SELECT COUNT(*) FROM content_request_votes WHERE request_id = ? AND vote = -1),
@@ -885,7 +893,7 @@ app.post('/api/requests/:id/vote', async (c) => {
          updated_at = ?
        WHERE id = ?
        RETURNING id, upvotes, downvotes, score`
-    )
+      )
       .bind(requestId, requestId, requestId, requestId, nowIso, requestId)
       .first<{ id: number; upvotes: number; downvotes: number; score: number }>();
 
@@ -926,9 +934,8 @@ app.delete('/api/requests/:id', async (c) => {
 
   const accountKey = getAccountKey(session);
   const deleted = await runWithRequestTables(c.env.DB, async () => {
-    const existing = await c.env.DB!.prepare(
-      'SELECT id, account_key FROM content_requests WHERE id = ? LIMIT 1'
-    )
+    const existing = await c.env
+      .DB!.prepare('SELECT id, account_key FROM content_requests WHERE id = ? LIMIT 1')
       .bind(requestId)
       .first<{ id: number; account_key: string }>();
     if (!existing) return 'not_found' as const;
@@ -1056,9 +1063,7 @@ app.get('/api/tmdb/*', async (c) => {
       : 900;
 
   const cacheStorage =
-    typeof caches !== 'undefined'
-      ? (caches as unknown as { default?: Cache }).default
-      : undefined;
+    typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }).default : undefined;
   const cacheKeyUrl = new URL(reqUrl.toString());
   cacheKeyUrl.searchParams.delete('api_key');
   const cacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
@@ -1347,9 +1352,10 @@ app.post('/api/auth/register', async (c) => {
   }
 
   const findConflict = async () =>
-    c.env.DB!.prepare(
-      'SELECT id, username, email FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1'
-    )
+    c.env
+      .DB!.prepare(
+        'SELECT id, username, email FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1'
+      )
       .bind(username, email)
       .first<{ id: number; username: string; email: string }>();
 
@@ -1480,12 +1486,13 @@ app.post('/api/auth/login', async (c) => {
 
   if (c.env.DB) {
     const findUser = async () =>
-      c.env.DB!.prepare(
-        `SELECT id, username, email, password_hash, role
+      c.env
+        .DB!.prepare(
+          `SELECT id, username, email, password_hash, role
          FROM users
          WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)
          LIMIT 1`
-      )
+        )
         .bind(identifier, identifier.toLowerCase())
         .first<Pick<UserRecord, 'id' | 'username' | 'email' | 'password_hash' | 'role'>>();
 
@@ -1571,14 +1578,15 @@ app.get('/api/user/bookmarks', async (c) => {
 
   const accountKey = getAccountKey(session);
   const res = await runWithLibraryTables(c.env.DB, () =>
-    c.env.DB!.prepare(
-      `SELECT id, account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
+    c.env
+      .DB!.prepare(
+        `SELECT id, account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
               release_year, vote_average, release_type, resolution, created_at
        FROM bookmarks
        WHERE account_key = ?
        ORDER BY created_at DESC, id DESC
        LIMIT 200`
-    )
+      )
       .bind(accountKey)
       .all<BookmarkRecord>()
   );
@@ -1614,8 +1622,9 @@ app.post('/api/user/bookmarks', async (c) => {
   const nowIso = new Date().toISOString();
 
   const item = await runWithLibraryTables(c.env.DB, () =>
-    c.env.DB!.prepare(
-      `INSERT INTO bookmarks (
+    c.env
+      .DB!.prepare(
+        `INSERT INTO bookmarks (
         account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
         release_year, vote_average, release_type, resolution, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1629,7 +1638,7 @@ app.post('/api/user/bookmarks', async (c) => {
         release_type = COALESCE(excluded.release_type, bookmarks.release_type),
         resolution = COALESCE(excluded.resolution, bookmarks.resolution)
       RETURNING *`
-    )
+      )
       .bind(
         accountKey,
         d.tmdb_id,
@@ -1671,9 +1680,8 @@ app.delete('/api/user/bookmarks/:mediaType/:tmdbId', async (c) => {
 
   const accountKey = getAccountKey(session);
   await runWithLibraryTables(c.env.DB, () =>
-    c.env.DB!.prepare(
-      'DELETE FROM bookmarks WHERE account_key = ? AND media_type = ? AND tmdb_id = ?'
-    )
+    c.env
+      .DB!.prepare('DELETE FROM bookmarks WHERE account_key = ? AND media_type = ? AND tmdb_id = ?')
       .bind(accountKey, rawType, tmdbId)
       .run()
   );
@@ -1693,8 +1701,9 @@ app.get('/api/user/history', async (c) => {
 
   const accountKey = getAccountKey(session);
   const res = await runWithLibraryTables(c.env.DB, () =>
-    c.env.DB!.prepare(
-      `SELECT id, account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
+    c.env
+      .DB!.prepare(
+        `SELECT id, account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
               release_year, vote_average, release_type, resolution,
               season_number, episode_number, episode_title,
               position_seconds, duration_seconds, watched_at
@@ -1702,7 +1711,7 @@ app.get('/api/user/history', async (c) => {
        WHERE account_key = ?
        ORDER BY watched_at DESC, id DESC
        LIMIT 100`
-    )
+      )
       .bind(accountKey)
       .all<WatchHistoryRecord>()
   );
@@ -1738,8 +1747,9 @@ app.post('/api/user/history', async (c) => {
   const nowIso = new Date().toISOString();
 
   const item = await runWithLibraryTables(c.env.DB, () =>
-    c.env.DB!.prepare(
-      `INSERT INTO watch_history (
+    c.env
+      .DB!.prepare(
+        `INSERT INTO watch_history (
         account_key, tmdb_id, media_type, post_slug, title, poster_url, backdrop_url,
         release_year, vote_average, release_type, resolution,
         season_number, episode_number, episode_title,
@@ -1761,7 +1771,7 @@ app.post('/api/user/history', async (c) => {
         duration_seconds = COALESCE(excluded.duration_seconds, watch_history.duration_seconds),
         watched_at = excluded.watched_at
       RETURNING *`
-    )
+      )
       .bind(
         accountKey,
         d.tmdb_id,
@@ -1808,9 +1818,10 @@ app.delete('/api/user/history/:mediaType/:tmdbId', async (c) => {
 
   const accountKey = getAccountKey(session);
   await runWithLibraryTables(c.env.DB, () =>
-    c.env.DB!.prepare(
-      'DELETE FROM watch_history WHERE account_key = ? AND media_type = ? AND tmdb_id = ?'
-    )
+    c.env
+      .DB!.prepare(
+        'DELETE FROM watch_history WHERE account_key = ? AND media_type = ? AND tmdb_id = ?'
+      )
       .bind(accountKey, rawType, tmdbId)
       .run()
   );
@@ -1860,26 +1871,31 @@ app.get('/api/admin/posts', async (c) => {
   }
 
   const page = Math.max(1, Number.parseInt(c.req.query('page') || '1', 10) || 1);
-  const limit = Math.min(50, Math.max(1, Number.parseInt(c.req.query('limit') || '25', 10) || 25));
+  const limit = Math.min(50, Math.max(1, Number.parseInt(c.req.query('limit') || '12', 10) || 12));
   const offset = (page - 1) * limit;
   const statusFilter = c.req.query('status');
+  const mediaTypeFilter = c.req.query('media_type');
   const search = c.req.query('q')?.trim();
 
   const conditions: string[] = [];
   const params: unknown[] = [];
 
+  if (mediaTypeFilter === 'movie' || mediaTypeFilter === 'tv') {
+    conditions.push('media_type = ?');
+    params.push(mediaTypeFilter);
+  }
   if (statusFilter === 'draft' || statusFilter === 'published') {
     conditions.push('status = ?');
     params.push(statusFilter);
   }
   if (search) {
-    conditions.push('title LIKE ?');
-    params.push(`%${search}%`);
+    conditions.push('(title LIKE ? OR CAST(tmdb_id AS TEXT) LIKE ?)');
+    params.push(`%${search}%`, `%${search}%`);
   }
 
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  const [listRes, countRes] = await Promise.all([
+  const [listRes, countRes, statsRes] = await Promise.all([
     c.env.DB.prepare(
       `SELECT ${POST_COLUMNS}
        FROM posts
@@ -1892,13 +1908,39 @@ app.get('/api/admin/posts', async (c) => {
     c.env.DB.prepare(`SELECT COUNT(*) AS total FROM posts ${whereClause}`)
       .bind(...params)
       .first<{ total: number }>(),
+    c.env.DB.prepare(
+      `SELECT
+         COUNT(*) AS total_all,
+         COALESCE(SUM(CASE WHEN media_type = 'movie' THEN 1 ELSE 0 END), 0) AS total_movies,
+         COALESCE(SUM(CASE WHEN media_type = 'tv' THEN 1 ELSE 0 END), 0) AS total_tv,
+         COALESCE(SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END), 0) AS total_published,
+         COALESCE(SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END), 0) AS total_draft
+       FROM posts`
+    ).first<{
+      total_all: number;
+      total_movies: number;
+      total_tv: number;
+      total_published: number;
+      total_draft: number;
+    }>(),
   ]);
+
+  const total = Number(countRes?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
 
   return c.json({
     items: listRes.results ?? [],
     page,
     limit,
-    total: Number(countRes?.total ?? 0),
+    total,
+    totalPages,
+    stats: {
+      totalAll: Number(statsRes?.total_all ?? 0),
+      totalMovies: Number(statsRes?.total_movies ?? 0),
+      totalTv: Number(statsRes?.total_tv ?? 0),
+      totalPublished: Number(statsRes?.total_published ?? 0),
+      totalDraft: Number(statsRes?.total_draft ?? 0),
+    },
   });
 });
 
@@ -2159,13 +2201,15 @@ app.put('/api/settings', async (c) => {
 
   try {
     const statements = updates.map((item) =>
-      c.env.DB!.prepare(
-        `INSERT INTO settings (key, value, updated_at)
+      c.env
+        .DB!.prepare(
+          `INSERT INTO settings (key, value, updated_at)
          VALUES (?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET
            value = excluded.value,
            updated_at = excluded.updated_at`
-      ).bind(item.key, item.value, nowIso)
+        )
+        .bind(item.key, item.value, nowIso)
     );
     await c.env.DB.batch(statements);
 
@@ -2317,7 +2361,9 @@ async function fetchTmdbWatchMeta(
       releaseDate,
       releaseYear,
       runtimeMinutes,
-      backdropUrl: data.backdrop_path ? `https://image.tmdb.org/t/p/w1280${data.backdrop_path}` : null,
+      backdropUrl: data.backdrop_path
+        ? `https://image.tmdb.org/t/p/w1280${data.backdrop_path}`
+        : null,
       posterUrl: data.poster_path ? `https://image.tmdb.org/t/p/original${data.poster_path}` : null,
     };
   } catch {
@@ -2468,7 +2514,9 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
   const episodeParam = c.req.query('ep')?.trim() || null;
 
   const [post, tmdbMeta, videoSourceWorkerUrl] = await Promise.all([
-    c.env.DB ? findPublishedWatchPost(c.env.DB, mediaType, tmdbId, postParam) : Promise.resolve(null),
+    c.env.DB
+      ? findPublishedWatchPost(c.env.DB, mediaType, tmdbId, postParam)
+      : Promise.resolve(null),
     fetchTmdbWatchMeta(c.env, mediaType, tmdbId),
     getResolvedVideoSourceWorkerUrl(c.env),
   ]);

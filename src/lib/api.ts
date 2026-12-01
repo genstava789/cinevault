@@ -367,18 +367,39 @@ export async function logoutAccount(): Promise<void> {
   }).catch(() => undefined);
 }
 
+export interface AdminPostsStats {
+  totalAll: number;
+  totalMovies: number;
+  totalTv: number;
+  totalPublished: number;
+  totalDraft: number;
+}
+
+export interface AdminPostsResponse {
+  items: PostRecord[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  stats?: AdminPostsStats;
+}
+
 export async function fetchAdminPosts(params?: {
   page?: number;
   limit?: number;
+  mediaType?: MediaType | 'all';
   status?: PostStatus | 'all';
   q?: string;
-}): Promise<{ items: PostRecord[]; total: number }> {
+}): Promise<AdminPostsResponse> {
   const url = new URL(
     buildUrl('/api/admin/posts'),
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
   );
   if (params?.page) url.searchParams.set('page', String(params.page));
   if (params?.limit) url.searchParams.set('limit', String(params.limit));
+  if (params?.mediaType && params.mediaType !== 'all') {
+    url.searchParams.set('media_type', params.mediaType);
+  }
   if (params?.status && params.status !== 'all') url.searchParams.set('status', params.status);
   if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
 
@@ -390,7 +411,25 @@ export async function fetchAdminPosts(params?: {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(err.error || 'Gagal memuat daftar postingan admin.');
   }
-  return (await res.json()) as { items: PostRecord[]; total: number };
+  const data = (await res.json()) as Partial<AdminPostsResponse>;
+  const items = Array.isArray(data.items) ? data.items : [];
+  const page = typeof data.page === 'number' && data.page > 0 ? data.page : (params?.page ?? 1);
+  const limit =
+    typeof data.limit === 'number' && data.limit > 0 ? data.limit : (params?.limit ?? 12);
+  const total = typeof data.total === 'number' ? data.total : items.length;
+  const totalPages =
+    typeof data.totalPages === 'number' && data.totalPages > 0
+      ? data.totalPages
+      : Math.max(1, Math.ceil(total / limit));
+
+  return {
+    items,
+    page,
+    limit,
+    total,
+    totalPages,
+    stats: data.stats,
+  };
 }
 
 export interface SavePostInput {
@@ -404,7 +443,7 @@ export interface SavePostInput {
   backdrop_url?: string | null;
   quality_label?: string | null;
   release_type?: ReleaseType;
-  resolution: VideoResolution;
+  resolution?: VideoResolution;
   series_status?: SeriesStatus | null;
   release_year?: string | null;
   original_language?: string | null;

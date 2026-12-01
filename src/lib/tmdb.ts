@@ -183,7 +183,8 @@ async function tmdbFetch<T>(
   if (cached) return cached;
 
   const hasLocalOverride =
-    typeof window !== 'undefined' && Boolean(window.localStorage.getItem(STORAGE_KEY_OVERRIDE)?.trim());
+    typeof window !== 'undefined' &&
+    Boolean(window.localStorage.getItem(STORAGE_KEY_OVERRIDE)?.trim());
 
   // 1. Prefer same-origin Worker edge proxy (/api/tmdb/*) to avoid /api/config waterfall & ISP blocks
   if (typeof window !== 'undefined' && !hasLocalOverride) {
@@ -598,12 +599,7 @@ export const CATALOG_GENRES: readonly GenreOption[] = [
   { id: 53, name: 'Thriller' },
 ];
 
-export type CatalogSortOption =
-  | 'newest'
-  | 'oldest'
-  | 'title_asc'
-  | 'rating_desc'
-  | 'release_desc';
+export type CatalogSortOption = 'newest' | 'oldest' | 'title_asc' | 'rating_desc' | 'release_desc';
 
 export async function fetchDiscoverByType(
   mediaType: MediaType,
@@ -766,6 +762,74 @@ export function parseTmdbSmartInput(raw: string): ParsedTmdbInput {
     return { kind: 'id', tmdbId: Number.parseInt(trimmed, 10) };
   }
   return { kind: 'query', query: trimmed };
+}
+
+function detailToCardItem(detail: MediaDetail): MediaCardItem {
+  return {
+    id: `tmdb-${detail.mediaType}-${detail.tmdbId}`,
+    tmdbId: detail.tmdbId,
+    mediaType: detail.mediaType,
+    title: detail.title,
+    posterUrl: detail.posterUrl,
+    backdropUrl: detail.backdropUrl,
+    rating: detail.voteAverage,
+    releaseYear: detail.releaseYear,
+    originalLanguage: detail.originalLanguage ?? null,
+    primaryGenre: detail.genres[0] ?? null,
+    releaseType: 'WEB-DL',
+    overview: detail.overview,
+  };
+}
+
+export async function autocompleteTmdbInput(raw: string): Promise<MediaCardItem[]> {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+
+  const parsed = parseTmdbSmartInput(trimmed);
+
+  if (parsed.kind === 'url') {
+    if (!Number.isInteger(parsed.tmdbId) || parsed.tmdbId <= 0) return [];
+    const res = await fetchMediaDetails(parsed.mediaType, parsed.tmdbId);
+    if (!res.isFallback) {
+      return [detailToCardItem(res.detail)];
+    }
+    const pool = [...FALLBACK_TRENDING, ...FALLBACK_TOP_RATED];
+    return pool.filter(
+      (item) => item.mediaType === parsed.mediaType && item.tmdbId === parsed.tmdbId
+    );
+  }
+
+  if (parsed.kind === 'id') {
+    if (!Number.isInteger(parsed.tmdbId) || parsed.tmdbId <= 0) return [];
+    const [movieRes, tvRes] = await Promise.all([
+      fetchMediaDetails('movie', parsed.tmdbId),
+      fetchMediaDetails('tv', parsed.tmdbId),
+    ]);
+    const matched: MediaCardItem[] = [];
+    if (!movieRes.isFallback) {
+      matched.push(detailToCardItem(movieRes.detail));
+    }
+    if (!tvRes.isFallback) {
+      matched.push(detailToCardItem(tvRes.detail));
+    }
+    if (matched.length > 0) {
+      return matched;
+    }
+    const seen = new Set<string>();
+    const fallbackMatches: MediaCardItem[] = [];
+    for (const item of [...FALLBACK_TRENDING, ...FALLBACK_TOP_RATED]) {
+      const key = `${item.mediaType}-${item.tmdbId}`;
+      if (item.tmdbId === parsed.tmdbId && !seen.has(key)) {
+        seen.add(key);
+        fallbackMatches.push(item);
+      }
+    }
+    return fallbackMatches;
+  }
+
+  if (parsed.query.length < 2) return [];
+  const res = await searchTmdb(parsed.query, 'multi');
+  return res.items.slice(0, 8);
 }
 
 export function mapTmdbSeriesStatus(status: string | null | undefined): SeriesStatus {

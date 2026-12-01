@@ -1,21 +1,35 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   CalendarClock,
+  CheckCircle2,
   Edit3,
   ExternalLink,
+  Film,
+  Flame,
   KeyRound,
+  Layers,
+  LayoutGrid,
+  LayoutList,
+  Loader2,
   Lock,
   LogOut,
   Plus,
   Search,
+  Settings2,
   ShieldAlert,
+  Sparkles,
+  Star,
   Trash2,
+  Tv,
+  X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { AuthForm, type AuthModalMode } from '@/components/AuthModal';
 import { PostFormDialog } from '@/components/cms/PostFormDialog';
+import { getReleaseTypeStyle } from '@/components/MovieCard';
+import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,6 +40,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { PaginationBar } from '@/components/ui/pagination';
 import {
   deleteAdminPost,
   fetchAdminPosts,
@@ -41,19 +56,39 @@ import {
   isTmdbConfigured,
   setTmdbCredentialOverride,
 } from '@/lib/tmdb';
-import { formatDisplayUsername, formatFullDateTime } from '@/lib/utils';
-import type { PostRecord, PostStatus } from '@/types/media';
+import { showToast } from '@/lib/uiPrompt';
+import { cn, formatDisplayUsername, formatFullDateTime } from '@/lib/utils';
+import type { MediaType, PostRecord, PostStatus } from '@/types/media';
+
+type AdminViewMode = 'list' | 'grid';
+type CategoryTab = 'all' | MediaType;
+
+const POSTS_PER_PAGE = 12;
+const VIEW_MODE_STORAGE_KEY = 'cv_admin_view_mode';
+
+function readInitialViewMode(): AdminViewMode {
+  if (typeof window === 'undefined') return 'list';
+  return window.localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'grid' ? 'grid' : 'list';
+}
 
 export function AdminPage() {
   const queryClient = useQueryClient();
 
   const [authMode, setAuthMode] = useState<AuthModalMode>('login');
 
+  // Content List Filters, View Mode & Pagination
+  const [categoryTab, setCategoryTab] = useState<CategoryTab>('all');
   const [statusFilter, setStatusFilter] = useState<PostStatus | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [viewMode, setViewMode] = useState<AdminViewMode>(readInitialViewMode);
+  const [page, setPage] = useState(1);
 
+  // Modals state
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<PostRecord | null>(null);
+  const [deletingPost, setDeletingPost] = useState<PostRecord | null>(null);
+  const [deletePending, setDeletePending] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tmdbKeyInput, setTmdbKeyInput] = useState(getTmdbCredential());
@@ -61,6 +96,25 @@ export function AdminPage() {
   const [savingTmdbKey, setSavingTmdbKey] = useState(false);
   const [tmdbKeyError, setTmdbKeyError] = useState<string | null>(null);
   const [nowIso] = useState(() => new Date().toISOString());
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const handleViewModeChange = (nextMode: AdminViewMode) => {
+    setViewMode(nextMode);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMode);
+      } catch {
+        // Ignore storage quota issues
+      }
+    }
+  };
 
   const authQuery = useQuery({
     queryKey: ['auth'],
@@ -89,21 +143,51 @@ export function AdminPage() {
   });
 
   const postsQuery = useQuery({
-    queryKey: ['admin-posts', statusFilter, searchQuery],
-    queryFn: () => fetchAdminPosts({ page: 1, limit: 40, status: statusFilter, q: searchQuery }),
+    queryKey: ['admin-posts', categoryTab, statusFilter, debouncedSearch, page],
+    queryFn: () =>
+      fetchAdminPosts({
+        page,
+        limit: POSTS_PER_PAGE,
+        mediaType: categoryTab,
+        status: statusFilter,
+        q: debouncedSearch,
+      }),
     enabled: isAdmin,
+    placeholderData: keepPreviousData,
   });
+
+  const posts = postsQuery.data?.items ?? [];
+  const totalItems = postsQuery.data?.total ?? 0;
+  const totalPages =
+    postsQuery.data?.totalPages ?? Math.max(1, Math.ceil(totalItems / POSTS_PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const stats = postsQuery.data?.stats;
 
   const handleLogout = async () => {
     await logoutAccount();
     await queryClient.invalidateQueries({ queryKey: ['auth'] });
   };
 
-  const handleDelete = async (post: PostRecord) => {
-    if (!window.confirm(`Hapus postingan "${post.title}" secara permanen?`)) return;
-    await deleteAdminPost(post.id);
-    await queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
-    await queryClient.invalidateQueries({ queryKey: ['public-posts'] });
+  const handleConfirmDelete = async () => {
+    if (!deletingPost || deletePending) return;
+    setDeletePending(true);
+    try {
+      await deleteAdminPost(deletingPost.id);
+      showToast(`"${deletingPost.title}" berhasil dihapus`, 'success');
+      setDeletingPost(null);
+      if (posts.length === 1 && page > 1) {
+        setPage((prev) => Math.max(1, prev - 1));
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-posts'] }),
+        queryClient.invalidateQueries({ queryKey: ['public-posts'] }),
+        queryClient.invalidateQueries({ queryKey: ['catalog-cms'] }),
+      ]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus postingan.', 'error');
+    } finally {
+      setDeletePending(false);
+    }
   };
 
   const openSettingsModal = () => {
@@ -124,6 +208,7 @@ export function AdminPage() {
       });
       setTmdbCredentialOverride(saved.tmdb_api_key);
       setSettingsOpen(false);
+      showToast('Pengaturan global CMS berhasil disimpan', 'success');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['app-config'] }),
         queryClient.invalidateQueries({ queryKey: ['app-config-detail'] }),
@@ -146,8 +231,9 @@ export function AdminPage() {
 
   if (authQuery.isLoading) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4 pt-24 md:pt-32">
-        <div className="rounded-2xl px-6 py-4 text-sm text-zinc-300 glass-panel">
+      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-24 md:pt-32">
+        <div className="inline-flex items-center gap-2.5 rounded-2xl px-6 py-4 text-sm text-zinc-300 glass-panel">
+          <Loader2 className="size-4 animate-spin text-primary" />
           Memeriksa sesi akun...
         </div>
       </main>
@@ -156,7 +242,7 @@ export function AdminPage() {
 
   if (!sessionUser) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12 md:pt-32">
+      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-24 md:pt-32 md:pb-12">
         <div className="w-full max-w-md rounded-3xl p-7 glass-panel">
           <div className="mb-6 flex items-center gap-3">
             <div className="flex size-11 items-center justify-center rounded-2xl bg-indigo-500/20 ring-1 ring-indigo-400/35">
@@ -188,7 +274,7 @@ export function AdminPage() {
 
   if (!isAdmin) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-12 md:pt-32">
+      <main className="flex flex-1 items-center justify-center px-4 pt-24 pb-24 md:pt-32 md:pb-12">
         <div className="w-full max-w-md rounded-3xl p-7 text-center glass-panel">
           <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-amber-500/15 ring-1 ring-amber-400/35">
             <ShieldAlert className="size-6 text-amber-300" />
@@ -218,25 +304,48 @@ export function AdminPage() {
     );
   }
 
-  const posts = postsQuery.data?.items ?? [];
   const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled);
   const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
+  const rangeStart = totalItems === 0 ? 0 : (safePage - 1) * POSTS_PER_PAGE + 1;
+  const rangeEnd = Math.min(safePage * POSTS_PER_PAGE, totalItems);
+
+  const categoryTabs: {
+    value: CategoryTab;
+    label: string;
+    icon: typeof Layers;
+    count?: number;
+  }[] = [
+    { value: 'all', label: 'Semua Konten', icon: Layers, count: stats?.totalAll },
+    { value: 'movie', label: 'Movie', icon: Film, count: stats?.totalMovies },
+    { value: 'tv', label: 'TV Series', icon: Tv, count: stats?.totalTv },
+  ];
+
+  const openCreateModal = () => {
+    setEditingPost(null);
+    setEditorOpen(true);
+  };
+
+  const openEditModal = (post: PostRecord) => {
+    setEditingPost(post);
+    setEditorOpen(true);
+  };
 
   return (
-    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
+    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-24 sm:px-6 md:px-10 md:pt-28 md:pb-16 lg:px-14">
+      {/* TMDB Unconfigured Banner */}
       {!tmdbConfigured ? (
-        <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border-amber-500/25 p-4 glass-panel sm:flex-row sm:items-center">
+        <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/8 p-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
             <div className="mt-0.5 rounded-xl bg-amber-500/15 p-2 text-amber-300">
               <KeyRound className="size-4" />
             </div>
             <div>
               <p className="text-sm font-medium text-white">
-                Mode Katalog Fallback Aktif (TMDB API Key belum diatur)
+                TMDB API Key Belum Diatur (Mode Fallback Aktif)
               </p>
-              <p className="text-xs text-zinc-400">
-                Atur TMDB API Key melalui tombol di samping untuk menyimpannya secara global di
-                database Cloudflare D1 agar aktif di semua perangkat dan browser pengunjung.
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Simpan TMDB API Key ke database Cloudflare D1 agar pencarian otomatis &amp; metadata
+                katalog aktif di semua perangkat.
               </p>
             </div>
           </div>
@@ -247,142 +356,529 @@ export function AdminPage() {
         </div>
       ) : null}
 
-      {/* Header */}
-      <div className="mb-8 flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-        <div>
+      {/* Studio Header */}
+      <header className="mb-6 flex flex-col justify-between gap-4 border-b border-line pb-6 lg:flex-row lg:items-end">
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-medium tracking-[-0.035em] text-white sm:text-3xl">
-              CMS Studio
-            </h1>
+            <span className="eyebrow">Dashboard Admin</span>
             <Badge variant="emerald">D1 Serverless</Badge>
             <Badge variant={s3Enabled ? 'accent' : 'muted'}>
-              {s3Enabled ? 'S3 Upload Aktif' : 'Free-Tier URL Mode'}
+              {s3Enabled ? 'S3 Upload Aktif' : 'URL CDN Mode'}
             </Badge>
           </div>
-          <p className="mt-1 text-sm text-zinc-400">
-            Kelola postingan film/serial dengan TMDB Auto-Fill, jadwal publikasi, dan Markdown
-            opsional.
-          </p>
+          <div>
+            <h1 className="text-2xl font-medium tracking-[-0.04em] text-white sm:text-3xl">
+              CMS Studio
+            </h1>
+            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+              Kelola katalog film &amp; serial TV dengan integrasi metadata TMDB, multi-server, dan
+              jadwal rilis.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="glass" size="sm" onClick={openSettingsModal}>
-            <KeyRound className="size-4 text-amber-300" />
-            {tmdbConfigured ? 'TMDB Key' : 'Set TMDB Key'}
+            <Settings2 className="size-3.5 text-indigo-300" />
+            Pengaturan
           </Button>
-          <Button
-            type="button"
-            onClick={() => {
-              setEditingPost(null);
-              setEditorOpen(true);
-            }}
-          >
+          <Button type="button" variant="outline" size="sm" onClick={() => void handleLogout()}>
+            <LogOut className="size-3.5" />
+            Keluar
+          </Button>
+          <Button type="button" size="sm" onClick={openCreateModal} className="h-9 px-4">
             <Plus className="size-4" />
             Tambah Konten
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={handleLogout}>
-            <LogOut className="size-4" />
-            Keluar
-          </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Filters */}
-      <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div className="inline-flex w-fit items-center gap-1 rounded-full p-1 glass-pill">
-          {(['all', 'published', 'draft'] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setStatusFilter(s)}
-              className={`cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium capitalize transition-colors ${
-                statusFilter === s ? 'bg-white/16 text-white' : 'text-zinc-400 hover:text-white'
-              }`}
+      {/* Quick Summary Metrics */}
+      {stats ? (
+        <section
+          aria-label="Ringkasan katalog"
+          className="mb-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3"
+        >
+          <div className="rounded-2xl border border-line bg-card px-4 py-3">
+            <p className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+              Total Konten
+            </p>
+            <p className="mt-1 font-mono text-xl font-semibold text-white">{stats.totalAll}</p>
+          </div>
+          <div className="rounded-2xl border border-line bg-card px-4 py-3">
+            <p className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+              Movie / Film
+            </p>
+            <p className="mt-1 font-mono text-xl font-semibold text-indigo-300">
+              {stats.totalMovies}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-line bg-card px-4 py-3">
+            <p className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+              TV Series
+            </p>
+            <p className="mt-1 font-mono text-xl font-semibold text-sky-300">{stats.totalTv}</p>
+          </div>
+          <div className="rounded-2xl border border-line bg-card px-4 py-3">
+            <p className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+              Published / Draft
+            </p>
+            <p className="mt-1 font-mono text-xl font-semibold text-emerald-300">
+              {stats.totalPublished}
+              <span className="mx-1 text-sm text-zinc-600">/</span>
+              <span className="text-sm text-amber-300">{stats.totalDraft}</span>
+            </p>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Category Tabs (All / Movie / TV) + Filters + Search + List/Grid Switcher */}
+      <section className="mb-5 space-y-3">
+        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+          {/* Category Tabs: Semua, Movie, TV Series */}
+          <div
+            role="tablist"
+            aria-label="Kategori konten"
+            className="scrollbar-none inline-flex w-full items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-card p-1 sm:w-fit"
+          >
+            {categoryTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = categoryTab === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setCategoryTab(tab.value);
+                    setPage(1);
+                  }}
+                  className={cn(
+                    'inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-all sm:flex-initial',
+                    active
+                      ? 'bg-primary-strong text-white shadow-sm shadow-primary/25'
+                      : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+                  )}
+                >
+                  <Icon className="size-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' ? (
+                    <span
+                      className={cn(
+                        'rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
+                        active ? 'bg-black/30 text-white' : 'bg-elevated text-zinc-400'
+                      )}
+                    >
+                      {tab.count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right Controls: Status Filter + Search Input + List/Grid Mode Toggle */}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            {/* Status Filter */}
+            <div
+              role="group"
+              aria-label="Filter status publikasi"
+              className="inline-flex w-fit items-center gap-0.5 rounded-xl border border-line bg-card p-1"
             >
-              {s === 'all' ? 'Semua' : s}
-            </button>
-          ))}
+              {(
+                [
+                  { value: 'all', label: 'Semua' },
+                  { value: 'published', label: 'Published' },
+                  { value: 'draft', label: 'Draft' },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.value}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(s.value);
+                    setPage(1);
+                  }}
+                  className={cn(
+                    'cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+                    statusFilter === s.value
+                      ? 'bg-white/14 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  )}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {/* Search Input */}
+              <div className="relative flex-1 sm:w-64">
+                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari judul atau TMDB ID..."
+                  className="h-9 pr-8 pl-9 text-xs sm:text-sm"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Bersihkan filter pencarian"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-zinc-400 hover:text-white"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : null}
+              </div>
+
+              {/* List / Grid View Mode Switcher */}
+              <div
+                role="group"
+                aria-label="Mode tampilan daftar konten"
+                className="inline-flex h-9 shrink-0 items-center rounded-xl border border-line bg-card p-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleViewModeChange('list')}
+                  aria-label="Mode List"
+                  aria-pressed={viewMode === 'list'}
+                  className={cn(
+                    'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors',
+                    viewMode === 'list'
+                      ? 'bg-primary-strong text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  )}
+                >
+                  <LayoutList className="size-3.5" />
+                  <span className="hidden sm:inline">List</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleViewModeChange('grid')}
+                  aria-label="Mode Grid"
+                  aria-pressed={viewMode === 'grid'}
+                  className={cn(
+                    'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors',
+                    viewMode === 'grid'
+                      ? 'bg-primary-strong text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  )}
+                >
+                  <LayoutGrid className="size-3.5" />
+                  <span className="hidden sm:inline">Grid</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
-          <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter judul..."
-            className="pl-9"
-          />
-        </div>
-      </div>
+        {/* Active Filter & Result Counter Bar */}
+        {!postsQuery.isLoading && totalItems > 0 ? (
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              Menampilkan <strong className="font-mono text-zinc-200">{rangeStart}</strong>–
+              <strong className="font-mono text-zinc-200">{rangeEnd}</strong> dari{' '}
+              <strong className="font-mono text-zinc-200">{totalItems}</strong> konten
+            </span>
+            {postsQuery.isFetching ? (
+              <span className="inline-flex items-center gap-1.5 text-indigo-300">
+                <Loader2 className="size-3.5 animate-spin" />
+                Memperbarui...
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
 
-      {/* Posts Table / List */}
+      {/* Content List / Grid */}
       {postsQuery.isLoading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="h-20 animate-pulse rounded-2xl bg-white/6" />
-          ))}
-        </div>
+        viewMode === 'grid' ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-6">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="overflow-hidden rounded-2xl border border-line bg-card">
+                <div className="aspect-[2/3] w-full skeleton-block" />
+                <div className="space-y-2 p-3">
+                  <div className="h-3.5 w-3/4 skeleton-block rounded" />
+                  <div className="h-3 w-1/2 skeleton-block rounded" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="h-22 skeleton-block rounded-2xl border border-line" />
+            ))}
+          </div>
+        )
       ) : posts.length === 0 ? (
-        <div className="rounded-2xl p-12 text-center glass-panel">
-          <p className="text-base font-medium text-white">Belum ada postingan di database D1</p>
-          <p className="mt-1 text-sm text-zinc-400">
-            Klik &ldquo;Tambah Konten&rdquo; untuk menarik metadata film/serial dari TMDB dan
-            menambahkan tautan video.
+        <div className="rounded-2xl border border-line bg-card p-10 text-center sm:p-14">
+          <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-elevated text-indigo-400">
+            {categoryTab === 'tv' ? (
+              <Tv className="size-5" />
+            ) : categoryTab === 'movie' ? (
+              <Film className="size-5" />
+            ) : (
+              <Layers className="size-5" />
+            )}
+          </div>
+          <p className="text-base font-medium text-white">
+            {debouncedSearch || statusFilter !== 'all' || categoryTab !== 'all'
+              ? 'Tidak ada konten yang cocok dengan filter saat ini'
+              : 'Belum ada konten di katalog D1'}
           </p>
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-zinc-400 sm:text-sm">
+            {debouncedSearch || statusFilter !== 'all' || categoryTab !== 'all'
+              ? 'Coba ubah tab kategori, status publikasi, atau kata kunci pencarian.'
+              : 'Klik "Tambah Konten" untuk menarik metadata film atau serial TV dari TMDB secara otomatis.'}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {debouncedSearch || statusFilter !== 'all' || categoryTab !== 'all' ? (
+              <Button
+                type="button"
+                variant="glass"
+                size="sm"
+                onClick={() => {
+                  setCategoryTab('all');
+                  setStatusFilter('all');
+                  setSearchQuery('');
+                  setDebouncedSearch('');
+                  setPage(1);
+                }}
+              >
+                Reset Filter
+              </Button>
+            ) : null}
+            <Button type="button" size="sm" onClick={openCreateModal}>
+              <Plus className="size-4" />
+              Tambah Konten
+            </Button>
+          </div>
         </div>
-      ) : (
-        <div className="space-y-3">
+      ) : viewMode === 'grid' ? (
+        /* ───────── GRID VIEW MODE ───────── */
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-6">
           {posts.map((post) => {
             const isScheduled = post.status === 'published' && post.published_at > nowIso;
+            const watchUrl = `/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`;
+            const releaseType = post.release_type || 'WEB-DL';
+
             return (
-              <div
+              <article
                 key={post.id}
-                className="flex flex-col justify-between gap-4 rounded-2xl p-4 glass-panel sm:flex-row sm:items-center"
+                className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-card transition-colors hover:border-white/20"
               >
-                <div className="flex items-center gap-3.5">
-                  <img
+                <div className="relative aspect-[2/3] w-full overflow-hidden bg-elevated">
+                  <PosterImage
                     src={post.thumbnail_url}
                     alt={post.title}
-                    className="h-18 w-12 shrink-0 rounded-xl border border-line object-cover"
+                    className="transition-transform duration-300 group-hover:scale-105"
                   />
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="truncate text-base font-semibold text-white">{post.title}</h3>
-                      <Badge variant="muted" className="uppercase">
-                        {post.media_type}
+
+                  {/* Top-Left: Status */}
+                  <div className="absolute top-2 left-2 z-10">
+                    {post.status === 'draft' ? (
+                      <Badge variant="amber">Draft</Badge>
+                    ) : isScheduled ? (
+                      <Badge variant="sky">
+                        <CalendarClock className="size-2.5" />
+                        Jadwal
                       </Badge>
-                      {post.is_featured ? <Badge variant="amber">Featured</Badge> : null}
-                      {post.is_trending ? <Badge variant="violet">Trending</Badge> : null}
-                      {post.quality_label ? (
-                        <Badge variant="accent">{post.quality_label}</Badge>
+                    ) : (
+                      <Badge variant="emerald">Live</Badge>
+                    )}
+                  </div>
+
+                  {/* Top-Right: Media Type */}
+                  <div className="absolute top-2 right-2 z-10">
+                    <Badge variant="glass">{post.media_type === 'tv' ? 'TV' : 'Movie'}</Badge>
+                  </div>
+
+                  {/* Bottom Gradient + Highlights */}
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-1 bg-linear-to-t from-black/90 via-black/40 to-transparent p-2 pt-8">
+                    <div className="flex items-center gap-1">
+                      {post.is_featured ? (
+                        <span
+                          title="Featured Hero"
+                          className="flex size-5 items-center justify-center rounded bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/40"
+                        >
+                          <Sparkles className="size-3" />
+                        </span>
                       ) : null}
+                      {post.is_trending ? (
+                        <span
+                          title="Trending"
+                          className="flex size-5 items-center justify-center rounded bg-primary/30 text-indigo-200 ring-1 ring-primary/50"
+                        >
+                          <Flame className="size-3" />
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {typeof post.vote_average === 'number' && post.vote_average > 0 ? (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
+                        <Star className="size-2.5 fill-amber-400 text-amber-400" />
+                        {post.vote_average.toFixed(1)}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="flex flex-1 flex-col justify-between gap-2.5 p-3">
+                  <div className="space-y-1.5">
+                    <h3
+                      className="line-clamp-2 text-xs leading-snug font-semibold text-white sm:text-sm"
+                      title={post.title}
+                    >
+                      {post.title}
+                    </h3>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                      {post.release_year ? (
+                        <span className="font-mono">{post.release_year}</span>
+                      ) : null}
+                      <span
+                        className={cn(
+                          'rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium',
+                          getReleaseTypeStyle(releaseType)
+                        )}
+                      >
+                        {releaseType}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 border-t border-line pt-2.5">
+                    <Link
+                      to={watchUrl}
+                      title="Lihat di halaman tonton"
+                      aria-label={`Lihat ${post.title}`}
+                      className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-elevated text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                    >
+                      <ExternalLink className="size-3.5" />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(post)}
+                      className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/6 px-2 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-white/12"
+                    >
+                      <Edit3 className="size-3" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingPost(post)}
+                      aria-label={`Hapus ${post.title}`}
+                      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-rose-500/25 bg-rose-500/12 text-rose-300 transition-colors hover:bg-rose-500/25"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        /* ───────── LIST VIEW MODE ───────── */
+        <div className="space-y-2.5">
+          {posts.map((post) => {
+            const isScheduled = post.status === 'published' && post.published_at > nowIso;
+            const watchUrl = `/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`;
+            const releaseType = post.release_type || 'WEB-DL';
+
+            return (
+              <article
+                key={post.id}
+                className="flex flex-col justify-between gap-3.5 rounded-2xl border border-line bg-card p-3.5 transition-colors hover:border-white/20 sm:flex-row sm:items-center sm:p-4"
+              >
+                <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
+                  <div className="aspect-[2/3] w-12 shrink-0 overflow-hidden rounded-xl border border-line bg-elevated sm:w-13">
+                    <PosterImage src={post.thumbnail_url} alt={post.title} compact />
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <h3 className="truncate text-sm font-semibold text-white sm:text-base">
+                        {post.title}
+                      </h3>
+                      {post.release_year ? (
+                        <span className="font-mono text-xs text-zinc-400">
+                          ({post.release_year})
+                        </span>
+                      ) : null}
+                      {typeof post.vote_average === 'number' && post.vote_average > 0 ? (
+                        <span className="inline-flex items-center gap-0.5 font-mono text-xs text-amber-300">
+                          <Star className="size-3 fill-amber-400 text-amber-400" />
+                          {post.vote_average.toFixed(1)}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="muted">
+                        {post.media_type === 'tv' ? (
+                          <>
+                            <Tv className="size-2.5" /> TV
+                          </>
+                        ) : (
+                          <>
+                            <Film className="size-2.5" /> Movie
+                          </>
+                        )}
+                      </Badge>
+
+                      <span
+                        className={cn(
+                          'inline-flex items-center rounded-[4px] border px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wider uppercase',
+                          getReleaseTypeStyle(releaseType)
+                        )}
+                      >
+                        {releaseType}
+                      </span>
+
+                      {post.media_type === 'tv' && post.series_status ? (
+                        <Badge variant="sky">{post.series_status}</Badge>
+                      ) : null}
+
                       {post.status === 'draft' ? (
                         <Badge variant="amber">Draft</Badge>
                       ) : isScheduled ? (
-                        <Badge variant="accent">
-                          <CalendarClock className="size-3" />
+                        <Badge variant="sky">
+                          <CalendarClock className="size-2.5" />
                           Terjadwal
                         </Badge>
                       ) : (
-                        <Badge variant="emerald">Published</Badge>
+                        <Badge variant="emerald">
+                          <CheckCircle2 className="size-2.5" />
+                          Published
+                        </Badge>
                       )}
+
+                      {post.is_featured ? <Badge variant="amber">Featured</Badge> : null}
+                      {post.is_trending ? <Badge variant="violet">Trending</Badge> : null}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-400">
-                      <span>TMDB #{post.tmdb_id}</span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400">
+                      <span className="font-mono">TMDB #{post.tmdb_id}</span>
+                      <span>•</span>
                       <span>Publish: {formatFullDateTime(post.published_at)}</span>
-                      <span>
-                        Artikel Markdown: {post.markdown_content ? 'Ada Kustom' : 'Default TMDB'}
-                      </span>
+                      {post.markdown_content ? (
+                        <>
+                          <span>•</span>
+                          <span className="text-indigo-300">Markdown Kustom</span>
+                        </>
+                      ) : null}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line pt-2.5 sm:border-0 sm:pt-0">
                   <Button asChild variant="ghost" size="sm">
-                    <Link
-                      to={`/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`}
-                    >
+                    <Link to={watchUrl}>
                       <ExternalLink className="size-3.5" />
                       Lihat
                     </Link>
@@ -391,10 +887,7 @@ export function AdminPage() {
                     type="button"
                     variant="glass"
                     size="sm"
-                    onClick={() => {
-                      setEditingPost(post);
-                      setEditorOpen(true);
-                    }}
+                    onClick={() => openEditModal(post)}
                   >
                     <Edit3 className="size-3.5" />
                     Edit
@@ -403,17 +896,28 @@ export function AdminPage() {
                     type="button"
                     variant="destructive"
                     size="icon"
-                    onClick={() => void handleDelete(post)}
+                    className="size-8"
+                    onClick={() => setDeletingPost(post)}
                     aria-label={`Hapus ${post.title}`}
                   >
-                    <Trash2 className="size-4" />
+                    <Trash2 className="size-3.5" />
                   </Button>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
       )}
+
+      {/* Pagination Controls */}
+      {totalPages > 1 ? (
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          ariaLabel="Navigasi halaman daftar konten CMS"
+        />
+      ) : null}
 
       {/* Post Editor Modal */}
       <PostFormDialog
@@ -424,8 +928,69 @@ export function AdminPage() {
         onSaved={() => {
           void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
           void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
+          void queryClient.invalidateQueries({ queryKey: ['catalog-cms'] });
         }}
       />
+
+      {/* Delete Confirmation Modal */}
+      <Dialog
+        open={Boolean(deletingPost)}
+        onOpenChange={(open) => {
+          if (!open && !deletePending) setDeletingPost(null);
+        }}
+      >
+        <DialogContent className="max-w-sm">
+          {deletingPost ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Hapus Konten Katalog?</DialogTitle>
+                <DialogDescription>
+                  Tindakan ini akan menghapus konten dan seluruh tautan episodenya secara permanen
+                  dari database D1.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="flex items-center gap-3 rounded-xl border border-line bg-elevated p-3">
+                <div className="aspect-[2/3] w-11 shrink-0 overflow-hidden rounded-lg bg-card">
+                  <PosterImage src={deletingPost.thumbnail_url} alt={deletingPost.title} compact />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-white">{deletingPost.title}</p>
+                  <p className="mt-0.5 font-mono text-xs text-zinc-400">
+                    {deletingPost.media_type.toUpperCase()} • TMDB #{deletingPost.tmdb_id}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={deletePending}
+                  onClick={() => setDeletingPost(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={deletePending}
+                  onClick={() => void handleConfirmDelete()}
+                >
+                  {deletePending ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="size-3.5" />
+                  )}
+                  {deletePending ? 'Menghapus...' : 'Ya, Hapus'}
+                </Button>
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       {/* Global D1 Settings Modal */}
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>

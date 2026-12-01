@@ -225,12 +225,16 @@ export function validatePostPayload(
   }
   const releaseType = rawRelease as ReleaseType;
 
-  // Strict Required Video Resolution validation (480p, 720p, 1080p, 2160p)
-  const rawResolution = typeof body.resolution === 'string' ? body.resolution.trim() : '';
+  // Optional Video Resolution validation (default 1080p if omitted, reject invalid strings)
+  const hasExplicitResolution =
+    body.resolution !== undefined &&
+    body.resolution !== null &&
+    String(body.resolution).trim() !== '';
+  const rawResolution = hasExplicitResolution ? String(body.resolution).trim() : '1080p';
   if (!ALLOWED_RESOLUTIONS.includes(rawResolution as VideoResolution)) {
     return {
       ok: false,
-      error: `Resolusi video wajib dipilih (${ALLOWED_RESOLUTIONS.join(', ')}).`,
+      error: `Resolusi video tidak valid (${ALLOWED_RESOLUTIONS.join(', ')}).`,
     };
   }
   const resolution = rawResolution as VideoResolution;
@@ -258,7 +262,7 @@ export function validatePostPayload(
   const slug = slugify(rawSlug);
 
   const backdropUrl = isSafeHttpUrl(body.backdrop_url) ? body.backdrop_url.trim() : null;
-  const qualityLabel = `${releaseType} ${resolution}`;
+  const qualityLabel = hasExplicitResolution ? `${releaseType} ${resolution}` : releaseType;
   const releaseYear =
     typeof body.release_year === 'string' && /^\d{4}$/.test(body.release_year.trim())
       ? body.release_year.trim()

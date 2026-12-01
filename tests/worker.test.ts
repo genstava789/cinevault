@@ -50,7 +50,21 @@ describe('CMS Input Validation & Strict Enums', () => {
     }
   });
 
-  it('rejects invalid release_type or missing/invalid resolution', () => {
+  it('defaults omitted resolution cleanly while rejecting invalid resolution or release_type', () => {
+    const omittedRes = validatePostPayload({
+      tmdb_id: 157336,
+      media_type: 'movie',
+      title: 'Interstellar',
+      video_url: 'https://cdn.example.com/movie.mp4',
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      release_type: 'BluRay',
+    });
+    expect(omittedRes.ok).toBe(true);
+    if (omittedRes.ok) {
+      expect(omittedRes.data.resolution).toBe('1080p');
+      expect(omittedRes.data.quality_label).toBe('BluRay');
+    }
+
     const badRes = validatePostPayload({
       tmdb_id: 157336,
       media_type: 'movie',
@@ -1808,5 +1822,111 @@ describe('Performance & Resilience Guards (/api/tmdb, /api/home, getFallbackDeta
     expect(unknown.runtimeMinutes).toBeNull();
     expect(unknown.trailerUrl).toBeNull();
     expect(unknown.recommendations.length).toBeGreaterThan(0);
+  });
+
+  it('supports media_type tabs, pagination, search by tmdb_id, and stats on GET /api/admin/posts', async () => {
+    const samplePosts = [
+      { id: 1, tmdb_id: 157336, media_type: 'movie', title: 'Interstellar', status: 'published' },
+      { id: 2, tmdb_id: 1034541, media_type: 'movie', title: 'Terrifier 3', status: 'published' },
+      { id: 3, tmdb_id: 94605, media_type: 'tv', title: 'Arcane', status: 'draft' },
+    ];
+
+    const mockPostsDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async all<T>() {
+            let filtered = [...samplePosts];
+            let argIdx = 0;
+            if (sql.includes('media_type = ?')) {
+              const mt = bound[argIdx++];
+              filtered = filtered.filter((p) => p.media_type === mt);
+            }
+            if (sql.includes('status = ?')) {
+              const st = bound[argIdx++];
+              filtered = filtered.filter((p) => p.status === st);
+            }
+            if (sql.includes('title LIKE ?')) {
+              const q = String(bound[argIdx]).replace(/%/g, '').toLowerCase();
+              argIdx += 2;
+              filtered = filtered.filter(
+                (p) => p.title.toLowerCase().includes(q) || String(p.tmdb_id).includes(q)
+              );
+            }
+            const limit = Number(bound[argIdx++]);
+            const offset = Number(bound[argIdx++]);
+            return { results: filtered.slice(offset, offset + limit) as T[] };
+          },
+          async first<T>() {
+            if (sql.includes('total_movies')) {
+              return {
+                total_all: samplePosts.length,
+                total_movies: samplePosts.filter((p) => p.media_type === 'movie').length,
+                total_tv: samplePosts.filter((p) => p.media_type === 'tv').length,
+                total_published: samplePosts.filter((p) => p.status === 'published').length,
+                total_draft: samplePosts.filter((p) => p.status === 'draft').length,
+              } as T;
+            }
+            let filtered = [...samplePosts];
+            let argIdx = 0;
+            if (sql.includes('media_type = ?')) {
+              const mt = bound[argIdx++];
+              filtered = filtered.filter((p) => p.media_type === mt);
+            }
+            if (sql.includes('status = ?')) {
+              const st = bound[argIdx++];
+              filtered = filtered.filter((p) => p.status === st);
+            }
+            if (sql.includes('title LIKE ?')) {
+              const q = String(bound[argIdx]).replace(/%/g, '').toLowerCase();
+              filtered = filtered.filter(
+                (p) => p.title.toLowerCase().includes(q) || String(p.tmdb_id).includes(q)
+              );
+            }
+            return { total: filtered.length } as T;
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const { token } = await signJwt('admin', baseEnv.JWT_SECRET!, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+
+    const tvRes = await app.request(
+      '/api/admin/posts?media_type=tv&page=1&limit=2',
+      { headers: { Authorization: `Bearer ${token}` } },
+      { ...baseEnv, DB: mockPostsDb }
+    );
+    expect(tvRes.status).toBe(200);
+    const tvJson = (await tvRes.json()) as {
+      items: { title: string }[];
+      total: number;
+      totalPages: number;
+      stats: { totalAll: number; totalMovies: number; totalTv: number };
+    };
+    expect(tvJson.items.map((i) => i.title)).toEqual(['Arcane']);
+    expect(tvJson.total).toBe(1);
+    expect(tvJson.totalPages).toBe(1);
+    expect(tvJson.stats).toMatchObject({ totalAll: 3, totalMovies: 2, totalTv: 1 });
+
+    const moviePageRes = await app.request(
+      '/api/admin/posts?media_type=movie&page=1&limit=1',
+      { headers: { Authorization: `Bearer ${token}` } },
+      { ...baseEnv, DB: mockPostsDb }
+    );
+    const moviePageJson = (await moviePageRes.json()) as {
+      items: { title: string }[];
+      total: number;
+      totalPages: number;
+    };
+    expect(moviePageJson.items.length).toBe(1);
+    expect(moviePageJson.total).toBe(2);
+    expect(moviePageJson.totalPages).toBe(2);
   });
 });
