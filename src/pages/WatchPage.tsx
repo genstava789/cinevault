@@ -5,6 +5,8 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Clock,
   Film,
   LayoutGrid,
@@ -16,7 +18,17 @@ import {
   Tv,
   Users,
 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { WatchDetailSkeleton } from '@/components/DetailSkeleton';
 import { MediaCarousel } from '@/components/MediaCarousel';
@@ -38,6 +50,16 @@ import {
   saveBookmark,
   saveWatchHistory,
 } from '@/lib/api';
+import {
+  clampEpisodePage,
+  computeEpisodeScrollAdjustment,
+  EPISODES_PER_PAGE,
+  findPageForEpisode,
+  getEpisodePageCount,
+  getEpisodePageRangeLabel,
+  getPagedEpisodes,
+  getVisibleEpisodePages,
+} from '@/lib/episodePagination';
 import { fetchHeroSlideAssets, fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
 import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import { cn, formatFullDateTime } from '@/lib/utils';
@@ -56,8 +78,6 @@ interface DisplayEpisode {
   stillUrl: string | null;
   runtimeMinutes: number | null;
 }
-
-const EPISODES_PER_PAGE = 10;
 
 function formatIsoDuration(minutes: number | null | undefined): string {
   if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) {
@@ -123,29 +143,63 @@ function buildVideoSourceContentUrl(
   return url.toString();
 }
 
+function EpisodeStepButton({
+  disabled,
+  onClick,
+  ariaLabel,
+  children,
+}: {
+  disabled: boolean;
+  onClick: () => void;
+  ariaLabel: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      aria-label={ariaLabel}
+      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      {children}
+    </button>
+  );
+}
+
 export function WatchPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const queryClient = useQueryClient();
   const { mediaType: rawType, tmdbId: rawId } = useParams<{
     mediaType: string;
     tmdbId: string;
   }>();
+  const mediaType: MediaType = rawType === 'tv' ? 'tv' : 'movie';
+  const tmdbId = Number.parseInt(rawId || '0', 10);
+
+  return <WatchPageInner key={`${mediaType}:${tmdbId}`} mediaType={mediaType} tmdbId={tmdbId} />;
+}
+
+function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: number }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const postSlug = searchParams.get('post');
   const seasonParam = Number.parseInt(searchParams.get('season') || '', 10);
   const epParam = Number.parseInt(searchParams.get('ep') || '', 10);
   const timeParam = Number.parseInt(searchParams.get('t') || '', 10);
 
-  const mediaType: MediaType = rawType === 'tv' ? 'tv' : 'movie';
-  const tmdbId = Number.parseInt(rawId || '0', 10);
-
   const [selectedServerIndex, setSelectedServerIndex] = useState<number>(0);
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [activeEpisodeKey, setActiveEpisodeKey] = useState<string | null>(null);
   const [episodeViewMode, setEpisodeViewMode] = useState<'list' | 'grid'>('list');
-  const [episodePage, setEpisodePage] = useState<number>(1);
+  const [episodePageState, setEpisodePageState] = useState<{
+    season: number;
+    page: number;
+  } | null>(null);
   const [bookmarkPending, setBookmarkPending] = useState(false);
+
+  const episodeSectionRef = useRef<HTMLElement | null>(null);
+  const pendingEpisodeScrollRef = useRef(false);
 
   const authQuery = useQuery({
     queryKey: ['auth'],
@@ -285,13 +339,6 @@ export function WatchPage() {
     }));
   }, [mediaType, cmsPost?.episodes, currentSeason, seasonEpisodesQuery.data]);
 
-  const totalEpisodePages = Math.max(1, Math.ceil(displayEpisodes.length / EPISODES_PER_PAGE));
-  const safeEpisodePage = Math.min(episodePage, totalEpisodePages);
-  const pagedEpisodes = useMemo(() => {
-    const start = (safeEpisodePage - 1) * EPISODES_PER_PAGE;
-    return displayEpisodes.slice(start, start + EPISODES_PER_PAGE);
-  }, [displayEpisodes, safeEpisodePage]);
-
   const activeEpisode = useMemo(() => {
     if (displayEpisodes.length === 0) return null;
     if (activeEpisodeKey) {
@@ -316,6 +363,55 @@ export function WatchPage() {
     }
     return displayEpisodes.find((ep) => Boolean(ep.videoUrl)) ?? displayEpisodes[0];
   }, [displayEpisodes, activeEpisodeKey, seasonParam, epParam, savedHistoryItem]);
+
+  const totalEpisodePages = getEpisodePageCount(displayEpisodes.length, EPISODES_PER_PAGE);
+  const defaultEpisodePage = activeEpisode
+    ? findPageForEpisode(
+        displayEpisodes,
+        activeEpisode.seasonNumber,
+        activeEpisode.episodeNumber,
+        EPISODES_PER_PAGE
+      )
+    : 1;
+  const rawEpisodePage =
+    episodePageState?.season === currentSeason ? episodePageState.page : defaultEpisodePage;
+  const safeEpisodePage = clampEpisodePage(rawEpisodePage, totalEpisodePages);
+  const pagedEpisodes = useMemo(
+    () => getPagedEpisodes(displayEpisodes, safeEpisodePage, EPISODES_PER_PAGE),
+    [displayEpisodes, safeEpisodePage]
+  );
+  const visibleEpisodePages = useMemo(
+    () => getVisibleEpisodePages(safeEpisodePage, totalEpisodePages, 5),
+    [safeEpisodePage, totalEpisodePages]
+  );
+  const activePageRangeLabel = useMemo(
+    () => getEpisodePageRangeLabel(displayEpisodes, safeEpisodePage, EPISODES_PER_PAGE),
+    [displayEpisodes, safeEpisodePage]
+  );
+
+  const handleEpisodePageChange = (nextPage: number) => {
+    const clamped = clampEpisodePage(nextPage, totalEpisodePages);
+    if (clamped === safeEpisodePage) return;
+    pendingEpisodeScrollRef.current = true;
+    setEpisodePageState({ season: currentSeason, page: clamped });
+  };
+
+  useLayoutEffect(() => {
+    if (!pendingEpisodeScrollRef.current) return;
+    pendingEpisodeScrollRef.current = false;
+
+    const sectionEl = episodeSectionRef.current;
+    if (!sectionEl) return;
+
+    const targetScrollY = computeEpisodeScrollAdjustment(
+      sectionEl.getBoundingClientRect().top,
+      window.scrollY,
+      window.innerWidth
+    );
+    if (targetScrollY !== null) {
+      window.scrollTo({ top: targetScrollY, left: window.scrollX, behavior: 'instant' });
+    }
+  }, [safeEpisodePage, currentSeason]);
 
   // Wait for both CMS post and TMDB detail so the watch page always renders complete metadata,
   // synopsis, cast, and recommendations in one shot without partial blank UI.
@@ -614,7 +710,7 @@ export function WatchPage() {
   }
 
   return (
-    <main className="relative flex-1 pb-12">
+    <main className="relative flex-1 pb-12" style={{ overflowAnchor: 'none' }}>
       {/* Ambient Backdrop */}
       {displayBackdrop ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 h-[460px] overflow-hidden opacity-30">
@@ -714,12 +810,21 @@ export function WatchPage() {
 
         {/* Netflix-style Season & Episode Selector with List/Grid Toggle & 10-item Pagination */}
         {mediaType === 'tv' && availableSeasons.length > 0 ? (
-          <section className="mb-8 rounded-2xl border border-line bg-card p-4 sm:p-5">
+          <section
+            ref={episodeSectionRef}
+            style={{ overflowAnchor: 'none' }}
+            className="mb-8 rounded-2xl border border-line bg-card p-4 sm:p-5"
+          >
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
               <div className="flex items-center gap-2.5">
                 <h2 className="text-base font-medium tracking-[-0.035em] text-white sm:text-lg">
                   Episode
                 </h2>
+                {displayEpisodes.length > 0 ? (
+                  <span className="font-mono text-xs text-zinc-400">
+                    {displayEpisodes.length} Ep
+                  </span>
+                ) : null}
                 {resolvedSeriesStatus ? (
                   <Badge variant={resolvedSeriesStatus === 'Ongoing' ? 'emerald' : 'accent'}>
                     {resolvedSeriesStatus}
@@ -732,10 +837,11 @@ export function WatchPage() {
                   aria-label="Pilih Season"
                   value={currentSeason}
                   onChange={(e) => {
-                    setSelectedSeason(Number.parseInt(e.target.value, 10));
+                    const nextSeason = Number.parseInt(e.target.value, 10);
+                    setSelectedSeason(nextSeason);
                     setActiveEpisodeKey(null);
                     setSelectedServerIndex(0);
-                    setEpisodePage(1);
+                    setEpisodePageState({ season: nextSeason, page: 1 });
                   }}
                   className="h-9 cursor-pointer rounded-xl border border-line bg-card px-3 text-xs font-medium text-zinc-100 focus:border-indigo-400/60 focus:outline-none sm:text-sm"
                 >
@@ -781,6 +887,82 @@ export function WatchPage() {
                 </div>
               </div>
             </div>
+
+            {/* Top Episode Range Selector (> 10 episodes): fixed position above the list so clicks never jump */}
+            {totalEpisodePages > 1 ? (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                <nav
+                  aria-label="Navigasi rentang episode"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {totalEpisodePages > 5 ? (
+                    <EpisodeStepButton
+                      disabled={safeEpisodePage <= 1}
+                      onClick={() => handleEpisodePageChange(1)}
+                      ariaLabel="Halaman episode pertama"
+                    >
+                      <ChevronsLeft className="size-4" />
+                    </EpisodeStepButton>
+                  ) : null}
+
+                  <EpisodeStepButton
+                    disabled={safeEpisodePage <= 1}
+                    onClick={() => handleEpisodePageChange(safeEpisodePage - 1)}
+                    ariaLabel="Halaman episode sebelumnya"
+                  >
+                    <ChevronLeft className="size-4" />
+                  </EpisodeStepButton>
+
+                  {visibleEpisodePages.map((pageNum) => {
+                    const active = pageNum === safeEpisodePage;
+                    const rangeLabel = getEpisodePageRangeLabel(
+                      displayEpisodes,
+                      pageNum,
+                      EPISODES_PER_PAGE
+                    );
+                    return (
+                      <button
+                        key={pageNum}
+                        type="button"
+                        onClick={() => handleEpisodePageChange(pageNum)}
+                        aria-label={`Episode ${rangeLabel}`}
+                        aria-current={active ? 'page' : undefined}
+                        className={cn(
+                          'h-8 shrink-0 cursor-pointer rounded-lg border px-2.5 font-mono text-xs font-medium transition-colors',
+                          active
+                            ? 'border-indigo-400 bg-indigo-500 text-white shadow-sm shadow-indigo-500/25'
+                            : 'border-line bg-white/4 text-zinc-300 hover:border-white/20 hover:text-white'
+                        )}
+                      >
+                        {rangeLabel}
+                      </button>
+                    );
+                  })}
+
+                  <EpisodeStepButton
+                    disabled={safeEpisodePage >= totalEpisodePages}
+                    onClick={() => handleEpisodePageChange(safeEpisodePage + 1)}
+                    ariaLabel="Halaman episode berikutnya"
+                  >
+                    <ChevronRight className="size-4" />
+                  </EpisodeStepButton>
+
+                  {totalEpisodePages > 5 ? (
+                    <EpisodeStepButton
+                      disabled={safeEpisodePage >= totalEpisodePages}
+                      onClick={() => handleEpisodePageChange(totalEpisodePages)}
+                      ariaLabel="Halaman episode terakhir"
+                    >
+                      <ChevronsRight className="size-4" />
+                    </EpisodeStepButton>
+                  ) : null}
+                </nav>
+
+                <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                  Hal. {safeEpisodePage} / {totalEpisodePages}
+                </span>
+              </div>
+            ) : null}
 
             {seasonEpisodesQuery.isLoading && displayEpisodes.length === 0 ? (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" aria-hidden="true">
@@ -904,32 +1086,29 @@ export function WatchPage() {
               </div>
             )}
 
-            {/* Episode Pagination Controls (> 10 episodes) */}
+            {/* Bottom Episode Pagination Controls (> 10 episodes) */}
             {totalEpisodePages > 1 ? (
               <div className="mt-4 flex items-center justify-center gap-2 border-t border-line pt-3">
-                <button
-                  type="button"
+                <EpisodeStepButton
                   disabled={safeEpisodePage <= 1}
-                  onClick={() => setEpisodePage((p) => Math.max(1, p - 1))}
-                  aria-label="Halaman episode sebelumnya"
-                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  onClick={() => handleEpisodePageChange(safeEpisodePage - 1)}
+                  ariaLabel="Halaman episode sebelumnya"
                 >
                   <ChevronLeft className="size-4" />
-                </button>
+                </EpisodeStepButton>
 
-                <span className="px-2 text-xs font-medium text-zinc-300">
+                <span className="px-2 font-mono text-xs font-medium text-zinc-300 tabular-nums">
                   {safeEpisodePage} / {totalEpisodePages}
+                  <span className="ml-1.5 text-zinc-400">(Ep {activePageRangeLabel})</span>
                 </span>
 
-                <button
-                  type="button"
+                <EpisodeStepButton
                   disabled={safeEpisodePage >= totalEpisodePages}
-                  onClick={() => setEpisodePage((p) => Math.min(totalEpisodePages, p + 1))}
-                  aria-label="Halaman episode berikutnya"
-                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  onClick={() => handleEpisodePageChange(safeEpisodePage + 1)}
+                  ariaLabel="Halaman episode berikutnya"
                 >
                   <ChevronRight className="size-4" />
-                </button>
+                </EpisodeStepButton>
               </div>
             ) : null}
           </section>
