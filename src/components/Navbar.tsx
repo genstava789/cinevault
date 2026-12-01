@@ -6,6 +6,7 @@ import {
   Bookmark,
   ChevronRight,
   Film,
+  Heart,
   History,
   House,
   LayoutDashboard,
@@ -37,6 +38,9 @@ const AuthModal = lazy(() =>
 const SearchModal = lazy(() =>
   import('@/components/SearchModal').then((m) => ({ default: m.SearchModal }))
 );
+const DonateModal = lazy(() =>
+  import('@/components/DonateModal').then((m) => ({ default: m.DonateModal }))
+);
 
 export function Navbar() {
   const location = useLocation();
@@ -44,6 +48,8 @@ export function Navbar() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
+  const [donateOpen, setDonateOpen] = useState(false);
+  const [donateMounted, setDonateMounted] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMounted, setAuthMounted] = useState(false);
@@ -54,6 +60,11 @@ export function Navbar() {
   const openSearch = (nextOpen: boolean) => {
     if (nextOpen) setSearchMounted(true);
     setSearchOpen(nextOpen);
+  };
+
+  const openDonate = (nextOpen: boolean) => {
+    if (nextOpen) setDonateMounted(true);
+    setDonateOpen(nextOpen);
   };
 
   useEffect(() => {
@@ -388,6 +399,16 @@ export function Navbar() {
               </Link>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => openDonate(true)}
+            aria-label="Donasi"
+            className={railButton}
+          >
+            <Heart className="size-5" strokeWidth={1.75} />
+            <span className={railTip}>Donasi</span>
+          </button>
         </nav>
 
         <DropdownMenuPrimitive.Root>
@@ -481,6 +502,13 @@ export function Navbar() {
         </Suspense>
       ) : null}
 
+      {/* Donation Modal (lazy-mounted) */}
+      {donateMounted ? (
+        <Suspense fallback={null}>
+          <DonateModal open={donateOpen} onOpenChange={openDonate} isAdmin={isAdmin} />
+        </Suspense>
+      ) : null}
+
       {/* Full-Height Right-Edge Dark-Glass Mobile Sidebar Drawer */}
       <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DialogPrimitive.Portal>
@@ -533,6 +561,20 @@ export function Navbar() {
               <section className="space-y-0.5">
                 <p className="px-3 pb-1 eyebrow">Pustaka &amp; Aktivitas</p>
                 {drawerLibraryItems.map(renderDrawerNavItem)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    openDonate(true);
+                  }}
+                  className="group flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/6 hover:text-white"
+                >
+                  <Heart
+                    className="size-[18px] shrink-0 text-zinc-400 transition-colors group-hover:text-zinc-200"
+                    strokeWidth={1.75}
+                  />
+                  <span>Donasi</span>
+                </button>
               </section>
 
               {isAdmin ? (

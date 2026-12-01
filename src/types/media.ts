@@ -197,6 +197,8 @@ export interface CapabilitiesResponse {
 export interface AppConfigResponse {
   tmdb_api_key: string;
   video_source_worker_url?: string;
+  donation_url?: string;
+  donation_note?: string;
 }
 
 export interface TmdbGalleryImage {

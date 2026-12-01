@@ -100,6 +100,8 @@ export function AdminPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tmdbKeyInput, setTmdbKeyInput] = useState(getTmdbCredential());
   const [videoWorkerUrlInput, setVideoWorkerUrlInput] = useState('');
+  const [donationUrlInput, setDonationUrlInput] = useState('');
+  const [donationNoteInput, setDonationNoteInput] = useState('');
   const [savingTmdbKey, setSavingTmdbKey] = useState(false);
   const [tmdbKeyError, setTmdbKeyError] = useState<string | null>(null);
   const [nowIso] = useState(() => new Date().toISOString());
@@ -201,6 +203,8 @@ export function AdminPage() {
     setTmdbKeyError(null);
     setTmdbKeyInput(fullConfigQuery.data?.tmdb_api_key || configQuery.data || getTmdbCredential());
     setVideoWorkerUrlInput(fullConfigQuery.data?.video_source_worker_url || '');
+    setDonationUrlInput(fullConfigQuery.data?.donation_url || '');
+    setDonationNoteInput(fullConfigQuery.data?.donation_note || '');
     setSettingsOpen(true);
   };
 
@@ -212,6 +216,8 @@ export function AdminPage() {
       const saved = await saveAppSettings({
         tmdb_api_key: tmdbKeyInput,
         video_source_worker_url: videoWorkerUrlInput,
+        donation_url: donationUrlInput,
+        donation_note: donationNoteInput,
       });
       setTmdbCredentialOverride(saved.tmdb_api_key);
       setSettingsOpen(false);
@@ -1033,6 +1039,33 @@ export function AdminPage() {
                 value={videoWorkerUrlInput}
                 onChange={(e) => setVideoWorkerUrlInput(e.target.value)}
                 placeholder="https://levistream-source.storage03.workers.dev"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                URL Donasi (Opsional)
+              </label>
+              <Input
+                type="url"
+                value={donationUrlInput}
+                onChange={(e) => setDonationUrlInput(e.target.value)}
+                placeholder="https://saweria.co/username atau https://trakteer.id/username"
+              />
+              <p className="mt-1 text-[11px] text-zinc-400">
+                Mendukung tautan Saweria, Trakteer, Ko-fi, QRIS, atau halaman donasi lainnya.
+              </p>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                Catatan / Info Donasi (Opsional)
+              </label>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={donationNoteInput}
+                onChange={(e) => setDonationNoteInput(e.target.value)}
+                placeholder="Dukung operasional server LeviStream atau masukkan info rekening / e-wallet..."
+                className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-primary/60 focus:outline-none"
               />
             </div>
             <div className="flex justify-end gap-2">

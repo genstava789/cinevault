@@ -98,22 +98,35 @@ export async function fetchPublicConfig(options?: {
     const data = (await res.json()) as {
       tmdb_api_key?: string;
       video_source_worker_url?: string;
+      donation_url?: string;
+      donation_note?: string;
     };
     return {
       tmdb_api_key: (data.tmdb_api_key || '').trim(),
       video_source_worker_url: (data.video_source_worker_url || '').trim().replace(/\/+$/, ''),
+      donation_url: (data.donation_url || '').trim(),
+      donation_note: (data.donation_note || '').trim(),
     };
   } catch {
-    return { tmdb_api_key: '', video_source_worker_url: '' };
+    return {
+      tmdb_api_key: '',
+      video_source_worker_url: '',
+      donation_url: '',
+      donation_note: '',
+    };
   }
 }
 
 export async function saveAppSettings(input: {
   tmdb_api_key?: string;
   video_source_worker_url?: string;
+  donation_url?: string;
+  donation_note?: string;
 }): Promise<{
   tmdb_api_key: string;
   video_source_worker_url: string;
+  donation_url: string;
+  donation_note: string;
   updated_at: string;
 }> {
   const payload: Record<string, string> = {};
@@ -122,6 +135,12 @@ export async function saveAppSettings(input: {
   }
   if (input.video_source_worker_url !== undefined) {
     payload.video_source_worker_url = input.video_source_worker_url.trim().replace(/\/+$/, '');
+  }
+  if (input.donation_url !== undefined) {
+    payload.donation_url = input.donation_url.trim();
+  }
+  if (input.donation_note !== undefined) {
+    payload.donation_note = input.donation_note.trim();
   }
 
   const res = await fetch(buildUrl('/api/settings'), {
@@ -134,6 +153,8 @@ export async function saveAppSettings(input: {
     ok?: boolean;
     tmdb_api_key?: string;
     video_source_worker_url?: string;
+    donation_url?: string;
+    donation_note?: string;
     updated_at?: string;
     error?: string;
   };
@@ -143,6 +164,8 @@ export async function saveAppSettings(input: {
   return {
     tmdb_api_key: (data.tmdb_api_key || '').trim(),
     video_source_worker_url: (data.video_source_worker_url || '').trim().replace(/\/+$/, ''),
+    donation_url: (data.donation_url || '').trim(),
+    donation_note: (data.donation_note || '').trim(),
     updated_at: data.updated_at || new Date().toISOString(),
   };
 }

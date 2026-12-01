@@ -399,6 +399,20 @@ async function getResolvedVideoSourceWorkerUrl(env: Env): Promise<string> {
   return raw.replace(/\/+$/, '');
 }
 
+async function getResolvedDonationSettings(env: Env): Promise<{
+  donationUrl: string;
+  donationNote: string;
+}> {
+  const [donationUrl, donationNote] = await Promise.all([
+    readSettingValue(env, 'donation_url'),
+    readSettingValue(env, 'donation_note'),
+  ]);
+  return {
+    donationUrl: donationUrl || '',
+    donationNote: donationNote || '',
+  };
+}
+
 // ---------- Public Health, Capabilities & Config ----------
 
 app.get('/api/health', (c) => {
@@ -419,14 +433,17 @@ app.get('/api/capabilities', (c) => {
 });
 
 app.get('/api/config', async (c) => {
-  const [tmdbApiKey, videoSourceWorkerUrl] = await Promise.all([
+  const [tmdbApiKey, videoSourceWorkerUrl, donation] = await Promise.all([
     getResolvedTmdbApiKey(c.env),
     getResolvedVideoSourceWorkerUrl(c.env),
+    getResolvedDonationSettings(c.env),
   ]);
   c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
   return c.json({
     tmdb_api_key: tmdbApiKey,
     video_source_worker_url: videoSourceWorkerUrl,
+    ...(donation.donationUrl ? { donation_url: donation.donationUrl } : {}),
+    ...(donation.donationNote ? { donation_note: donation.donationNote } : {}),
   });
 });
 
@@ -2152,7 +2169,8 @@ app.put('/api/settings', async (c) => {
     return c.json({ error: 'Payload JSON tidak valid.' }, 400);
   }
 
-  const updates: { key: 'tmdb_api_key' | 'video_source_worker_url'; value: string }[] = [];
+  type SettingKey = 'tmdb_api_key' | 'video_source_worker_url' | 'donation_url' | 'donation_note';
+  const updates: { key: SettingKey; value: string }[] = [];
 
   if ('tmdb_api_key' in rawBody) {
     if (typeof rawBody.tmdb_api_key !== 'string') {
@@ -2179,19 +2197,48 @@ app.put('/api/settings', async (c) => {
     updates.push({ key: 'video_source_worker_url', value: val });
   }
 
+  if ('donation_url' in rawBody) {
+    if (typeof rawBody.donation_url !== 'string') {
+      return c.json({ error: 'donation_url harus berupa teks.' }, 400);
+    }
+    const val = rawBody.donation_url.trim();
+    if (val && !isSafeHttpUrl(val)) {
+      return c.json({ error: 'donation_url harus berupa URL http/https yang valid.' }, 400);
+    }
+    updates.push({ key: 'donation_url', value: val });
+  }
+
+  if ('donation_note' in rawBody) {
+    if (typeof rawBody.donation_note !== 'string') {
+      return c.json({ error: 'donation_note harus berupa teks.' }, 400);
+    }
+    const val = rawBody.donation_note.trim();
+    if (val.length > 500) {
+      return c.json({ error: 'donation_note terlalu panjang (maksimal 500 karakter).' }, 400);
+    }
+    updates.push({ key: 'donation_note', value: val });
+  }
+
   if (
     updates.length === 0 &&
-    (rawBody.key === 'tmdb_api_key' || rawBody.key === 'video_source_worker_url')
+    (rawBody.key === 'tmdb_api_key' ||
+      rawBody.key === 'video_source_worker_url' ||
+      rawBody.key === 'donation_url' ||
+      rawBody.key === 'donation_note')
   ) {
     if (typeof rawBody.value !== 'string') {
       return c.json({ error: `${rawBody.key} harus berupa teks.` }, 400);
     }
     const val = rawBody.value.trim();
-    if (rawBody.key === 'video_source_worker_url' && val && !isSafeHttpUrl(val)) {
-      return c.json(
-        { error: 'video_source_worker_url harus berupa URL http/https yang valid.' },
-        400
-      );
+    if (
+      (rawBody.key === 'video_source_worker_url' || rawBody.key === 'donation_url') &&
+      val &&
+      !isSafeHttpUrl(val)
+    ) {
+      return c.json({ error: `${rawBody.key} harus berupa URL http/https yang valid.` }, 400);
+    }
+    if (rawBody.key === 'donation_note' && val.length > 500) {
+      return c.json({ error: 'donation_note terlalu panjang (maksimal 500 karakter).' }, 400);
     }
     updates.push({
       key: rawBody.key,
@@ -2201,7 +2248,10 @@ app.put('/api/settings', async (c) => {
 
   if (updates.length === 0) {
     return c.json(
-      { error: 'Minimal satu field (tmdb_api_key atau video_source_worker_url) wajib disertakan.' },
+      {
+        error:
+          'Minimal satu field pengaturan (tmdb_api_key, video_source_worker_url, donation_url, atau donation_note) wajib disertakan.',
+      },
       400
     );
   }
@@ -2222,15 +2272,18 @@ app.put('/api/settings', async (c) => {
     );
     await c.env.DB.batch(statements);
 
-    const [activeKey, activeWorkerUrl] = await Promise.all([
+    const [activeKey, activeWorkerUrl, donation] = await Promise.all([
       getResolvedTmdbApiKey(c.env),
       getResolvedVideoSourceWorkerUrl(c.env),
+      getResolvedDonationSettings(c.env),
     ]);
     c.header('Cache-Control', 'no-store');
     return c.json({
       ok: true,
       tmdb_api_key: activeKey,
       video_source_worker_url: activeWorkerUrl,
+      donation_url: donation.donationUrl,
+      donation_note: donation.donationNote,
       updated_at: nowIso,
     });
   } catch (err) {
