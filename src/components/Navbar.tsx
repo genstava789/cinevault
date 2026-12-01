@@ -17,6 +17,7 @@ import {
   Search,
   Shapes,
   ShieldCheck,
+  SlidersHorizontal,
   Tv,
   User,
   X,
@@ -108,7 +109,7 @@ export function Navbar() {
   };
 
   const desktopNavItems = [
-    { to: '/', label: 'Beranda', icon: LayoutGrid },
+    { to: '/', label: 'Beranda', icon: House },
     { to: '/movies', label: 'Film', icon: Film },
     { to: '/tv', label: 'Serial TV', icon: Tv },
     { to: '/genre', label: 'Genre', icon: Shapes },
@@ -118,7 +119,6 @@ export function Navbar() {
     { to: '/bookmark', label: 'Bookmark', icon: Bookmark },
     { to: '/history', label: 'Riwayat', icon: History },
     { to: '/request', label: 'Request', icon: MessageSquarePlus },
-    ...(isAdmin ? [{ to: '/admin', label: 'CMS Studio', icon: LayoutDashboard }] : []),
   ];
 
   // Desktop: floating top tabs (browse) + left icon rail (utility / personal)
@@ -280,7 +280,7 @@ export function Navbar() {
 
   const avatarInitial = sessionUser ? formatDisplayUsername(sessionUser.username).charAt(0) : '';
 
-  const renderDrawerNavItem = (item: { to: string; label: string; icon: typeof LayoutGrid }) => {
+  const renderDrawerNavItem = (item: { to: string; label: string; icon: typeof House }) => {
     const Icon = item.icon;
     const active = isNavActive(item.to);
     return (
@@ -288,32 +288,20 @@ export function Navbar() {
         key={item.to}
         to={item.to}
         onClick={() => setDrawerOpen(false)}
+        aria-current={active ? 'page' : undefined}
         className={cn(
-          'group flex items-center justify-between rounded-xl px-2.5 py-2 text-sm font-medium transition-colors',
-          active
-            ? 'bg-primary/15 text-white ring-1 ring-primary/35'
-            : 'text-zinc-300 hover:bg-white/6 hover:text-white'
+          'group flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors',
+          active ? 'bg-primary/15 text-white' : 'text-zinc-300 hover:bg-white/6 hover:text-white'
         )}
       >
-        <span className="flex items-center gap-2.5">
-          <span
-            className={cn(
-              'grid size-7 place-items-center rounded-lg transition-colors',
-              active
-                ? 'bg-primary/25 text-indigo-200'
-                : 'bg-white/5 text-zinc-400 group-hover:text-zinc-200'
-            )}
-          >
-            <Icon className="size-3.5" />
-          </span>
-          {item.label}
-        </span>
-        <ChevronRight
+        <Icon
           className={cn(
-            'size-4 transition-transform group-hover:translate-x-0.5',
-            active ? 'text-indigo-300' : 'text-zinc-500'
+            'size-[18px] shrink-0 transition-colors',
+            active ? 'text-indigo-300' : 'text-zinc-400 group-hover:text-zinc-200'
           )}
+          strokeWidth={1.75}
         />
+        <span>{item.label}</span>
       </Link>
     );
   };
@@ -493,15 +481,15 @@ export function Navbar() {
         </Suspense>
       ) : null}
 
-      {/* Floating Curved Dark-Glass Mobile Sidebar Menu (sized cleanly to its items) */}
+      {/* Full-Height Right-Edge Dark-Glass Mobile Sidebar Drawer */}
       <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs transition-opacity" />
           <DialogPrimitive.Content
             aria-describedby={undefined}
-            className="fixed top-3 right-3 z-50 flex max-h-[calc(100dvh-1.5rem)] w-[min(20rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-line bg-card/95 text-zinc-100 shadow-2xl shadow-black/75 backdrop-blur-2xl focus:outline-none"
+            className="fixed inset-y-0 right-0 z-50 flex h-dvh w-[min(19rem,84vw)] flex-col overflow-hidden rounded-l-2xl border-l border-line bg-card/95 text-zinc-100 shadow-2xl shadow-black/80 backdrop-blur-2xl focus:outline-none"
           >
-            <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
               <DialogPrimitive.Title className="inline-flex items-center gap-2.5 select-none">
                 <span className="grid size-7 place-items-center rounded-lg bg-linear-to-br from-primary-strong to-signal-cyan font-sans text-xs font-semibold tracking-[-0.06em] text-white shadow-md shadow-primary/25">
                   L
@@ -513,15 +501,15 @@ export function Navbar() {
               </DialogPrimitive.Title>
               <DialogPrimitive.Close
                 aria-label="Tutup menu"
-                className="grid size-8 cursor-pointer place-items-center rounded-full border border-line bg-white/4 text-zinc-400 transition-colors hover:border-white/20 hover:bg-white/10 hover:text-white"
+                className="grid size-8 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/8 hover:text-white"
               >
                 <X className="size-4" />
               </DialogPrimitive.Close>
             </div>
 
-            <div className="flex flex-col gap-3.5 overflow-y-auto p-3.5">
-              <section className="space-y-1">
-                <p className="px-2.5 pb-1 eyebrow">Jelajahi</p>
+            <div className="flex-1 overflow-y-auto px-3 py-2.5">
+              <section className="space-y-0.5">
+                <p className="px-3 pb-1 eyebrow">Jelajahi</p>
                 {desktopNavItems.map(renderDrawerNavItem)}
 
                 <button
@@ -530,96 +518,108 @@ export function Navbar() {
                     setDrawerOpen(false);
                     openSearch(true);
                   }}
-                  className="group flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/6 hover:text-white"
+                  className="group flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/6 hover:text-white"
                 >
-                  <span className="flex items-center gap-2.5">
-                    <span className="grid size-7 place-items-center rounded-lg bg-white/5 text-zinc-400 transition-colors group-hover:text-zinc-200">
-                      <Search className="size-3.5" />
-                    </span>
-                    Pencarian
-                  </span>
-                  <ChevronRight className="size-4 text-zinc-500 transition-transform group-hover:translate-x-0.5" />
+                  <Search
+                    className="size-[18px] shrink-0 text-zinc-400 transition-colors group-hover:text-zinc-200"
+                    strokeWidth={1.75}
+                  />
+                  <span>Pencarian</span>
                 </button>
               </section>
 
-              <div className="h-px bg-line" />
+              <div className="my-2 h-px bg-line" />
 
-              <section className="space-y-1">
-                <p className="px-2.5 pb-1 eyebrow">Pustaka &amp; Aktivitas</p>
+              <section className="space-y-0.5">
+                <p className="px-3 pb-1 eyebrow">Pustaka &amp; Aktivitas</p>
                 {drawerLibraryItems.map(renderDrawerNavItem)}
               </section>
 
-              <section className="rounded-xl border border-line bg-elevated/80 p-3">
-                {isAuthenticated && sessionUser ? (
-                  <div className="flex items-center justify-between gap-2.5">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="relative grid size-9 shrink-0 place-items-center rounded-full border border-line bg-card font-mono text-xs font-semibold text-foreground uppercase">
-                        {avatarInitial}
-                        <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-400" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-semibold text-white">
-                            {formatDisplayUsername(sessionUser.username)}
-                          </span>
-                          <Badge variant={isAdmin ? 'accent' : 'emerald'}>
-                            {isAdmin ? 'Admin' : 'User'}
-                          </Badge>
-                        </div>
-                        {sessionUser.email ? (
-                          <p className="truncate text-[11px] text-zinc-400">{sessionUser.email}</p>
-                        ) : null}
-                      </div>
-                    </div>
+              {isAdmin ? (
+                <>
+                  <div className="my-2 h-px bg-line" />
+                  <section className="space-y-0.5">
+                    <p className="px-3 pb-1 eyebrow">Pengelolaan</p>
+                    {renderDrawerNavItem({
+                      to: '/admin',
+                      label: 'CMS Studio',
+                      icon: SlidersHorizontal,
+                    })}
+                  </section>
+                </>
+              ) : null}
+            </div>
 
+            <section className="shrink-0 border-t border-line bg-elevated/50 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              {isAuthenticated && sessionUser ? (
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="relative grid size-9 shrink-0 place-items-center rounded-full border border-line bg-card font-mono text-xs font-semibold text-foreground uppercase">
+                      {avatarInitial}
+                      <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-400" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-white">
+                          {formatDisplayUsername(sessionUser.username)}
+                        </span>
+                        <Badge variant={isAdmin ? 'accent' : 'emerald'}>
+                          {isAdmin ? 'Admin' : 'User'}
+                        </Badge>
+                      </div>
+                      {sessionUser.email ? (
+                        <p className="truncate text-[11px] text-zinc-400">{sessionUser.email}</p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      void handleLogout();
+                    }}
+                    aria-label="Keluar dari akun"
+                    title="Keluar"
+                    className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-rose-400 transition-colors hover:bg-rose-500/15"
+                  >
+                    <LogOut className="size-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div>
+                    <p className="text-xs font-semibold text-white">Akun LeviStream</p>
+                    <p className="text-[11px] text-zinc-400">
+                      Simpan bookmark &amp; lanjutkan riwayat.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         setDrawerOpen(false);
-                        void handleLogout();
+                        openAuthModal('login');
                       }}
-                      aria-label="Keluar dari akun"
-                      title="Keluar"
-                      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-line bg-white/4 text-rose-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15"
+                      className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary-strong px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
                     >
-                      <LogOut className="size-3.5" />
+                      <LogIn className="size-3.5" />
+                      Masuk
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        openAuthModal('register');
+                      }}
+                      className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-line bg-white/4 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:bg-white/8 hover:text-white"
+                    >
+                      Daftar
                     </button>
                   </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <div>
-                      <p className="text-xs font-semibold text-white">Akun LeviStream</p>
-                      <p className="text-[11px] text-zinc-400">
-                        Simpan bookmark &amp; lanjutkan riwayat.
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDrawerOpen(false);
-                          openAuthModal('login');
-                        }}
-                        className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary-strong px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
-                      >
-                        <LogIn className="size-3.5" />
-                        Masuk
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDrawerOpen(false);
-                          openAuthModal('register');
-                        }}
-                        className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-line bg-white/4 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:bg-white/8 hover:text-white"
-                      >
-                        Daftar
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </section>
-            </div>
+                </div>
+              )}
+            </section>
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
