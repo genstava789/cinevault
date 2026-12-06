@@ -4,6 +4,7 @@ import {
   Copy,
   FileJson,
   HardDrive,
+  HelpCircle,
   Link2,
   Loader2,
   LogIn,
@@ -14,6 +15,13 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { logoutGoogleDrive, startGoogleDriveAuth } from '@/lib/api';
 import { showToast } from '@/lib/uiPrompt';
@@ -32,24 +40,21 @@ export function GoogleDriveAuthCard({
 }: GoogleDriveAuthCardProps) {
   const [rawUrlDraft, setRawUrlDraft] = useState<string | null>(null);
   const [editingConfig, setEditingConfig] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<'auth' | 'logout' | 'clear' | null>(null);
-  const [error, setError] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    return new URLSearchParams(window.location.search).get('gdrive_error');
-  });
+  const [error, setError] = useState<string | null>(null);
   const [copiedUri, setCopiedUri] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const rawUrlInput = rawUrlDraft ?? status?.credentialsUrl ?? '';
 
-  // Listen for OAuth popup completion via postMessage (same-origin only)
+  // Sync error/closing state when OAuth popup notifies parent window
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       const data = event.data as {
         type?: string;
         ok?: boolean;
-        email?: string | null;
         error?: string | null;
       } | null;
       if (!data || data.type !== 'cv-gdrive-auth') return;
@@ -58,45 +63,14 @@ export function GoogleDriveAuthCard({
       if (data.ok) {
         setError(null);
         setEditingConfig(false);
-        showToast(
-          data.email
-            ? `Google Drive berhasil terhubung (${data.email})`
-            : 'Google Drive berhasil terhubung',
-          'success'
-        );
-        onStatusChange();
       } else {
-        const msg = data.error || 'Otorisasi Google Drive gagal.';
-        setError(msg);
-        showToast(msg, 'error');
+        setError(data.error || 'Otorisasi Google Drive gagal.');
       }
     };
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [onStatusChange]);
-
-  // Handle full-page redirect fallback (?gdrive=connected or ?gdrive_error=...)
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const gdriveState = params.get('gdrive');
-    const gdriveError = params.get('gdrive_error');
-    if (!gdriveState && !gdriveError) return;
-
-    if (gdriveState === 'connected') {
-      showToast('Google Drive berhasil terhubung', 'success');
-      onStatusChange();
-    } else if (gdriveError) {
-      showToast(gdriveError, 'error');
-    }
-
-    params.delete('gdrive');
-    params.delete('gdrive_error');
-    const nextSearch = params.toString();
-    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-    window.history.replaceState({}, '', cleanUrl);
-  }, [onStatusChange]);
+  }, []);
 
   const launchOAuthFlow = async (payload?: {
     credentials_url?: string;
@@ -137,8 +111,7 @@ export function GoogleDriveAuthCard({
     }
   };
 
-  const handleQuickAuthSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleTriggerQuickAuth = () => {
     const trimmedUrl = rawUrlInput.trim();
     if (trimmedUrl) {
       void launchOAuthFlow({ credentials_url: trimmedUrl });
@@ -210,19 +183,43 @@ export function GoogleDriveAuthCard({
 
   const showConfigForm = !connected || editingConfig;
 
+  const sampleCredentialsSnippet = JSON.stringify(
+    {
+      web: {
+        client_id: '1234567890-xxxx.apps.googleusercontent.com',
+        project_id: 'cinevault-drive',
+        auth_uri: 'https://accounts.google.com/o/oauth2/auth',
+        token_uri: 'https://oauth2.googleapis.com/token',
+        client_secret: 'GOCSPX-xxxxxxxxxxxx',
+        redirect_uris: [redirectUri || 'https://domain-anda/api/admin/gdrive/callback'],
+      },
+    },
+    null,
+    2
+  );
+
   return (
-    <section
-      aria-label="Integrasi Google Drive Quick Auth"
-      className="mb-6 rounded-2xl border border-line bg-card p-4 sm:p-5"
-    >
-      <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
-        <div className="flex min-w-0 items-start gap-3 sm:items-center">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-elevated text-indigo-300">
-            <HardDrive className="size-5" />
-          </div>
+    <div className="space-y-3 rounded-xl border border-line bg-elevated/45 p-3.5">
+      {/* Header Row with Status & ? Guide Button */}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-card text-indigo-300">
+            <HardDrive className="size-4" />
+          </span>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-white">Google Drive Quick Auth</h2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-xs font-semibold text-white sm:text-sm">
+                Google Drive Quick Auth
+              </h3>
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                title="Panduan setup credentials.json"
+                aria-label="Panduan setup credentials.json"
+                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-400 transition-colors hover:border-indigo-400/50 hover:bg-indigo-500/15 hover:text-indigo-200 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none"
+              >
+                <HelpCircle className="size-3.5" />
+              </button>
               {isLoading ? (
                 <Badge variant="muted">Memeriksa...</Badge>
               ) : connected ? (
@@ -231,55 +228,52 @@ export function GoogleDriveAuthCard({
                   Terhubung
                 </Badge>
               ) : configured ? (
-                <Badge variant="amber">credentials.json Siap</Badge>
+                <Badge variant="amber">JSON Siap</Badge>
               ) : (
                 <Badge variant="muted">Belum Terhubung</Badge>
               )}
-              <Badge variant="glass">OAuth Web • MP4/MKV</Badge>
             </div>
-
-            {connected && account ? (
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-300">
-                {account.picture ? (
-                  <img
-                    src={account.picture}
-                    alt={account.name || account.email || 'Google Account'}
-                    className="size-4 rounded-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : null}
-                <span className="truncate font-medium text-white">
-                  {account.name || account.email || 'Akun Google'}
-                </span>
-                {account.email && account.name ? (
-                  <span className="truncate text-zinc-400">({account.email})</span>
-                ) : null}
-                <span className="hidden text-zinc-600 sm:inline">•</span>
-                <span className="text-emerald-300/90">
-                  Opsi &ldquo;Upload from Drive&rdquo; aktif di form konten
-                </span>
-              </div>
-            ) : (
-              <p className="mt-1 text-xs text-zinc-400">
-                Sisipkan Raw URL <code className="text-zinc-200">credentials.json</code> (GitHub Raw
-                / Gist Raw) dari Google OAuth Client tipe Web untuk login &amp; browsing video
-                MP4/MKV langsung di CMS.
-              </p>
-            )}
+            <p className="mt-0.5 text-[11px] text-zinc-400">
+              {connected
+                ? 'Opsi "Upload from Drive" (MP4/MKV) aktif di form konten.'
+                : 'Sisipkan Raw URL credentials.json (Gist / GitHub Raw) untuk login cepat.'}
+            </p>
           </div>
         </div>
+      </div>
 
-        {/* Action controls when already connected */}
-        {connected ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+      {/* Connected Account Summary */}
+      {connected && account ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            {account.picture ? (
+              <img
+                src={account.picture}
+                alt={account.name || account.email || 'Akun Google'}
+                className="size-6 shrink-0 rounded-full object-cover ring-1 ring-white/15"
+                referrerPolicy="no-referrer"
+              />
+            ) : null}
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-white">
+                {account.name || account.email || 'Akun Google'}
+              </p>
+              {account.email && account.name ? (
+                <p className="truncate font-mono text-[10px] text-zinc-400">{account.email}</p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
             <Button
               type="button"
               variant="glass"
               size="sm"
               onClick={() => setEditingConfig((prev) => !prev)}
+              className="h-7 px-2.5 text-[11px]"
             >
-              <Link2 className="size-3.5 text-indigo-300" />
-              {editingConfig ? 'Tutup Config' : 'Ganti URL / Akun'}
+              <Link2 className="size-3 text-indigo-300" />
+              {editingConfig ? 'Tutup' : 'Ganti'}
             </Button>
             <Button
               type="button"
@@ -287,135 +281,282 @@ export function GoogleDriveAuthCard({
               size="sm"
               disabled={busyAction !== null}
               onClick={() => void handleLogoutDrive(false)}
+              className="h-7 px-2.5 text-[11px]"
             >
               {busyAction === 'logout' ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Loader2 className="size-3 animate-spin" />
               ) : (
-                <LogOut className="size-3.5 text-rose-300" />
+                <LogOut className="size-3 text-rose-300" />
               )}
-              Logout Drive
+              Logout
             </Button>
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {error ? (
-        <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-200">
+        <div className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-3 py-2 text-[11px] text-rose-200">
           {error}
         </div>
       ) : null}
 
+      {/* Raw URL Input + Quick Auth Controls */}
       {showConfigForm ? (
-        <div className="mt-3.5 space-y-3 border-t border-line pt-3.5">
-          <form
-            onSubmit={handleQuickAuthSubmit}
-            className="flex flex-col gap-2 sm:flex-row sm:items-center"
-          >
-            <div className="relative flex-1">
-              <Link2 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
-              <Input
-                type="url"
-                value={rawUrlInput}
-                onChange={(e) => setRawUrlDraft(e.target.value)}
-                placeholder="https://gist.githubusercontent.com/.../raw/credentials.json atau raw.githubusercontent.com/..."
-                className="h-9 pl-9 text-xs sm:text-sm"
-                disabled={busyAction !== null}
-              />
-            </div>
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Link2 className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-500" />
+            <Input
+              type="url"
+              value={rawUrlInput}
+              onChange={(e) => setRawUrlDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleTriggerQuickAuth();
+                }
+              }}
+              placeholder="https://gist.githubusercontent.com/.../raw/credentials.json"
+              className="h-9 pl-8.5 text-xs"
+              disabled={busyAction !== null}
+            />
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json,application/json"
-                onChange={(e) => void handleLocalJsonUpload(e)}
-                className="hidden"
-              />
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleLocalJsonUpload(e)}
+              className="hidden"
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={busyAction !== null}
+              onClick={handleTriggerQuickAuth}
+              className="h-8 px-3 text-xs"
+            >
+              {busyAction === 'auth' ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <LogIn className="size-3.5" />
+              )}
+              {connected
+                ? 'Re-Auth Google'
+                : configured && !rawUrlInput.trim()
+                  ? 'Quick Login Google'
+                  : 'Quick Auth Google'}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busyAction !== null}
+              onClick={() => fileInputRef.current?.click()}
+              className="h-8 px-2.5 text-xs"
+            >
+              <FileJson className="size-3.5 text-indigo-300" />
+              Upload JSON
+            </Button>
+
+            {configured ? (
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 disabled={busyAction !== null}
-                onClick={() => fileInputRef.current?.click()}
-                className="h-9"
+                onClick={() => void handleLogoutDrive(true)}
+                className="ml-auto h-8 px-2.5 text-xs text-rose-300 hover:bg-rose-500/12 hover:text-rose-200"
               >
-                <FileJson className="size-3.5 text-indigo-300" />
-                Upload JSON
-              </Button>
-
-              <Button
-                type="submit"
-                size="sm"
-                disabled={busyAction !== null}
-                className="h-9 px-4"
-              >
-                {busyAction === 'auth' ? (
+                {busyAction === 'clear' ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
-                  <LogIn className="size-3.5" />
+                  <Trash2 className="size-3.5" />
                 )}
-                {connected
-                  ? 'Ganti Akun / Re-Auth'
-                  : configured && !rawUrlInput.trim()
-                    ? 'Quick Login Google'
-                    : 'Quick Auth Google'}
+                Hapus
               </Button>
-
-              {configured ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={busyAction !== null}
-                  onClick={() => void handleLogoutDrive(true)}
-                  className="h-9 text-rose-300 hover:bg-rose-500/12 hover:text-rose-200"
-                >
-                  {busyAction === 'clear' ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <Trash2 className="size-3.5" />
-                  )}
-                  Hapus Config
-                </Button>
-              ) : null}
-            </div>
-          </form>
-
-          {/* Authorized Redirect URI helper + read-only security info */}
-          <div className="flex flex-col justify-between gap-2 rounded-xl border border-line bg-elevated/60 px-3 py-2 text-[11px] text-zinc-400 md:flex-row md:items-center">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <ShieldCheck className="size-3.5 shrink-0 text-emerald-400" />
-              <span className="shrink-0 font-medium text-zinc-300">Authorized Redirect URI:</span>
-              <code className="truncate rounded bg-black/45 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200">
-                {redirectUri}
-              </code>
-              <button
-                type="button"
-                onClick={() => void handleCopyRedirectUri()}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line bg-card px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
-              >
-                {copiedUri ? (
-                  <>
-                    <Check className="size-2.5 text-emerald-400" />
-                    Disalin
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-2.5" />
-                    Salin
-                  </>
-                )}
-              </button>
-            </div>
-
-            {status?.clientIdMasked ? (
-              <span className="shrink-0 font-mono text-[10px] text-zinc-500">
-                Client: {status.clientIdMasked}
-              </span>
             ) : null}
+          </div>
+
+          {/* Compact Redirect URI copy helper */}
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-card/80 px-2.5 py-1.5 text-[10px]">
+            <div className="min-w-0 flex-1">
+              <span className="font-mono text-zinc-400">Redirect URI: </span>
+              <code className="font-mono break-all text-indigo-200">{redirectUri}</code>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyRedirectUri()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line bg-elevated px-2 py-1 text-[10px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
+            >
+              {copiedUri ? (
+                <>
+                  <Check className="size-2.5 text-emerald-400" />
+                  Disalin
+                </>
+              ) : (
+                <>
+                  <Copy className="size-2.5" />
+                  Salin
+                </>
+              )}
+            </button>
           </div>
         </div>
       ) : null}
-    </section>
+
+      {/* Credentials.json Setup Guide Popup Modal */}
+      <Dialog open={guideOpen} onOpenChange={setGuideOpen}>
+        <DialogContent className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="mb-0 shrink-0 border-b border-line px-5 py-4 pr-12">
+            <div className="flex items-center gap-2">
+              <span className="flex size-7 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-400/35">
+                <FileJson className="size-4" />
+              </span>
+              <DialogTitle className="text-sm font-semibold sm:text-base">
+                Panduan Setup credentials.json
+              </DialogTitle>
+            </div>
+            <DialogDescription className="mt-1 text-xs">
+              Langkah cepat membuat Google OAuth Client tipe Web dan menyisipkan Raw URL-nya di CMS.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs text-zinc-300">
+            <ol className="space-y-3">
+              <li className="flex gap-2.5">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[10px] font-semibold text-indigo-200">
+                  1
+                </span>
+                <div>
+                  <p className="font-medium text-white">Aktifkan Google Drive API</p>
+                  <p className="mt-0.5 leading-relaxed text-zinc-400">
+                    Buka <strong className="text-zinc-200">Google Cloud Console</strong> → pilih
+                    atau buat project → masuk ke{' '}
+                    <code className="text-zinc-200">APIs &amp; Services → Library</code> → cari{' '}
+                    <strong className="text-zinc-200">Google Drive API</strong> lalu klik{' '}
+                    <strong className="text-zinc-200">Enable</strong>.
+                  </p>
+                </div>
+              </li>
+
+              <li className="flex gap-2.5">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[10px] font-semibold text-indigo-200">
+                  2
+                </span>
+                <div>
+                  <p className="font-medium text-white">Atur OAuth Consent Screen</p>
+                  <p className="mt-0.5 leading-relaxed text-zinc-400">
+                    Buka <code className="text-zinc-200">OAuth consent screen</code> → pilih{' '}
+                    <strong className="text-zinc-200">External</strong>. Jika status masih{' '}
+                    <em>Testing</em>, tambahkan alamat email Google Drive Anda pada daftar{' '}
+                    <strong className="text-zinc-200">Test users</strong>.
+                  </p>
+                </div>
+              </li>
+
+              <li className="flex gap-2.5">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[10px] font-semibold text-indigo-200">
+                  3
+                </span>
+                <div>
+                  <p className="font-medium text-white">
+                    Buat OAuth Client ID (Tipe: Web application)
+                  </p>
+                  <p className="mt-0.5 leading-relaxed text-zinc-400">
+                    Masuk ke <code className="text-zinc-200">Credentials → Create Credentials</code>{' '}
+                    → pilih <strong className="text-zinc-200">OAuth client ID</strong> → pilih{' '}
+                    <strong className="text-zinc-200">Web application</strong>.
+                  </p>
+                </div>
+              </li>
+
+              <li className="flex gap-2.5">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[10px] font-semibold text-indigo-200">
+                  4
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-white">Tambahkan Authorized Redirect URI</p>
+                  <p className="mt-0.5 leading-relaxed text-zinc-400">
+                    Masukkan URL callback berikut pada bagian{' '}
+                    <strong className="text-zinc-200">Authorized redirect URIs</strong> lalu klik
+                    Save:
+                  </p>
+                  <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-line bg-elevated px-2.5 py-2">
+                    <code className="font-mono text-[11px] break-all text-indigo-200">
+                      {redirectUri}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyRedirectUri()}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-[10px] font-medium text-zinc-200 hover:border-white/25 hover:text-white"
+                    >
+                      {copiedUri ? (
+                        <>
+                          <Check className="size-3 text-emerald-400" />
+                          Disalin
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="size-3" />
+                          Salin
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </li>
+
+              <li className="flex gap-2.5">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 font-mono text-[10px] font-semibold text-indigo-200">
+                  5
+                </span>
+                <div>
+                  <p className="font-medium text-white">
+                    Unduh JSON &amp; Tempel Raw URL (Gist / GitHub)
+                  </p>
+                  <p className="mt-0.5 leading-relaxed text-zinc-400">
+                    Klik <strong className="text-zinc-200">Download JSON</strong> pada OAuth Client
+                    tersebut, unggah ke{' '}
+                    <strong className="text-zinc-200">GitHub Secret Gist</strong> atau repo, lalu
+                    tempel tautan Raw-nya (mis.{' '}
+                    <code className="text-zinc-200">gist.githubusercontent.com/.../raw/...</code>)
+                    atau klik <strong className="text-zinc-200">Upload JSON</strong> langsung.
+                  </p>
+                </div>
+              </li>
+            </ol>
+
+            {/* Valid JSON Structure Example */}
+            <div className="space-y-1.5">
+              <p className="font-mono text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                Contoh Struktur credentials.json (Web Client)
+              </p>
+              <pre className="overflow-x-auto rounded-xl border border-line bg-black/60 p-3 font-mono text-[10px] leading-relaxed text-zinc-300">
+                {sampleCredentialsSnippet}
+              </pre>
+            </div>
+
+            {/* Security Note */}
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 p-3 text-[11px] leading-relaxed text-emerald-200/90">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-400" />
+              <span>
+                Sesi menggunakan izin baca saja (<code className="text-white">drive.readonly</code>)
+                dan hanya memvalidasi format video <strong className="text-white">.mp4</strong> &amp;{' '}
+                <strong className="text-white">.mkv</strong>. Secret &amp; token disimpan aman di
+                server D1 tanpa diekspos ke browser.
+              </span>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end border-t border-line bg-card/95 px-5 py-3">
+            <Button type="button" size="sm" onClick={() => setGuideOpen(false)}>
+              Mengerti
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }

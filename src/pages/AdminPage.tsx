@@ -174,6 +174,55 @@ export function AdminPage() {
     staleTime: 30_000,
   });
 
+  // Always listen for Google Drive OAuth popup / redirect completion on /admin
+  useEffect(() => {
+    if (!isAdmin || typeof window === 'undefined') return;
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as {
+        type?: string;
+        ok?: boolean;
+        email?: string | null;
+        error?: string | null;
+      } | null;
+      if (!data || data.type !== 'cv-gdrive-auth') return;
+
+      if (data.ok) {
+        showToast(
+          data.email
+            ? `Google Drive berhasil terhubung (${data.email})`
+            : 'Google Drive berhasil terhubung',
+          'success'
+        );
+        void queryClient.invalidateQueries({ queryKey: ['admin-gdrive-status'] });
+      } else {
+        showToast(data.error || 'Otorisasi Google Drive gagal.', 'error');
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+
+    const params = new URLSearchParams(window.location.search);
+    const gdriveState = params.get('gdrive');
+    const gdriveError = params.get('gdrive_error');
+    if (gdriveState || gdriveError) {
+      if (gdriveState === 'connected') {
+        showToast('Google Drive berhasil terhubung', 'success');
+        void queryClient.invalidateQueries({ queryKey: ['admin-gdrive-status'] });
+      } else if (gdriveError) {
+        showToast(gdriveError, 'error');
+      }
+      params.delete('gdrive');
+      params.delete('gdrive_error');
+      const nextSearch = params.toString();
+      const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+
+    return () => window.removeEventListener('message', onMessage);
+  }, [isAdmin, queryClient]);
+
   const posts = postsQuery.data?.items ?? [];
   const totalItems = postsQuery.data?.total ?? 0;
   const totalPages =
@@ -417,15 +466,6 @@ export function AdminPage() {
           </Button>
         </div>
       </header>
-
-      {/* Google Drive Quick Auth (credentials.json Raw URL) */}
-      <GoogleDriveAuthCard
-        status={gdriveStatusQuery.data}
-        isLoading={gdriveStatusQuery.isLoading}
-        onStatusChange={() => {
-          void queryClient.invalidateQueries({ queryKey: ['admin-gdrive-status'] });
-        }}
-      />
 
       {/* Quick Summary Metrics */}
       {stats ? (
@@ -1028,83 +1068,104 @@ export function AdminPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Global D1 Settings Modal */}
+      {/* Global D1 Settings Modal (includes compact Google Drive Quick Auth) */}
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[90dvh] max-w-lg flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="mb-0 shrink-0 border-b border-line px-5 py-4 pr-12">
             <DialogTitle>Pengaturan Global CMS (D1)</DialogTitle>
             <DialogDescription>
               Konfigurasi ini disimpan terpusat di database Cloudflare D1 agar langsung aktif di
               semua perangkat dan browser pengunjung.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSaveTmdbKey} className="space-y-4">
-            {tmdbKeyError ? (
-              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200">
-                {tmdbKeyError}
+
+          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+            {/* Compact Google Drive Quick Auth inside Settings Modal */}
+            <GoogleDriveAuthCard
+              status={gdriveStatusQuery.data}
+              isLoading={gdriveStatusQuery.isLoading}
+              onStatusChange={() => {
+                void queryClient.invalidateQueries({ queryKey: ['admin-gdrive-status'] });
+              }}
+            />
+
+            <div className="h-px bg-line" />
+
+            <form id="cms-global-settings-form" onSubmit={handleSaveTmdbKey} className="space-y-4">
+              {tmdbKeyError ? (
+                <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200">
+                  {tmdbKeyError}
+                </div>
+              ) : null}
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  TMDB API Key (v3 / Bearer Token v4)
+                </label>
+                <Input
+                  value={tmdbKeyInput}
+                  onChange={(e) => setTmdbKeyInput(e.target.value)}
+                  placeholder="Masukkan API Key v3 atau Bearer Token v4..."
+                />
               </div>
-            ) : null}
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                TMDB API Key (v3 / Bearer Token v4)
-              </label>
-              <Input
-                value={tmdbKeyInput}
-                onChange={(e) => setTmdbKeyInput(e.target.value)}
-                placeholder="Masukkan API Key v3 atau Bearer Token v4..."
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                Video Source Worker URL (Opsional)
-              </label>
-              <Input
-                value={videoWorkerUrlInput}
-                onChange={(e) => setVideoWorkerUrlInput(e.target.value)}
-                placeholder="https://levistream-source.storage03.workers.dev"
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                URL Donasi (Opsional)
-              </label>
-              <Input
-                type="url"
-                value={donationUrlInput}
-                onChange={(e) => setDonationUrlInput(e.target.value)}
-                placeholder="https://saweria.co/username atau https://trakteer.id/username"
-              />
-              <p className="mt-1 text-[11px] text-zinc-400">
-                Mendukung tautan Saweria, Trakteer, Ko-fi, QRIS, atau halaman donasi lainnya.
-              </p>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                Catatan / Info Donasi (Opsional)
-              </label>
-              <textarea
-                rows={3}
-                maxLength={500}
-                value={donationNoteInput}
-                onChange={(e) => setDonationNoteInput(e.target.value)}
-                placeholder="Dukung operasional server LeviStream atau masukkan info rekening / e-wallet..."
-                className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-primary/60 focus:outline-none"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={savingTmdbKey}
-                onClick={() => setSettingsOpen(false)}
-              >
-                Batal
-              </Button>
-              <Button type="submit" disabled={savingTmdbKey}>
-                {savingTmdbKey ? 'Menyimpan...' : 'Simpan'}
-              </Button>
-            </div>
-          </form>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  Video Source Worker URL (Opsional)
+                </label>
+                <Input
+                  value={videoWorkerUrlInput}
+                  onChange={(e) => setVideoWorkerUrlInput(e.target.value)}
+                  placeholder="https://levistream-source.storage03.workers.dev"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  URL Donasi (Opsional)
+                </label>
+                <Input
+                  type="url"
+                  value={donationUrlInput}
+                  onChange={(e) => setDonationUrlInput(e.target.value)}
+                  placeholder="https://saweria.co/username atau https://trakteer.id/username"
+                />
+                <p className="mt-1 text-[11px] text-zinc-400">
+                  Mendukung tautan Saweria, Trakteer, Ko-fi, QRIS, atau halaman donasi lainnya.
+                </p>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  Catatan / Info Donasi (Opsional)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  value={donationNoteInput}
+                  onChange={(e) => setDonationNoteInput(e.target.value)}
+                  placeholder="Dukung operasional server LeviStream atau masukkan info rekening / e-wallet..."
+                  className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-primary/60 focus:outline-none"
+                />
+              </div>
+            </form>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-card/95 px-5 py-3.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={savingTmdbKey}
+              onClick={() => setSettingsOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              form="cms-global-settings-form"
+              size="sm"
+              disabled={savingTmdbKey}
+            >
+              {savingTmdbKey ? 'Menyimpan...' : 'Simpan'}
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </main>
