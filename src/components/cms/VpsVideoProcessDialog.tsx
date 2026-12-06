@@ -55,9 +55,11 @@ interface VpsVideoProcessDialogProps {
   vpsBaseUrl: string;
   vpsReachable: boolean;
   gdriveConnected: boolean;
+  gdriveCanUpload?: boolean;
   gdriveAccountEmail?: string | null;
   subsourceConfigured?: boolean;
   tmdbContext?: SubsourceTmdbContext;
+  autoApplyTarget?: StartVpsEncodeInput['autoApply'];
   onJobStartedBackground?: (job: VpsJobRecord) => void;
   onCompleteSelectUrl: (result: {
     streamUrl: string;
@@ -182,9 +184,11 @@ function VpsVideoProcessDialogBody({
   vpsBaseUrl,
   vpsReachable,
   gdriveConnected,
+  gdriveCanUpload = false,
   gdriveAccountEmail,
   subsourceConfigured = false,
   tmdbContext,
+  autoApplyTarget,
   onJobStartedBackground,
   onCompleteSelectUrl,
 }: VpsVideoProcessDialogProps) {
@@ -209,6 +213,7 @@ function VpsVideoProcessDialogBody({
   const [reencodeVideoMode, setReencodeVideoMode] = useState<'smart' | 'force'>('smart');
   const [audioBitrate, setAudioBitrate] = useState<'128k' | '192k' | '256k'>('192k');
   const [outputContainer, setOutputContainer] = useState<'mp4' | 'mkv'>('mp4');
+  const [outputDestination, setOutputDestination] = useState<'vps' | 'gdrive'>('vps');
   const [outputName, setOutputName] = useState(initialTitleHint || '');
 
   // Softsub tracks (no burn / no video re-encode)
@@ -328,6 +333,21 @@ function VpsVideoProcessDialogBody({
       return;
     }
 
+    if (outputDestination === 'gdrive') {
+      if (!gdriveConnected) {
+        setError(
+          'Google Drive belum terhubung. Hubungkan Google Drive di Pengaturan Global CMS (D1) terlebih dahulu atau pilih Server VPS.'
+        );
+        return;
+      }
+      if (!gdriveCanUpload) {
+        setError(
+          'Izin upload Google Drive belum aktif. Buka Pengaturan Global CMS (D1) lalu klik "Aktifkan Izin Upload" pada Google Drive.'
+        );
+        return;
+      }
+    }
+
     let sourcePayload: StartVpsEncodeInput['source'];
     if (sourceKind === 'vps') {
       if (!vpsRelPath.trim()) {
@@ -363,6 +383,7 @@ function VpsVideoProcessDialogBody({
         reencodeVideoMode,
         audioBitrate,
         outputContainer,
+        outputDestination,
         outputName: outputName.trim() || undefined,
         subtitles: subtitles.map((s) => ({
           subtitleId: s.subtitle.id,
@@ -370,6 +391,7 @@ function VpsVideoProcessDialogBody({
           title: s.title.trim() || s.language.toUpperCase(),
           isDefault: s.isDefault,
         })),
+        ...(autoApplyTarget ? { autoApply: autoApplyTarget } : {}),
       });
       void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
       const actionLabel =
@@ -378,8 +400,9 @@ function VpsVideoProcessDialogBody({
           : subtitles.length > 0
             ? 'Penggabungan subtitle'
             : 'Encode video';
+      const destLabel = outputDestination === 'gdrive' ? 'Google Drive' : 'VPS';
       showToast(
-        `${actionLabel} dimulai di background. Pantau progresnya di ikon notifikasi header.`,
+        `${actionLabel} → ${destLabel} dimulai di background. URL video akan otomatis diperbarui saat selesai.`,
         'success'
       );
       onOpenChange(false);
@@ -847,6 +870,98 @@ function VpsVideoProcessDialogBody({
                 />
               </div>
             </div>
+
+            {/* Output Upload Destination (VPS vs Google Drive) + Auto-Apply Info */}
+            <div className="space-y-2 border-t border-line pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-[11px] font-medium text-zinc-300">
+                  Tujuan Upload Hasil (Otomatis Mengisi URL Video)
+                </label>
+                <Badge variant={outputDestination === 'gdrive' ? 'emerald' : 'sky'} className="text-[9px]">
+                  {outputDestination === 'gdrive' ? 'Upload ke Google Drive' : 'Simpan di VPS'}
+                </Badge>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isJobActive}
+                  onClick={() => {
+                    setOutputDestination('vps');
+                    setError(null);
+                  }}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors',
+                    outputDestination === 'vps'
+                      ? 'border-sky-400/50 bg-sky-500/15 text-white'
+                      : 'border-line bg-card/80 text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+                  )}
+                >
+                  <Server
+                    className={cn(
+                      'size-4 shrink-0',
+                      outputDestination === 'vps' ? 'text-sky-300' : 'text-zinc-500'
+                    )}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold">Server VPS</p>
+                    <p className="truncate text-[10px] text-zinc-400">Simpan lokal &amp; stream cepat</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isJobActive}
+                  onClick={() => {
+                    setOutputDestination('gdrive');
+                    setError(null);
+                  }}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors',
+                    outputDestination === 'gdrive'
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-white'
+                      : 'border-line bg-card/80 text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+                  )}
+                >
+                  <HardDrive
+                    className={cn(
+                      'size-4 shrink-0',
+                      outputDestination === 'gdrive' ? 'text-emerald-300' : 'text-zinc-500'
+                    )}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold">Google Drive</p>
+                    <p className="truncate text-[10px] text-zinc-400">
+                      {!gdriveConnected
+                        ? 'Belum terhubung'
+                        : !gdriveCanUpload
+                          ? 'Perlu izin upload'
+                          : 'Folder CineVault Uploads'}
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {outputDestination === 'gdrive' && (!gdriveConnected || !gdriveCanUpload) ? (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    {!gdriveConnected
+                      ? 'Google Drive belum terhubung. Hubungkan akun Google Drive di Pengaturan Global CMS (D1) terlebih dahulu.'
+                      : 'Akun Google Drive terhubung dengan izin baca saja. Buka Pengaturan Global CMS (D1) lalu klik "Aktifkan Izin Upload" sekali agar VPS dapat mengunggah video ke Drive.'}
+                  </span>
+                </div>
+              ) : autoApplyTarget ? (
+                <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-1.5 text-[11px] text-emerald-200">
+                  <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+                  <span>
+                    {autoApplyTarget.postId
+                      ? `Saat selesai diunggah ke ${outputDestination === 'gdrive' ? 'Google Drive' : 'VPS'}, URL ${targetLabel} konten ini akan otomatis diperbarui.`
+                      : `Saat selesai diunggah ke ${outputDestination === 'gdrive' ? 'Google Drive' : 'VPS'}, URL ${targetLabel} akan otomatis mengisi draft konten baru Anda.`}
+                  </span>
+                </div>
+              ) : null}
+            </div>
           </div>
 
           {/* 3. Add Subtitle Softsub (No Burn / No Video Re-encode) */}
@@ -1060,8 +1175,8 @@ function VpsVideoProcessDialogBody({
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-card/95 px-5 py-3.5">
           <span className="font-mono text-[10px] text-zinc-400">
             {optimizeStream
-              ? `Output: ${outputContainer.toUpperCase()} • ${reencodeVideoMode === 'smart' ? 'Smart Copy' : 'H.264'}${convertAudioAac ? ` + AAC ${audioBitrate}` : ''}`
-              : `Mux Softsub: ${outputContainer.toUpperCase()} (No Video Re-encode)`}
+              ? `${outputContainer.toUpperCase()} • ${reencodeVideoMode === 'smart' ? 'Smart Copy' : 'H.264'}${convertAudioAac ? ` + AAC ${audioBitrate}` : ''} → ${outputDestination === 'gdrive' ? 'Drive' : 'VPS'}`
+              : `Softsub ${outputContainer.toUpperCase()} (No Re-encode) → ${outputDestination === 'gdrive' ? 'Drive' : 'VPS'}`}
           </span>
           <div className="flex items-center gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>

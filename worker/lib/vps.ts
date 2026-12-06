@@ -1,4 +1,87 @@
+import { timingSafeEqual } from './crypto';
 import type { Env } from '../types';
+
+export type VpsAutoApplyTargetKind = 'main' | 'backup' | 'episode' | 'episode-backup';
+
+export interface VpsCallbackClaims {
+  purpose: 'vps_callback_v1';
+  allowGdriveRefresh?: boolean;
+  postId?: number;
+  targetKind?: VpsAutoApplyTargetKind;
+  backupIndex?: number;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  exp: number;
+}
+
+const cbEncoder = new TextEncoder();
+const cbDecoder = new TextDecoder();
+
+function toB64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromB64Url(str: string): Uint8Array {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (str.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export async function signVpsCallbackToken(
+  claims: Omit<VpsCallbackClaims, 'purpose' | 'exp'>,
+  secret: string,
+  ttlSeconds = 60 * 60 * 12
+): Promise<string> {
+  const payload: VpsCallbackClaims = {
+    ...claims,
+    purpose: 'vps_callback_v1',
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const encoded = toB64Url(cbEncoder.encode(JSON.stringify(payload)));
+  const key = await crypto.subtle.importKey(
+    'raw',
+    cbEncoder.encode(`vps-cb:${secret}`),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, cbEncoder.encode(encoded));
+  return `${encoded}.${toB64Url(new Uint8Array(sig))}`;
+}
+
+export async function verifyVpsCallbackToken(
+  token: string,
+  secret: string
+): Promise<VpsCallbackClaims | null> {
+  if (!token || !secret) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sigB64] = parts;
+  try {
+    const key = await crypto.subtle.importKey(
+      'raw',
+      cbEncoder.encode(`vps-cb:${secret}`),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const expectedSig = new Uint8Array(
+      await crypto.subtle.sign('HMAC', key, cbEncoder.encode(encoded))
+    );
+    const providedSig = fromB64Url(sigB64);
+    if (!timingSafeEqual(expectedSig, providedSig)) return null;
+    const parsed = JSON.parse(cbDecoder.decode(fromB64Url(encoded))) as VpsCallbackClaims;
+    if (parsed.purpose !== 'vps_callback_v1') return null;
+    if (typeof parsed.exp !== 'number' || parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 export const VPS_SETTINGS_KEYS = {
   BACKEND_URL: 'vps_backend_url',

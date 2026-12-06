@@ -24,6 +24,7 @@ class TrackedJob:
     progress: int = 0
     subtitle_count: int = 0
     optimize_stream: bool = False
+    output_destination: str = "vps"
     read: bool = False
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
@@ -42,6 +43,7 @@ class TrackedJob:
             "progress": self.progress,
             "subtitleCount": self.subtitle_count,
             "optimizeStream": self.optimize_stream,
+            "outputDestination": self.output_destination,
             "read": self.read,
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
@@ -78,6 +80,7 @@ class TrackedJob:
             progress=progress,
             subtitle_count=sub_count,
             optimize_stream=bool(raw.get("optimizeStream")),
+            output_destination="gdrive" if raw.get("outputDestination") == "gdrive" else "vps",
             read=bool(raw.get("read")),
             created_at=str(raw.get("createdAt") or now_iso),
             updated_at=str(raw.get("updatedAt") or now_iso),
@@ -163,6 +166,7 @@ class JobStore:
         title: str,
         subtitle_count: int = 0,
         optimize_stream: bool = False,
+        output_destination: str = "vps",
     ) -> TrackedJob:
         job_id = f"job_{hex(int(time.time() * 1000))[2:]}_{secrets.token_hex(4)}"
         job = TrackedJob(
@@ -172,6 +176,7 @@ class JobStore:
             stage=stage,
             subtitle_count=max(0, int(subtitle_count)),
             optimize_stream=bool(optimize_stream),
+            output_destination="gdrive" if output_destination == "gdrive" else "vps",
             read=False,
         )
         self.jobs[job_id] = job

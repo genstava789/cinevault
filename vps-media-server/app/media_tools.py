@@ -789,3 +789,193 @@ async def process_video_with_tools(
         "sizeBytes": final_abs.stat().st_size,
         "probe": final_probe,
     }
+
+
+async def _find_or_create_gdrive_folder(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    folder_name: str,
+) -> str | None:
+    try:
+        escaped = folder_name.replace("\\", "\\\\").replace("'", "\\'")
+        q = (
+            f"name = '{escaped}' and mimeType = 'application/vnd.google-apps.folder' "
+            "and 'root' in parents and trashed = false"
+        )
+        list_resp = await client.get(
+            "https://www.googleapis.com/drive/v3/files",
+            params={"q": q, "fields": "files(id,name)", "pageSize": "1"},
+            headers=headers,
+            timeout=15.0,
+        )
+        if list_resp.status_code == 200:
+            files = (list_resp.json() or {}).get("files") or []
+            if files and isinstance(files[0], dict) and files[0].get("id"):
+                return str(files[0]["id"])
+
+        create_resp = await client.post(
+            "https://www.googleapis.com/drive/v3/files",
+            params={"fields": "id"},
+            headers={**headers, "Content-Type": "application/json; charset=UTF-8"},
+            json={
+                "name": folder_name,
+                "mimeType": "application/vnd.google-apps.folder",
+                "parents": ["root"],
+            },
+            timeout=15.0,
+        )
+        if create_resp.status_code in (200, 201):
+            fid = (create_resp.json() or {}).get("id")
+            if fid:
+                return str(fid)
+    except Exception:
+        return None
+    return None
+
+
+async def upload_file_to_google_drive(
+    *,
+    abs_path: Path,
+    file_name: str,
+    extension: str,
+    access_token: str,
+    cancel_event: asyncio.Event,
+    folder_name: str = "CineVault Uploads",
+    on_progress: ProgressCallback | None = None,
+) -> dict[str, Any]:
+    if not abs_path.is_file():
+        raise ValueError("File hasil proses tidak ditemukan untuk diunggah ke Google Drive.")
+    if not access_token.strip():
+        raise ValueError("Token akses Google Drive tidak tersedia.")
+
+    file_size = abs_path.stat().st_size
+    if file_size <= 0:
+        raise ValueError("File hasil proses kosong dan tidak dapat diunggah ke Google Drive.")
+
+    safe_ext = "mkv" if extension == "mkv" else "mp4"
+    mime_type = "video/x-matroska" if safe_ext == "mkv" else "video/mp4"
+    clean_name = f"{sanitize_base_filename(file_name, 'video')}.{safe_ext}"
+    auth_headers = {"Authorization": f"Bearer {access_token.strip()}"}
+
+    if on_progress:
+        on_progress("Menyiapkan upload ke Google Drive...", 2)
+
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=httpx.Timeout(120.0, connect=20.0),
+    ) as client:
+        folder_id = await _find_or_create_gdrive_folder(client, auth_headers, folder_name)
+        metadata: dict[str, Any] = {"name": clean_name, "mimeType": mime_type}
+        if folder_id:
+            metadata["parents"] = [folder_id]
+
+        init_resp = await client.post(
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={"uploadType": "resumable", "fields": "id,name,size,mimeType"},
+            headers={
+                **auth_headers,
+                "Content-Type": "application/json; charset=UTF-8",
+                "X-Upload-Content-Type": mime_type,
+                "X-Upload-Content-Length": str(file_size),
+            },
+            json=metadata,
+            timeout=30.0,
+        )
+
+        if init_resp.status_code == 401:
+            raise ValueError(
+                "Sesi Google Drive kedaluwarsa saat mulai upload. Silakan login ulang Google Drive di CMS."
+            )
+        if init_resp.status_code == 403:
+            raise ValueError(
+                "Izin upload Google Drive ditolak (403). Aktifkan ulang izin upload Google Drive di Pengaturan CMS atau periksa kuota penyimpanan Drive."
+            )
+        if init_resp.status_code not in (200, 201):
+            raise ValueError(
+                f"Google Drive menolak inisialisasi upload (HTTP {init_resp.status_code})."
+            )
+
+        session_uri = init_resp.headers.get("location")
+        if not session_uri:
+            raise ValueError("Google Drive tidak mengembalikan URL sesi resumable upload.")
+
+        # 8 MB chunk size (multiple of 256 KiB as required by Google resumable uploads)
+        chunk_size = 8 * 1024 * 1024
+        uploaded = 0
+        final_payload: dict[str, Any] | None = None
+
+        with abs_path.open("rb") as fh:
+            while uploaded < file_size:
+                if cancel_event.is_set():
+                    raise ValueError("Upload ke Google Drive dibatalkan.")
+
+                chunk = fh.read(chunk_size)
+                if not chunk:
+                    break
+                start = uploaded
+                end = uploaded + len(chunk) - 1
+                chunk_headers = {
+                    "Content-Length": str(len(chunk)),
+                    "Content-Type": mime_type,
+                    "Content-Range": f"bytes {start}-{end}/{file_size}",
+                }
+
+                resp: httpx.Response | None = None
+                for attempt in range(2):
+                    try:
+                        resp = await client.put(
+                            session_uri,
+                            content=chunk,
+                            headers=chunk_headers,
+                        )
+                    except httpx.HTTPError as exc:
+                        if attempt == 1:
+                            raise ValueError(f"Koneksi upload Google Drive terputus: {exc}") from exc
+                        await asyncio.sleep(2.0)
+                        continue
+                    if resp.status_code >= 500 and attempt == 0:
+                        await asyncio.sleep(2.0)
+                        continue
+                    break
+
+                assert resp is not None
+                if resp.status_code == 308:
+                    uploaded = end + 1
+                    pct = min(98, int((uploaded / file_size) * 100))
+                    if on_progress:
+                        mb_done = uploaded / (1024 * 1024)
+                        mb_total = file_size / (1024 * 1024)
+                        on_progress(
+                            f"Mengunggah ke Google Drive ({mb_done:.1f} / {mb_total:.1f} MB)...",
+                            pct,
+                        )
+                elif resp.status_code in (200, 201):
+                    uploaded = end + 1
+                    final_payload = resp.json()
+                    if on_progress:
+                        on_progress("Upload ke Google Drive selesai!", 100)
+                    break
+                elif resp.status_code == 401:
+                    raise ValueError("Sesi Google Drive kedaluwarsa saat mengunggah video.")
+                elif resp.status_code == 403:
+                    raise ValueError(
+                        "Upload Google Drive ditolak (403). Periksa izin drive.file atau kuota penyimpanan Drive Anda."
+                    )
+                else:
+                    raise ValueError(
+                        f"Upload ke Google Drive gagal (HTTP {resp.status_code})."
+                    )
+
+        if not final_payload or not final_payload.get("id"):
+            raise ValueError("Google Drive tidak mengembalikan ID file hasil upload.")
+
+        file_id = str(final_payload["id"]).strip()
+        if not is_valid_drive_file_id(file_id):
+            raise ValueError("ID file hasil upload Google Drive tidak valid.")
+
+        return {
+            "fileId": file_id,
+            "fileName": str(final_payload.get("name") or clean_name),
+            "extension": safe_ext,
+            "sizeBytes": file_size,
+        }

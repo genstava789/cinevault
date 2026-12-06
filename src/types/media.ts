@@ -265,6 +265,7 @@ export interface GoogleDriveAccountProfile {
 export interface GoogleDriveStatus {
   configured: boolean;
   connected: boolean;
+  canUpload?: boolean;
   credentialsUrl: string;
   projectId: string | null;
   clientIdMasked: string | null;
@@ -393,6 +394,14 @@ export interface VpsJobResult {
   extension: 'mp4' | 'mkv';
   sizeBytes: number;
   streamUrl: string;
+  destination?: 'vps' | 'gdrive';
+  gdriveFileId?: string | null;
+  autoApplied?: boolean;
+  autoApplyPostId?: number | null;
+  autoApplyPostTitle?: string | null;
+  autoApplyLabel?: string | null;
+  autoApplyTargetKind?: 'main' | 'backup' | 'episode' | 'episode-backup' | string | null;
+  autoApplyError?: string | null;
   probe?: VpsMediaProbe;
 }
 
@@ -405,6 +414,7 @@ export interface VpsJobRecord {
   progress: number;
   subtitleCount?: number;
   optimizeStream?: boolean;
+  outputDestination?: 'vps' | 'gdrive';
   read?: boolean;
   createdAt: string;
   updatedAt: string;

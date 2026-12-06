@@ -20,6 +20,7 @@ import {
   GDRIVE_OAUTH_SCOPES,
   GDRIVE_SETTINGS_KEYS,
   getValidGdriveAccessToken,
+  hasGdriveUploadScope,
   isValidDriveFileId,
   isValidDriveId,
   maskClientId,
@@ -79,6 +80,9 @@ import {
   MAX_SUBTITLE_BYTES,
   normalizeVpsBaseUrl,
   saveVpsConfig,
+  signVpsCallbackToken,
+  verifyVpsCallbackToken,
+  type VpsAutoApplyTargetKind,
 } from './lib/vps';
 import type {
   BookmarkRecord,
@@ -2463,6 +2467,7 @@ app.get('/api/admin/gdrive/status', async (c) => {
   return c.json({
     configured: Boolean(config),
     connected,
+    canUpload: connected && hasGdriveUploadScope(tokens?.scope),
     credentialsUrl: credentialsUrl || '',
     projectId: config?.project_id ?? null,
     clientIdMasked: config ? maskClientId(config.client_id) : null,
@@ -3444,13 +3449,124 @@ app.post('/api/admin/vps/process/encode', async (c) => {
     rawSource.accessToken = tokenResult.accessToken;
   }
 
+  const outputDestination: 'vps' | 'gdrive' =
+    rawBody.outputDestination === 'gdrive' ? 'gdrive' : 'vps';
+  const requestOrigin = new URL(c.req.url).origin;
+
+  let gdriveUploadAccessToken: string | undefined;
+  if (outputDestination === 'gdrive') {
+    const tokenResult = await getValidGdriveAccessToken(c.env);
+    if (!tokenResult.ok) {
+      return c.json({ ok: false, code: tokenResult.code, error: tokenResult.error }, 401);
+    }
+    if (!hasGdriveUploadScope(tokenResult.tokens.scope)) {
+      return c.json(
+        {
+          ok: false,
+          code: 'GDRIVE_UPLOAD_SCOPE_REQUIRED',
+          error:
+            'Izin upload Google Drive belum aktif pada sesi login saat ini. Buka Pengaturan Global CMS (D1) lalu klik "Aktifkan Izin Upload" pada Google Drive terlebih dahulu.',
+        },
+        403
+      );
+    }
+    gdriveUploadAccessToken = tokenResult.accessToken;
+  }
+
+  // Parse optional auto-apply target so VPS can automatically update the D1 post on completion
+  const rawAutoApply =
+    rawBody.autoApply && typeof rawBody.autoApply === 'object'
+      ? (rawBody.autoApply as Record<string, unknown>)
+      : null;
+  const rawPostId = rawAutoApply ? Number(rawAutoApply.postId) : Number.NaN;
+  const validPostId = Number.isInteger(rawPostId) && rawPostId > 0 ? rawPostId : null;
+  const rawTargetKind = typeof rawAutoApply?.targetKind === 'string' ? rawAutoApply.targetKind : '';
+  const validTargetKind: VpsAutoApplyTargetKind | null =
+    rawTargetKind === 'main' ||
+    rawTargetKind === 'backup' ||
+    rawTargetKind === 'episode' ||
+    rawTargetKind === 'episode-backup'
+      ? rawTargetKind
+      : null;
+  const rawBackupIdx =
+    rawAutoApply && typeof rawAutoApply.backupIndex === 'number'
+      ? Math.trunc(rawAutoApply.backupIndex)
+      : undefined;
+  const validBackupIndex =
+    rawBackupIdx !== undefined && rawBackupIdx >= 0 && rawBackupIdx <= 3 ? rawBackupIdx : undefined;
+  const rawSeasonNum =
+    rawAutoApply && typeof rawAutoApply.seasonNumber === 'number'
+      ? Math.trunc(rawAutoApply.seasonNumber)
+      : undefined;
+  const rawEpNum =
+    rawAutoApply && typeof rawAutoApply.episodeNumber === 'number'
+      ? Math.trunc(rawAutoApply.episodeNumber)
+      : undefined;
+
   const config = await getResolvedVpsConfig(c.env);
+  const callbackSecret = getJwtSecret(c.env) || config.apiKey;
+  let callbackToken: string | undefined;
+  let callbackUrl: string | undefined;
+  let gdriveRefreshUrl: string | undefined;
+
+  if (callbackSecret && (outputDestination === 'gdrive' || (validPostId && validTargetKind))) {
+    callbackToken = await signVpsCallbackToken(
+      {
+        allowGdriveRefresh: outputDestination === 'gdrive',
+        ...(validPostId && validTargetKind
+          ? {
+              postId: validPostId,
+              targetKind: validTargetKind,
+              ...(validBackupIndex !== undefined ? { backupIndex: validBackupIndex } : {}),
+              ...(rawSeasonNum !== undefined ? { seasonNumber: rawSeasonNum } : {}),
+              ...(rawEpNum !== undefined ? { episodeNumber: rawEpNum } : {}),
+            }
+          : {}),
+      },
+      callbackSecret
+    );
+    if (validPostId && validTargetKind) {
+      callbackUrl = `${requestOrigin}/api/internal/vps/job-complete`;
+    }
+    if (outputDestination === 'gdrive') {
+      gdriveRefreshUrl = `${requestOrigin}/api/internal/vps/gdrive-token`;
+    }
+  }
+
+  const forwardedBody: Record<string, unknown> = {
+    source: rawSource,
+    optimizeStream: rawBody.optimizeStream,
+    convertAudioAac: rawBody.convertAudioAac,
+    reencodeVideoMode: rawBody.reencodeVideoMode,
+    audioBitrate: rawBody.audioBitrate,
+    outputContainer: rawBody.outputContainer,
+    outputName: rawBody.outputName,
+    subtitles: rawBody.subtitles,
+    outputDestination,
+    workerPublicOrigin: requestOrigin,
+    ...(gdriveUploadAccessToken ? { gdriveUploadAccessToken } : {}),
+    ...(callbackToken ? { callbackToken } : {}),
+    ...(callbackUrl ? { callbackUrl } : {}),
+    ...(gdriveRefreshUrl ? { gdriveRefreshUrl } : {}),
+    ...(rawAutoApply
+      ? {
+          autoApplyLabel:
+            typeof rawAutoApply.targetLabel === 'string'
+              ? rawAutoApply.targetLabel.trim().slice(0, 80)
+              : undefined,
+          autoApplyPostTitle:
+            typeof rawAutoApply.postTitle === 'string'
+              ? rawAutoApply.postTitle.trim().slice(0, 120)
+              : undefined,
+          autoApplyPostId: validPostId ?? undefined,
+          autoApplyTargetKind: validTargetKind ?? undefined,
+        }
+      : {}),
+  };
+
   const res = await callVpsApi(config, '/api/vps/process/encode', {
     method: 'POST',
-    body: {
-      ...rawBody,
-      source: rawSource,
-    },
+    body: forwardedBody,
     timeoutMs: 20_000,
   });
 
@@ -3459,6 +3575,156 @@ app.post('/api/admin/vps/process/encode', async (c) => {
     return c.json({ ok: false, code: res.code, error: res.error }, res.status);
   }
   return c.json(res.data, 202);
+});
+
+// ---------- Internal Signed Callbacks from VPS Backend (Auto-Apply URL & Drive Token Refresh) ----------
+
+app.post('/api/internal/vps/gdrive-token', async (c) => {
+  const authHeader = (c.req.header('Authorization') || '').trim();
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const vpsCfg = await getResolvedVpsConfig(c.env);
+  const secret = getJwtSecret(c.env) || vpsCfg.apiKey;
+  const claims = await verifyVpsCallbackToken(token, secret);
+  if (!claims || !claims.allowGdriveRefresh) {
+    return c.json({ ok: false, error: 'Token callback tidak valid.' }, 401);
+  }
+
+  const tokenResult = await getValidGdriveAccessToken(c.env);
+  c.header('Cache-Control', 'no-store');
+  if (!tokenResult.ok) {
+    return c.json({ ok: false, code: tokenResult.code, error: tokenResult.error }, 401);
+  }
+  if (!hasGdriveUploadScope(tokenResult.tokens.scope)) {
+    return c.json(
+      { ok: false, code: 'GDRIVE_UPLOAD_SCOPE_REQUIRED', error: 'Izin upload Drive belum aktif.' },
+      403
+    );
+  }
+  return c.json({ ok: true, accessToken: tokenResult.accessToken });
+});
+
+app.post('/api/internal/vps/job-complete', async (c) => {
+  if (!c.env.DB) {
+    return c.json({ ok: false, error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const authHeader = (c.req.header('Authorization') || '').trim();
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const vpsCfg = await getResolvedVpsConfig(c.env);
+  const secret = getJwtSecret(c.env) || vpsCfg.apiKey;
+  const claims = await verifyVpsCallbackToken(token, secret);
+  if (!claims || !claims.postId || !claims.targetKind) {
+    return c.json({ ok: false, error: 'Token callback auto-apply tidak valid.' }, 401);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const streamUrl = typeof rawBody.streamUrl === 'string' ? rawBody.streamUrl.trim() : '';
+  if (!isSafeHttpUrl(streamUrl) || streamUrl.length > 2048) {
+    return c.json({ ok: false, error: 'streamUrl tidak valid.' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const postId = claims.postId;
+  const targetKind = claims.targetKind;
+
+  try {
+    const existingPost = await c.env.DB.prepare(
+      'SELECT id, video_url, video_servers FROM posts WHERE id = ? LIMIT 1'
+    )
+      .bind(postId)
+      .first<{ id: number; video_url: string; video_servers: string | null }>();
+
+    if (!existingPost) {
+      return c.json({ ok: false, error: 'Postingan tujuan tidak ditemukan.' }, 404);
+    }
+
+    if (targetKind === 'main') {
+      await c.env.DB.prepare('UPDATE posts SET video_url = ?, updated_at = ? WHERE id = ?')
+        .bind(streamUrl, nowIso, postId)
+        .run();
+    } else if (targetKind === 'backup') {
+      let servers: string[] = [];
+      if (existingPost.video_servers) {
+        try {
+          const parsed = JSON.parse(existingPost.video_servers);
+          if (Array.isArray(parsed)) {
+            servers = parsed.filter((s): s is string => typeof s === 'string');
+          }
+        } catch {
+          servers = [];
+        }
+      }
+      const idx = Math.max(0, Math.min(3, claims.backupIndex ?? servers.length));
+      while (servers.length <= idx) servers.push('');
+      servers[idx] = streamUrl;
+      const cleaned = servers.map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 4);
+      await c.env.DB.prepare('UPDATE posts SET video_servers = ?, updated_at = ? WHERE id = ?')
+        .bind(cleaned.length > 0 ? JSON.stringify(cleaned) : null, nowIso, postId)
+        .run();
+    } else if (
+      (targetKind === 'episode' || targetKind === 'episode-backup') &&
+      typeof claims.seasonNumber === 'number' &&
+      typeof claims.episodeNumber === 'number'
+    ) {
+      const epRow = await c.env.DB.prepare(
+        'SELECT id, video_url, video_servers FROM episodes WHERE post_id = ? AND season_number = ? AND episode_number = ? LIMIT 1'
+      )
+        .bind(postId, claims.seasonNumber, claims.episodeNumber)
+        .first<{ id: number; video_url: string; video_servers: string | null }>();
+
+      if (targetKind === 'episode') {
+        if (epRow) {
+          await c.env.DB.prepare('UPDATE episodes SET video_url = ? WHERE id = ?')
+            .bind(streamUrl, epRow.id)
+            .run();
+        } else {
+          await c.env.DB.prepare(
+            `INSERT INTO episodes (post_id, season_number, episode_number, title, video_url, video_servers, created_at)
+             VALUES (?, ?, ?, ?, ?, NULL, ?)`
+          )
+            .bind(
+              postId,
+              claims.seasonNumber,
+              claims.episodeNumber,
+              `Episode ${claims.episodeNumber}`,
+              streamUrl,
+              nowIso
+            )
+            .run();
+        }
+      } else if (epRow) {
+        let epServers: string[] = [];
+        if (epRow.video_servers) {
+          try {
+            const parsed = JSON.parse(epRow.video_servers);
+            if (Array.isArray(parsed)) {
+              epServers = parsed.filter((s): s is string => typeof s === 'string');
+            }
+          } catch {
+            epServers = [];
+          }
+        }
+        const idx = Math.max(0, Math.min(3, claims.backupIndex ?? epServers.length));
+        while (epServers.length <= idx) epServers.push('');
+        epServers[idx] = streamUrl;
+        const cleaned = epServers.map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 4);
+        await c.env.DB.prepare('UPDATE episodes SET video_servers = ? WHERE id = ?')
+          .bind(cleaned.length > 0 ? JSON.stringify(cleaned) : null, epRow.id)
+          .run();
+      }
+      await c.env.DB.prepare('UPDATE posts SET updated_at = ? WHERE id = ?')
+        .bind(nowIso, postId)
+        .run();
+    }
+
+    c.header('Cache-Control', 'no-store');
+    return c.json({ ok: true, applied: true, postId, targetKind, streamUrl });
+  } catch (err) {
+    console.error('POST /api/internal/vps/job-complete error:', err);
+    return c.json({ ok: false, error: 'Gagal memperbarui URL postingan di database D1.' }, 500);
+  }
 });
 
 app.get('/api/admin/vps/jobs', async (c) => {

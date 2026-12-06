@@ -56,6 +56,12 @@ import {
   logoutAccount,
   saveAppSettings,
 } from '@/lib/api';
+import {
+  clearPendingPostDraft,
+  type PendingNewPostDraft,
+  readPendingPostDraft,
+  subscribePendingPostDraft,
+} from '@/lib/pendingPostDraft';
 import { SITE_NAME, usePageSeo } from '@/lib/seo';
 import {
   getTmdbCredential,
@@ -100,6 +106,9 @@ export function AdminPage() {
   // Modals state
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<PostRecord | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<PendingNewPostDraft | null>(() =>
+    readPendingPostDraft()
+  );
   const [deletingPost, setDeletingPost] = useState<PostRecord | null>(null);
   const [deletePending, setDeletePending] = useState(false);
 
@@ -111,6 +120,10 @@ export function AdminPage() {
   const [savingTmdbKey, setSavingTmdbKey] = useState(false);
   const [tmdbKeyError, setTmdbKeyError] = useState<string | null>(null);
   const [nowIso] = useState(() => new Date().toISOString());
+
+  useEffect(() => {
+    return subscribePendingPostDraft(setPendingDraft);
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -395,6 +408,7 @@ export function AdminPage() {
 
   const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled);
   const gdriveConnected = Boolean(gdriveStatusQuery.data?.connected);
+  const gdriveCanUpload = Boolean(gdriveStatusQuery.data?.canUpload);
   const gdriveAccountEmail = gdriveStatusQuery.data?.account?.email ?? null;
   const vpsConfigured = Boolean(vpsStatusQuery.data?.configured);
   const vpsReachable = Boolean(vpsStatusQuery.data?.reachable);
@@ -427,6 +441,48 @@ export function AdminPage() {
 
   return (
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-24 sm:px-6 md:px-10 md:pt-28 md:pb-16 lg:px-14">
+      {/* Pending New-Post Draft Ready Banner (auto-filled from completed VPS/Drive upload) */}
+      {pendingDraft?.appliedStreamUrl ? (
+        <div className="mb-5 flex flex-col items-start justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 rounded-xl bg-emerald-500/20 p-2 text-emerald-300">
+              <CheckCircle2 className="size-4" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-white">
+                Video Selesai Diunggah ke{' '}
+                {pendingDraft.appliedDestination === 'gdrive' ? 'Google Drive' : 'VPS'}!
+              </p>
+              <p className="mt-0.5 text-xs text-zinc-300">
+                URL <strong>{pendingDraft.target.label}</strong> sudah otomatis terisi untuk draft{' '}
+                <strong>{pendingDraft.form.title || 'Konten Baru'}</strong>. Lanjutkan untuk
+                mempublikasikan.
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => clearPendingPostDraft()}
+            >
+              Buang
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setEditingPost(null);
+                setEditorOpen(true);
+              }}
+            >
+              Lanjutkan &amp; Publikasikan
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {/* TMDB Unconfigured Banner */}
       {!tmdbConfigured ? (
         <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/8 p-4 sm:flex-row sm:items-center">
@@ -1026,8 +1082,10 @@ export function AdminPage() {
         open={editorOpen}
         onOpenChange={setEditorOpen}
         editingPost={editingPost}
+        pendingDraft={pendingDraft}
         s3Enabled={s3Enabled}
         gdriveConnected={gdriveConnected}
+        gdriveCanUpload={gdriveCanUpload}
         gdriveAccountEmail={gdriveAccountEmail}
         vpsConfigured={vpsConfigured}
         vpsReachable={vpsReachable}

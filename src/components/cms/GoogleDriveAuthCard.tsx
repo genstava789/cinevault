@@ -244,53 +244,78 @@ export function GoogleDriveAuthCard({
 
       {/* Connected Account Summary */}
       {connected && account ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2">
-          <div className="flex min-w-0 items-center gap-2">
-            {account.picture ? (
-              <img
-                src={account.picture}
-                alt={account.name || account.email || 'Akun Google'}
-                className="size-6 shrink-0 rounded-full object-cover ring-1 ring-white/15"
-                referrerPolicy="no-referrer"
-              />
-            ) : null}
-            <div className="min-w-0">
-              <p className="truncate text-xs font-medium text-white">
-                {account.name || account.email || 'Akun Google'}
-              </p>
-              {account.email && account.name ? (
-                <p className="truncate font-mono text-[10px] text-zinc-400">{account.email}</p>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {account.picture ? (
+                <img
+                  src={account.picture}
+                  alt={account.name || account.email || 'Akun Google'}
+                  className="size-6 shrink-0 rounded-full object-cover ring-1 ring-white/15"
+                  referrerPolicy="no-referrer"
+                />
               ) : null}
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-white">
+                  {account.name || account.email || 'Akun Google'}
+                </p>
+                {account.email && account.name ? (
+                  <p className="truncate font-mono text-[10px] text-zinc-400">{account.email}</p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                variant="glass"
+                size="sm"
+                onClick={() => setEditingConfig((prev) => !prev)}
+                className="h-7 px-2.5 text-[11px]"
+              >
+                <Link2 className="size-3 text-indigo-300" />
+                {editingConfig ? 'Tutup' : 'Ganti'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busyAction !== null}
+                onClick={() => void handleLogoutDrive(false)}
+                className="h-7 px-2.5 text-[11px]"
+              >
+                {busyAction === 'logout' ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <LogOut className="size-3 text-rose-300" />
+                )}
+                Logout
+              </Button>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              type="button"
-              variant="glass"
-              size="sm"
-              onClick={() => setEditingConfig((prev) => !prev)}
-              className="h-7 px-2.5 text-[11px]"
-            >
-              <Link2 className="size-3 text-indigo-300" />
-              {editingConfig ? 'Tutup' : 'Ganti'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busyAction !== null}
-              onClick={() => void handleLogoutDrive(false)}
-              className="h-7 px-2.5 text-[11px]"
-            >
-              {busyAction === 'logout' ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                <LogOut className="size-3 text-rose-300" />
-              )}
-              Logout
-            </Button>
-          </div>
+          {!status?.canUpload ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+              <span>
+                Sesi saat ini hanya izin baca. Aktifkan izin <strong>drive.file</strong> agar hasil
+                encode/subtitle VPS bisa langsung diunggah ke Google Drive.
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busyAction !== null}
+                onClick={() => handleTriggerQuickAuth()}
+                className="h-7 shrink-0 px-2.5 text-[11px]"
+              >
+                {busyAction === 'auth' ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <HardDrive className="size-3" />
+                )}
+                Aktifkan Izin Upload
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

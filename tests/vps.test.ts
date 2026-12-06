@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import app from '../worker/index';
 import { signJwt } from '../worker/lib/crypto';
+import { hasGdriveUploadScope } from '../worker/lib/gdrive';
 import {
   extractGdriveInfoFromStreamUrl,
   extractSubtitleExt,
   maskSecretPreview,
   normalizeVpsBaseUrl,
+  signVpsCallbackToken,
+  verifyVpsCallbackToken,
 } from '../worker/lib/vps';
 import type { Env } from '../worker/types';
 
@@ -206,5 +209,98 @@ describe('Worker VPS Admin Proxy Integration', () => {
         )
       ).status
     ).toBe(400);
+  });
+
+  it('validates Google Drive upload scope and signed VPS auto-apply callback tokens', async () => {
+    expect(hasGdriveUploadScope('https://www.googleapis.com/auth/drive.readonly')).toBe(false);
+    expect(
+      hasGdriveUploadScope(
+        'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file'
+      )
+    ).toBe(true);
+    expect(hasGdriveUploadScope('https://www.googleapis.com/auth/drive')).toBe(true);
+
+    const secret = baseEnv.JWT_SECRET!;
+    const cbToken = await signVpsCallbackToken(
+      { postId: 4, targetKind: 'main', allowGdriveRefresh: true },
+      secret,
+      300
+    );
+    const verified = await verifyVpsCallbackToken(cbToken, secret);
+    expect(verified).toMatchObject({
+      purpose: 'vps_callback_v1',
+      postId: 4,
+      targetKind: 'main',
+      allowGdriveRefresh: true,
+    });
+    expect(await verifyVpsCallbackToken(`${cbToken}tamper`, secret)).toBeNull();
+    expect(await verifyVpsCallbackToken(cbToken, 'wrong-secret')).toBeNull();
+
+    // Test POST /api/internal/vps/job-complete updates posts.video_url in mock D1
+    const postsMap = new Map<number, { id: number; video_url: string; video_servers: string | null }>([
+      [4, { id: 4, video_url: 'https://old.example/a.mp4', video_servers: null }],
+    ]);
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async first<T>() {
+            if (sql.includes('FROM posts WHERE id = ?')) {
+              return (postsMap.get(Number(bound[0])) ?? null) as T | null;
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes('UPDATE posts SET video_url = ?')) {
+              const p = postsMap.get(Number(bound[2]));
+              if (p) p.video_url = String(bound[0]);
+            } else if (sql.includes('UPDATE posts SET video_servers = ?')) {
+              const p = postsMap.get(Number(bound[2]));
+              if (p) p.video_servers = bound[0] ? String(bound[0]) : null;
+            }
+            return { success: true };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const env: Env = { ...baseEnv, DB: mockDb };
+
+    // Rejects unauthenticated callback
+    expect(
+      (
+        await app.request(
+          '/api/internal/vps/job-complete',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ streamUrl: 'https://cinevault.dev/api/gdrive/stream/abc12345678/out.mp4' }),
+          },
+          env
+        )
+      ).status
+    ).toBe(401);
+
+    // Accepts valid signed callback token and updates D1 posts.video_url automatically
+    const newUrl = 'https://cinevault.storage03.workers.dev/api/gdrive/stream/1AbCdEfGhIjKlMn/Avengers.mp4';
+    const cbRes = await app.request(
+      '/api/internal/vps/job-complete',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cbToken}`,
+        },
+        body: JSON.stringify({ streamUrl: newUrl }),
+      },
+      env
+    );
+    expect(cbRes.status).toBe(200);
+    expect(await cbRes.json()).toMatchObject({ ok: true, applied: true, postId: 4, streamUrl: newUrl });
+    expect(postsMap.get(4)?.video_url).toBe(newUrl);
   });
 });

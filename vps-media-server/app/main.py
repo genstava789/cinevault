@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,6 +29,7 @@ from .media_tools import (
     get_disk_stats,
     probe_media_file,
     process_video_with_tools,
+    upload_file_to_google_drive,
 )
 from .subsource import (
     SubsourceDownloadError,
@@ -111,6 +112,7 @@ def _create_job(
     title: str = "Tugas VPS",
     subtitle_count: int = 0,
     optimize_stream: bool = False,
+    output_destination: str = "vps",
 ) -> TrackedJob:
     return job_store.create(
         kind,
@@ -118,6 +120,7 @@ def _create_job(
         title=title,
         subtitle_count=subtitle_count,
         optimize_stream=optimize_stream,
+        output_destination=output_destination,
     )
 
 
@@ -267,6 +270,16 @@ class ProcessEncodeRequest(BaseModel):
     outputContainer: Literal["mp4", "mkv"] | None = None
     outputName: str | None = None
     subtitles: list[SubtitleTrackInput] = Field(default_factory=list, max_length=6)
+    outputDestination: Literal["vps", "gdrive"] = "vps"
+    gdriveUploadAccessToken: str | None = None
+    workerPublicOrigin: str | None = None
+    callbackUrl: str | None = None
+    callbackToken: str | None = None
+    gdriveRefreshUrl: str | None = None
+    autoApplyLabel: str | None = None
+    autoApplyPostTitle: str | None = None
+    autoApplyPostId: int | None = None
+    autoApplyTargetKind: str | None = None
 
 
 class ProbeRequest(BaseModel):
@@ -843,7 +856,15 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
         or (Path(unquote(src_url.split("?")[0])).name if src_url else "")
         or "Video"
     )
-    job_title = f"{action_prefix} • {raw_target_name[:90]}"
+    output_dest = "gdrive" if payload.outputDestination == "gdrive" else "vps"
+    if output_dest == "gdrive" and not (payload.gdriveUploadAccessToken or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Token akses Google Drive wajib tersedia untuk mengunggah hasil ke Google Drive.",
+        )
+
+    dest_tag = " → Drive" if output_dest == "gdrive" else ""
+    job_title = f"{action_prefix}{dest_tag} • {raw_target_name[:80]}"
 
     job = _create_job(
         "process_video",
@@ -851,14 +872,60 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
         title=job_title,
         subtitle_count=len(resolved_subs),
         optimize_stream=bool(payload.optimizeStream),
+        output_destination=output_dest,
     )
+
+    async def _fetch_fresh_gdrive_token() -> str:
+        fallback = (payload.gdriveUploadAccessToken or "").strip()
+        if payload.gdriveRefreshUrl and payload.callbackToken:
+            try:
+                import httpx
+
+                async with httpx.AsyncClient(timeout=12.0) as client:
+                    resp = await client.post(
+                        payload.gdriveRefreshUrl,
+                        headers={"Authorization": f"Bearer {payload.callbackToken}"},
+                    )
+                    if resp.status_code == 200:
+                        data = resp.json() or {}
+                        fresh = str(data.get("accessToken") or "").strip()
+                        if fresh:
+                            return fresh
+            except Exception:
+                pass
+        return fallback
+
+    async def _invoke_auto_apply_callback(stream_url: str) -> tuple[bool, str | None]:
+        if not payload.callbackUrl or not payload.callbackToken:
+            return False, None
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    payload.callbackUrl,
+                    headers={
+                        "Authorization": f"Bearer {payload.callbackToken}",
+                        "Content-Type": "application/json",
+                    },
+                    json={"streamUrl": stream_url},
+                )
+                if resp.status_code == 200:
+                    return True, None
+                body = resp.json() if "application/json" in (resp.headers.get("content-type") or "") else {}
+                err_msg = str(body.get("error") or f"HTTP {resp.status_code}")
+                return False, err_msg
+        except Exception as exc:
+            return False, str(exc)
 
     async def _run() -> None:
         temp_work_dir: Path | None = None
+        temp_output_dir: Path | None = None
         try:
             derived_base = (payload.outputName or "").strip()
             input_abs: Path
 
+            dl_span = 35 if output_dest == "gdrive" else 40
             if src_type == "vps":
                 _, resolved_abs, _ = resolve_safe_media_path(MEDIA_DIR, src_rel_path)
                 assert resolved_abs is not None
@@ -876,7 +943,7 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                     on_progress=lambda st, pct: _update_job(
                         job,
                         stage=st,
-                        progress=int(pct * 0.4) if pct is not None else None,
+                        progress=int(pct * (dl_span / 100.0)) if pct is not None else None,
                     ),
                 )
                 input_abs = copied["absPath"]
@@ -891,18 +958,26 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                     on_progress=lambda st, pct: _update_job(
                         job,
                         stage=st,
-                        progress=int(pct * 0.4) if pct is not None else None,
+                        progress=int(pct * (dl_span / 100.0)) if pct is not None else None,
                     ),
                 )
                 input_abs = downloaded["absPath"]
                 derived_base = derived_base or downloaded["fileName"]
 
-            offset = 40 if temp_work_dir else 0
-            scale = 0.59 if temp_work_dir else 0.99
+            has_download = temp_work_dir is not None
+            enc_start = dl_span if has_download else 0
+            enc_end = 74 if output_dest == "gdrive" else 98
+            enc_scale = (enc_end - enc_start) / 100.0
+
+            if output_dest == "gdrive":
+                temp_output_dir = WORK_DIR / f"{job.id}-out"
+                target_out_dir = temp_output_dir
+            else:
+                target_out_dir = ENCODED_DIR
 
             processed = await process_video_with_tools(
                 input_abs_path=input_abs,
-                output_dir=ENCODED_DIR,
+                output_dir=target_out_dir,
                 output_base_name=derived_base,
                 optimize_stream=payload.optimizeStream,
                 reencode_video_mode=payload.reencodeVideoMode,
@@ -914,23 +989,82 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                 on_progress=lambda st, pct: _update_job(
                     job,
                     stage=st,
-                    progress=min(99, int(offset + pct * scale)) if pct is not None else None,
+                    progress=min(enc_end, int(enc_start + pct * enc_scale))
+                    if pct is not None
+                    else None,
                 ),
             )
 
-            rel_path = processed["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
+            final_rel_path = ""
+            final_name = processed["fileName"]
+            final_ext = processed["extension"]
+            final_size = processed["sizeBytes"]
+            final_stream_url = ""
+            gdrive_file_id: str | None = None
+
+            if output_dest == "gdrive":
+                fresh_token = await _fetch_fresh_gdrive_token()
+                uploaded = await upload_file_to_google_drive(
+                    abs_path=processed["absPath"],
+                    file_name=final_name,
+                    extension=final_ext,
+                    access_token=fresh_token,
+                    cancel_event=job.cancel_event,
+                    on_progress=lambda st, pct: _update_job(
+                        job,
+                        stage=st,
+                        progress=min(98, int(74 + pct * 0.24)) if pct is not None else None,
+                    ),
+                )
+                gdrive_file_id = uploaded["fileId"]
+                final_name = uploaded["fileName"]
+                safe_stream_name = f"{sanitize_base_filename(final_name, 'video')}.{final_ext}"
+                worker_origin = (payload.workerPublicOrigin or "").strip().rstrip("/")
+                final_stream_url = (
+                    f"{worker_origin}/api/gdrive/stream/{gdrive_file_id}/{quote(safe_stream_name)}"
+                    if worker_origin
+                    else f"/api/gdrive/stream/{gdrive_file_id}/{quote(safe_stream_name)}"
+                )
+            else:
+                final_rel_path = processed["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
+                final_stream_url = _build_stream_url(public_base, processed["absPath"])
+
+            auto_applied = False
+            auto_apply_error: str | None = None
+            if payload.callbackUrl and payload.callbackToken:
+                _update_job(job, stage="Memperbarui URL konten CMS secara otomatis...", progress=99)
+                auto_applied, auto_apply_error = await _invoke_auto_apply_callback(final_stream_url)
+
+            done_stage = (
+                "Selesai diunggah ke Google Drive & diterapkan ke konten"
+                if output_dest == "gdrive" and auto_applied
+                else "Selesai diunggah ke Google Drive"
+                if output_dest == "gdrive"
+                else "Selesai diproses & diterapkan ke konten"
+                if auto_applied
+                else "Selesai diproses & siap diputar"
+            )
+
             _update_job(
                 job,
                 status="completed",
-                stage="Selesai diproses & siap diputar",
+                stage=done_stage,
                 progress=100,
                 completed_at=datetime.now(UTC).isoformat(),
                 result={
-                    "relPath": rel_path,
-                    "name": processed["fileName"],
-                    "extension": processed["extension"],
-                    "sizeBytes": processed["sizeBytes"],
-                    "streamUrl": _build_stream_url(public_base, processed["absPath"]),
+                    "relPath": final_rel_path,
+                    "name": final_name,
+                    "extension": final_ext,
+                    "sizeBytes": final_size,
+                    "streamUrl": final_stream_url,
+                    "destination": output_dest,
+                    "gdriveFileId": gdrive_file_id,
+                    "autoApplied": auto_applied,
+                    "autoApplyPostId": payload.autoApplyPostId,
+                    "autoApplyPostTitle": payload.autoApplyPostTitle,
+                    "autoApplyLabel": payload.autoApplyLabel,
+                    "autoApplyTargetKind": payload.autoApplyTargetKind,
+                    "autoApplyError": auto_apply_error,
                     "probe": processed["probe"],
                 },
             )
@@ -945,6 +1079,8 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
         finally:
             if temp_work_dir:
                 shutil.rmtree(temp_work_dir, ignore_errors=True)
+            if temp_output_dir:
+                shutil.rmtree(temp_output_dir, ignore_errors=True)
 
     _spawn_background(_run())
     return {"ok": True, "jobId": job.id, "job": job.to_dict()}

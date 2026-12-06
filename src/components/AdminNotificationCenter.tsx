@@ -8,9 +8,11 @@ import {
   ClipboardCopy,
   Clock,
   ExternalLink,
+  HardDrive,
   ListFilter,
   Loader2,
   RefreshCw,
+  Server,
   ServerOff,
   Square,
   Subtitles,
@@ -37,6 +39,7 @@ import {
   fetchVpsJobs,
   markVpsJobsRead,
 } from '@/lib/api';
+import { applyCompletedJobToPendingDraft, readPendingPostDraft } from '@/lib/pendingPostDraft';
 import { showToast } from '@/lib/uiPrompt';
 import { cn } from '@/lib/utils';
 import type { VpsJobRecord, VpsJobsListResponse } from '@/types/media';
@@ -118,6 +121,7 @@ function getJobDisplayTitle(job: VpsJobRecord): string {
  * and show real-time toast alerts whenever a background job completes or fails.
  */
 export function AdminJobsWatcher() {
+  const queryClient = useQueryClient();
   const jobsQuery = useAdminVpsJobs(true, false);
   const initializedRef = useRef(false);
   const prevStatusRef = useRef<Map<string, string>>(new Map());
@@ -125,6 +129,21 @@ export function AdminJobsWatcher() {
   useEffect(() => {
     const jobs = jobsQuery.data?.jobs;
     if (!jobs) return;
+
+    // Also reconcile any pending new-post draft if its job finished while the page was closed/refreshed
+    const pendingDraft = readPendingPostDraft();
+    if (pendingDraft && !pendingDraft.appliedStreamUrl) {
+      const matchedDone = jobs.find(
+        (j) => j.id === pendingDraft.jobId && j.status === 'completed' && j.result?.streamUrl
+      );
+      if (matchedDone?.result?.streamUrl) {
+        applyCompletedJobToPendingDraft(
+          matchedDone.id,
+          matchedDone.result.streamUrl,
+          matchedDone.result.destination ?? 'vps'
+        );
+      }
+    }
 
     const prevMap = prevStatusRef.current;
     if (!initializedRef.current) {
@@ -140,14 +159,39 @@ export function AdminJobsWatcher() {
       if (prevStatus && ACTIVE_STATUSES.has(prevStatus) && !ACTIVE_STATUSES.has(job.status)) {
         const label = job.result?.name || getJobDisplayTitle(job);
         if (job.status === 'completed') {
-          showToast(`Proses selesai: ${label}`, 'success');
+          const destLabel = job.result?.destination === 'gdrive' ? 'Google Drive' : 'VPS';
+          const appliedDraft = job.result?.streamUrl
+            ? applyCompletedJobToPendingDraft(
+                job.id,
+                job.result.streamUrl,
+                job.result.destination ?? 'vps'
+              )
+            : null;
+
+          if (job.result?.autoApplied) {
+            void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
+            void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
+            void queryClient.invalidateQueries({ queryKey: ['cms-post'] });
+            void queryClient.invalidateQueries({ queryKey: ['catalog-cms'] });
+            showToast(
+              `Selesai (${destLabel}) & URL otomatis diperbarui pada ${job.result.autoApplyPostTitle || label}!`,
+              'success'
+            );
+          } else if (appliedDraft) {
+            showToast(
+              `Selesai (${destLabel})! URL otomatis terisi ke draft "${appliedDraft.form.title || 'Konten Baru'}".`,
+              'success'
+            );
+          } else {
+            showToast(`Proses selesai (${destLabel}): ${label}`, 'success');
+          }
         } else if (job.status === 'failed') {
           showToast(`Proses gagal: ${label}`, 'error');
         }
       }
       prevMap.set(job.id, job.status);
     }
-  }, [jobsQuery.data?.jobs]);
+  }, [jobsQuery.data?.jobs, queryClient]);
 
   return null;
 }
@@ -241,6 +285,28 @@ function JobNotificationCard({
                 )}
                 {kindMeta.label}
               </Badge>
+              {job.kind === 'process_video' ? (
+                <Badge
+                  variant={
+                    (job.result?.destination ?? job.outputDestination) === 'gdrive'
+                      ? 'emerald'
+                      : 'sky'
+                  }
+                  className="px-1.5 py-0 text-[9px]"
+                >
+                  {(job.result?.destination ?? job.outputDestination) === 'gdrive' ? (
+                    <>
+                      <HardDrive className="size-2.5" />
+                      Drive
+                    </>
+                  ) : (
+                    <>
+                      <Server className="size-2.5" />
+                      VPS
+                    </>
+                  )}
+                </Badge>
+              ) : null}
               {job.result?.extension ? (
                 <span className="font-mono text-[10px] text-zinc-400 uppercase">
                   {job.result.extension}
@@ -301,43 +367,59 @@ function JobNotificationCard({
 
       {/* Completed Result Actions */}
       {isCompleted && job.result ? (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5">
-          <p
-            className={cn(
-              'min-w-0 flex-1 font-mono text-[10px] text-emerald-200',
-              compact ? 'truncate' : 'break-all'
-            )}
-            title={job.result.name}
-          >
-            {job.result.name}
-          </p>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onCopyUrl(job)}
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 text-[10px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25"
-            >
-              {copiedJobId === job.id ? (
-                <>
-                  <Check className="size-2.5" />
-                  Disalin
-                </>
-              ) : (
-                <>
-                  <ClipboardCopy className="size-2.5" />
-                  Salin URL
-                </>
+        <div className="mt-2 space-y-1.5">
+          {job.result.autoApplied ? (
+            <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-2 py-1 text-[10px] font-medium text-emerald-200">
+              <CheckCircle2 className="size-3 shrink-0 text-emerald-400" />
+              <span className="truncate">
+                URL {job.result.autoApplyLabel || 'video'} otomatis diperbarui di konten
+                {job.result.autoApplyPostTitle ? ` "${job.result.autoApplyPostTitle}"` : ''}
+              </span>
+            </div>
+          ) : job.result.autoApplyError ? (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+              Auto-update gagal ({job.result.autoApplyError}). Gunakan Salin URL di bawah.
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5">
+            <p
+              className={cn(
+                'min-w-0 flex-1 font-mono text-[10px] text-emerald-200',
+                compact ? 'truncate' : 'break-all'
               )}
-            </button>
-            <a
-              href={job.result.streamUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Buka stream di tab baru"
-              className="flex size-6 items-center justify-center rounded-md border border-line bg-card text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+              title={job.result.name}
             >
-              <ExternalLink className="size-2.5" />
-            </a>
+              {job.result.name}
+            </p>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onCopyUrl(job)}
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 text-[10px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25"
+              >
+                {copiedJobId === job.id ? (
+                  <>
+                    <Check className="size-2.5" />
+                    Disalin
+                  </>
+                ) : (
+                  <>
+                    <ClipboardCopy className="size-2.5" />
+                    Salin URL
+                  </>
+                )}
+              </button>
+              <a
+                href={job.result.streamUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Buka stream di tab baru"
+                className="flex size-6 items-center justify-center rounded-md border border-line bg-card text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+              >
+                <ExternalLink className="size-2.5" />
+              </a>
+            </div>
           </div>
         </div>
       ) : null}

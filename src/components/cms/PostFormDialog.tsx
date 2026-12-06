@@ -59,6 +59,11 @@ import {
   fetchTmdbSeasonEpisodes,
   parseTmdbSmartInput,
 } from '@/lib/tmdb';
+import {
+  clearPendingPostDraft,
+  type PendingNewPostDraft,
+  savePendingPostDraft,
+} from '@/lib/pendingPostDraft';
 import { showToast } from '@/lib/uiPrompt';
 import { cn, toLocalDateTimeInputValue } from '@/lib/utils';
 import type {
@@ -76,8 +81,10 @@ interface PostFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editingPost: PostRecord | null;
+  pendingDraft?: PendingNewPostDraft | null;
   s3Enabled: boolean;
   gdriveConnected?: boolean;
+  gdriveCanUpload?: boolean;
   gdriveAccountEmail?: string | null;
   vpsConfigured?: boolean;
   vpsReachable?: boolean;
@@ -116,8 +123,10 @@ export function PostFormDialog({
   open,
   onOpenChange,
   editingPost,
+  pendingDraft = null,
   s3Enabled,
   gdriveConnected = false,
+  gdriveCanUpload = false,
   gdriveAccountEmail = null,
   vpsConfigured = false,
   vpsReachable = false,
@@ -129,10 +138,12 @@ export function PostFormDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open ? (
         <PostFormDialogBody
-          key={editingPost?.id ?? 'new'}
+          key={editingPost?.id ?? (pendingDraft ? `draft-${pendingDraft.jobId}-${pendingDraft.appliedStreamUrl ? 'ready' : 'wait'}` : 'new')}
           editingPost={editingPost}
+          pendingDraft={!editingPost ? pendingDraft : null}
           s3Enabled={s3Enabled}
           gdriveConnected={gdriveConnected}
+          gdriveCanUpload={gdriveCanUpload}
           gdriveAccountEmail={gdriveAccountEmail}
           vpsConfigured={vpsConfigured}
           vpsReachable={vpsReachable}
@@ -148,8 +159,10 @@ export function PostFormDialog({
 
 interface PostFormDialogBodyProps {
   editingPost: PostRecord | null;
+  pendingDraft: PendingNewPostDraft | null;
   s3Enabled: boolean;
   gdriveConnected: boolean;
+  gdriveCanUpload: boolean;
   gdriveAccountEmail: string | null;
   vpsConfigured: boolean;
   vpsReachable: boolean;
@@ -161,8 +174,10 @@ interface PostFormDialogBodyProps {
 
 function PostFormDialogBody({
   editingPost,
+  pendingDraft,
   s3Enabled,
   gdriveConnected,
+  gdriveCanUpload,
   gdriveAccountEmail,
   vpsConfigured,
   vpsReachable,
@@ -181,7 +196,10 @@ function PostFormDialogBody({
   const [applyingDetail, setApplyingDetail] = useState(false);
 
   // Content identity & locked metadata state (only Type & Release Year stay locked on TMDB switch)
-  const [isContentLocked, setIsContentLocked] = useState(() => Boolean(editingPost));
+  const draftForm = !editingPost ? pendingDraft?.form : undefined;
+  const [isContentLocked, setIsContentLocked] = useState(() =>
+    Boolean(editingPost || draftForm?.isContentLocked)
+  );
   const [previousSelection, setPreviousSelection] = useState<{
     tmdbId: string;
     mediaType: MediaType;
@@ -192,44 +210,74 @@ function PostFormDialogBody({
     thumbnailUrl: string;
     backdropUrl: string;
   } | null>(null);
-  const [tmdbId, setTmdbId] = useState(() => (editingPost ? String(editingPost.tmdb_id) : ''));
-  const [mediaType, setMediaType] = useState<MediaType>(editingPost?.media_type ?? 'movie');
-  const [title, setTitle] = useState(editingPost?.title ?? '');
+  const [tmdbId, setTmdbId] = useState(() =>
+    editingPost ? String(editingPost.tmdb_id) : (draftForm?.tmdbId ?? '')
+  );
+  const [mediaType, setMediaType] = useState<MediaType>(
+    editingPost?.media_type ?? draftForm?.mediaType ?? 'movie'
+  );
+  const [title, setTitle] = useState(editingPost?.title ?? draftForm?.title ?? '');
   const [slug] = useState(editingPost?.slug ?? '');
-  const [releaseYear, setReleaseYear] = useState(editingPost?.release_year ?? '');
-  const [originalLanguage, setOriginalLanguage] = useState(editingPost?.original_language ?? '');
+  const [releaseYear, setReleaseYear] = useState(
+    editingPost?.release_year ?? draftForm?.releaseYear ?? ''
+  );
+  const [originalLanguage, setOriginalLanguage] = useState(
+    editingPost?.original_language ?? draftForm?.originalLanguage ?? ''
+  );
   const [voteAverage, setVoteAverage] = useState(() =>
-    editingPost && editingPost.vote_average !== null ? String(editingPost.vote_average) : ''
+    editingPost && editingPost.vote_average !== null
+      ? String(editingPost.vote_average)
+      : (draftForm?.voteAverage ?? '')
   );
 
   // Stream, artwork & publication settings (Resolution intentionally removed)
-  const [videoUrl, setVideoUrl] = useState(editingPost?.video_url ?? '');
+  const [videoUrl, setVideoUrl] = useState(editingPost?.video_url ?? draftForm?.videoUrl ?? '');
   const [backupServers, setBackupServers] = useState<string[]>(() =>
-    parseVideoServers(editingPost?.video_servers)
+    editingPost ? parseVideoServers(editingPost.video_servers) : (draftForm?.backupServers ?? [])
   );
-  const [thumbnailUrl, setThumbnailUrl] = useState(editingPost?.thumbnail_url ?? '');
-  const [backdropUrl, setBackdropUrl] = useState(editingPost?.backdrop_url ?? '');
+  const [thumbnailUrl, setThumbnailUrl] = useState(
+    editingPost?.thumbnail_url ?? draftForm?.thumbnailUrl ?? ''
+  );
+  const [backdropUrl, setBackdropUrl] = useState(
+    editingPost?.backdrop_url ?? draftForm?.backdropUrl ?? ''
+  );
   const [releaseType, setReleaseType] = useState<ReleaseType>(() =>
-    normalizeReleaseType(editingPost?.release_type)
+    normalizeReleaseType(editingPost?.release_type ?? draftForm?.releaseType)
   );
-  const [markdownContent, setMarkdownContent] = useState(editingPost?.markdown_content ?? '');
+  const [markdownContent, setMarkdownContent] = useState(
+    editingPost?.markdown_content ?? draftForm?.markdownContent ?? ''
+  );
   const [markdownExpanded, setMarkdownExpanded] = useState(() =>
-    Boolean(editingPost?.markdown_content?.trim())
+    Boolean((editingPost?.markdown_content ?? draftForm?.markdownContent)?.trim())
   );
-  const [isFeatured, setIsFeatured] = useState(() => Boolean(editingPost?.is_featured));
-  const [isTrending, setIsTrending] = useState(() => Boolean(editingPost?.is_trending));
-  const [status, setStatus] = useState<PostStatus>(editingPost?.status ?? 'published');
+  const [isFeatured, setIsFeatured] = useState(() =>
+    Boolean(editingPost ? editingPost.is_featured : draftForm?.isFeatured)
+  );
+  const [isTrending, setIsTrending] = useState(() =>
+    Boolean(editingPost ? editingPost.is_trending : draftForm?.isTrending)
+  );
+  const [status, setStatus] = useState<PostStatus>(
+    editingPost?.status ?? draftForm?.status ?? 'published'
+  );
   const [publishedAtLocal, setPublishedAtLocal] = useState(() =>
-    toLocalDateTimeInputValue(editingPost?.published_at)
+    editingPost
+      ? toLocalDateTimeInputValue(editingPost.published_at)
+      : (draftForm?.publishedAtLocal ?? toLocalDateTimeInputValue(undefined))
   );
 
   // TV Series State
   const [seriesStatus, setSeriesStatus] = useState<SeriesStatus>(
-    editingPost?.series_status ?? 'Ongoing'
+    editingPost?.series_status ?? draftForm?.seriesStatus ?? 'Ongoing'
   );
-  const [availableSeasons, setAvailableSeasons] = useState<number[]>([1]);
+  const [availableSeasons, setAvailableSeasons] = useState<number[]>(() => {
+    const initialEps = editingPost?.episodes ?? draftForm?.episodes ?? [];
+    const nums = Array.from(new Set(initialEps.map((e) => e.season_number))).sort((a, b) => a - b);
+    return nums.length > 0 ? nums : [1];
+  });
   const [activeSeason, setActiveSeason] = useState<number>(1);
-  const [episodes, setEpisodes] = useState<EpisodeRecord[]>(editingPost?.episodes ?? []);
+  const [episodes, setEpisodes] = useState<EpisodeRecord[]>(
+    editingPost?.episodes ?? draftForm?.episodes ?? []
+  );
   const [loadingSeasonEps, setLoadingSeasonEps] = useState(false);
 
   const [uploadingS3, setUploadingS3] = useState(false);
@@ -731,6 +779,7 @@ function PostFormDialogBody({
         showToast(`Perubahan "${payload.title}" disimpan`, 'success');
       } else {
         await createAdminPost(payload);
+        clearPendingPostDraft();
         showToast(`"${payload.title}" berhasil dipublikasikan`, 'success');
       }
       onSaved();
@@ -770,6 +819,28 @@ function PostFormDialogBody({
         {error ? (
           <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
             {error}
+          </div>
+        ) : null}
+
+        {!editingPost && pendingDraft?.appliedStreamUrl ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-2.5 text-xs text-emerald-100">
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
+              <span>
+                URL <strong>{pendingDraft.target.label}</strong> otomatis terisi dari hasil upload{' '}
+                <strong>
+                  {pendingDraft.appliedDestination === 'gdrive' ? 'Google Drive' : 'VPS'}
+                </strong>
+                . Klik <strong>Publikasikan</strong> untuk menyimpan konten.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => clearPendingPostDraft()}
+              className="shrink-0 cursor-pointer rounded-md border border-white/15 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-white/10"
+            >
+              Buang Draft
+            </button>
           </div>
         ) : null}
 
@@ -1870,9 +1941,85 @@ function PostFormDialogBody({
             vpsBaseUrl={vpsBaseUrl}
             vpsReachable={vpsReachable}
             gdriveConnected={gdriveConnected}
+            gdriveCanUpload={gdriveCanUpload}
             gdriveAccountEmail={gdriveAccountEmail}
             subsourceConfigured={subsourceConfigured}
-            onJobStartedBackground={() => {
+            autoApplyTarget={
+              encodeTarget
+                ? {
+                    postId: editingPost?.id ?? null,
+                    targetKind: encodeTarget.kind,
+                    backupIndex:
+                      encodeTarget.kind === 'backup' || encodeTarget.kind === 'episode-backup'
+                        ? encodeTarget.index
+                        : undefined,
+                    seasonNumber:
+                      encodeTarget.kind === 'episode' || encodeTarget.kind === 'episode-backup'
+                        ? encodeTarget.seasonNumber
+                        : undefined,
+                    episodeNumber:
+                      encodeTarget.kind === 'episode' || encodeTarget.kind === 'episode-backup'
+                        ? encodeTarget.episodeNumber
+                        : undefined,
+                    targetLabel: encodeTarget.label,
+                    postTitle: title.trim() || undefined,
+                  }
+                : undefined
+            }
+            onJobStartedBackground={(job) => {
+              if (!editingPost && encodeTarget) {
+                const draftTarget =
+                  encodeTarget.kind === 'main'
+                    ? { kind: 'main' as const, label: encodeTarget.label }
+                    : encodeTarget.kind === 'backup'
+                      ? {
+                          kind: 'backup' as const,
+                          index: encodeTarget.index,
+                          label: encodeTarget.label,
+                        }
+                      : encodeTarget.kind === 'episode'
+                        ? {
+                            kind: 'episode' as const,
+                            seasonNumber: encodeTarget.seasonNumber,
+                            episodeNumber: encodeTarget.episodeNumber,
+                            label: encodeTarget.label,
+                          }
+                        : {
+                            kind: 'episode-backup' as const,
+                            seasonNumber: encodeTarget.seasonNumber,
+                            episodeNumber: encodeTarget.episodeNumber,
+                            index: encodeTarget.index,
+                            label: encodeTarget.label,
+                          };
+                savePendingPostDraft({
+                  jobId: job.id,
+                  savedAt: new Date().toISOString(),
+                  target: draftTarget,
+                  appliedStreamUrl: null,
+                  appliedDestination: null,
+                  form: {
+                    isContentLocked,
+                    tmdbId,
+                    mediaType,
+                    title,
+                    releaseYear,
+                    originalLanguage,
+                    voteAverage,
+                    videoUrl,
+                    backupServers,
+                    thumbnailUrl,
+                    backdropUrl,
+                    releaseType,
+                    markdownContent,
+                    isFeatured,
+                    isTrending,
+                    status,
+                    publishedAtLocal,
+                    seriesStatus,
+                    episodes,
+                  },
+                });
+              }
               setEncodeTarget(null);
               onClose();
             }}

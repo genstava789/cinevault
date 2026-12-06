@@ -1205,6 +1205,7 @@ export interface StartVpsEncodeInput {
   reencodeVideoMode: 'smart' | 'force';
   audioBitrate: '128k' | '192k' | '256k';
   outputContainer: 'mp4' | 'mkv';
+  outputDestination?: 'vps' | 'gdrive';
   outputName?: string;
   subtitles: {
     subtitleId: string;
@@ -1212,6 +1213,15 @@ export interface StartVpsEncodeInput {
     title: string;
     isDefault: boolean;
   }[];
+  autoApply?: {
+    postId?: number | null;
+    targetKind: 'main' | 'backup' | 'episode' | 'episode-backup';
+    backupIndex?: number;
+    seasonNumber?: number;
+    episodeNumber?: number;
+    targetLabel?: string;
+    postTitle?: string;
+  };
 }
 
 export async function startVpsEncodeProcess(input: StartVpsEncodeInput): Promise<VpsJobRecord> {

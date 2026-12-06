@@ -8,9 +8,23 @@ export const GDRIVE_SETTINGS_KEYS = {
 
 export const GDRIVE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
 ].join(' ');
+
+export function hasGdriveUploadScope(scope: string | null | undefined): boolean {
+  if (!scope || typeof scope !== 'string') return false;
+  const tokens = scope
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return tokens.some(
+    (t) =>
+      t === 'https://www.googleapis.com/auth/drive.file' ||
+      t === 'https://www.googleapis.com/auth/drive'
+  );
+}
 
 export const MAX_CREDENTIALS_JSON_BYTES = 64 * 1024; // 64 KB
 export const ALLOWED_DRIVE_VIDEO_EXTENSIONS = ['mp4', 'mkv'] as const;
