@@ -29,6 +29,7 @@ import { Link } from 'react-router';
 import { AuthForm, type AuthModalMode } from '@/components/AuthModal';
 import { GoogleDriveAuthCard } from '@/components/cms/GoogleDriveAuthCard';
 import { PostFormDialog } from '@/components/cms/PostFormDialog';
+import { S3BucketSettingsCard } from '@/components/cms/S3BucketSettingsCard';
 import { SubSourceSettingsCard } from '@/components/cms/SubSourceSettingsCard';
 import { VpsBackendSettingsCard } from '@/components/cms/VpsBackendSettingsCard';
 import { getReleaseTypeStyle } from '@/components/MovieCard';
@@ -51,6 +52,7 @@ import {
   fetchCapabilities,
   fetchGoogleDriveStatus,
   fetchPublicConfig,
+  fetchS3Status,
   fetchSubsourceStatus,
   fetchVpsStatus,
   logoutAccount,
@@ -194,6 +196,13 @@ export function AdminPage() {
   const vpsStatusQuery = useQuery({
     queryKey: ['admin-vps-status'],
     queryFn: fetchVpsStatus,
+    enabled: isAdmin,
+    staleTime: 30_000,
+  });
+
+  const s3StatusQuery = useQuery({
+    queryKey: ['admin-s3-status'],
+    queryFn: fetchS3Status,
     enabled: isAdmin,
     staleTime: 30_000,
   });
@@ -406,7 +415,13 @@ export function AdminPage() {
     );
   }
 
-  const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled);
+  const s3Configured = Boolean(s3StatusQuery.data?.configured);
+  const s3Reachable = Boolean(s3StatusQuery.data?.reachable);
+  const s3DefaultBucket = s3StatusQuery.data?.bucket ?? '';
+  const s3Buckets = s3StatusQuery.data?.buckets ?? [];
+  const s3UploadPrefix = s3StatusQuery.data?.uploadPrefix ?? '';
+  const s3Endpoint = s3StatusQuery.data?.endpoint ?? '';
+  const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled || s3Configured);
   const gdriveConnected = Boolean(gdriveStatusQuery.data?.connected);
   const gdriveCanUpload = Boolean(gdriveStatusQuery.data?.canUpload);
   const gdriveAccountEmail = gdriveStatusQuery.data?.account?.email ?? null;
@@ -451,7 +466,12 @@ export function AdminPage() {
             <div>
               <p className="text-sm font-semibold text-white">
                 Video Selesai Diunggah ke{' '}
-                {pendingDraft.appliedDestination === 'gdrive' ? 'Google Drive' : 'VPS'}!
+                {pendingDraft.appliedDestination === 'gdrive'
+                  ? 'Google Drive'
+                  : pendingDraft.appliedDestination === 's3'
+                    ? 'S3 Bucket'
+                    : 'VPS'}
+                !
               </p>
               <p className="mt-0.5 text-xs text-zinc-300">
                 URL <strong>{pendingDraft.target.label}</strong> sudah otomatis terisi untuk draft{' '}
@@ -513,8 +533,14 @@ export function AdminPage() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="eyebrow">Dashboard Admin</span>
             <Badge variant="emerald">D1 Serverless</Badge>
-            <Badge variant={s3Enabled ? 'accent' : 'muted'}>
-              {s3Enabled ? 'S3 Upload Aktif' : 'URL CDN Mode'}
+            <Badge variant={s3Configured ? (s3Reachable ? 'amber' : 'muted') : s3Enabled ? 'accent' : 'muted'}>
+              {s3Configured
+                ? s3Reachable
+                  ? `S3 Bucket (${s3DefaultBucket || 'Aktif'})`
+                  : 'S3 Perlu Cek'
+                : s3Enabled
+                  ? 'S3 Upload Aktif'
+                  : 'URL CDN Mode'}
             </Badge>
             {gdriveConnected ? <Badge variant="emerald">Google Drive Aktif</Badge> : null}
             {vpsConfigured ? (
@@ -1084,6 +1110,12 @@ export function AdminPage() {
         editingPost={editingPost}
         pendingDraft={pendingDraft}
         s3Enabled={s3Enabled}
+        s3Configured={s3Configured}
+        s3Reachable={s3Reachable}
+        s3DefaultBucket={s3DefaultBucket}
+        s3Buckets={s3Buckets}
+        s3UploadPrefix={s3UploadPrefix}
+        s3Endpoint={s3Endpoint}
         gdriveConnected={gdriveConnected}
         gdriveCanUpload={gdriveCanUpload}
         gdriveAccountEmail={gdriveAccountEmail}
@@ -1185,6 +1217,16 @@ export function AdminPage() {
               isLoading={vpsStatusQuery.isLoading}
               onStatusChange={() => {
                 void queryClient.invalidateQueries({ queryKey: ['admin-vps-status'] });
+              }}
+            />
+
+            {/* Compact S3 Bucket Storage Settings inside Settings Modal */}
+            <S3BucketSettingsCard
+              status={s3StatusQuery.data}
+              isLoading={s3StatusQuery.isLoading}
+              onStatusChange={() => {
+                void queryClient.invalidateQueries({ queryKey: ['admin-s3-status'] });
+                void queryClient.invalidateQueries({ queryKey: ['capabilities'] });
               }}
             />
 

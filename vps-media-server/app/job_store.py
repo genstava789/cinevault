@@ -71,6 +71,8 @@ class TrackedJob:
             sub_count = 0
 
         now_iso = datetime.now(UTC).isoformat()
+        raw_dest = raw.get("outputDestination")
+        normalized_dest = raw_dest if raw_dest in {"vps", "gdrive", "s3"} else "vps"
         return cls(
             id=job_id,
             kind=kind,
@@ -80,7 +82,7 @@ class TrackedJob:
             progress=progress,
             subtitle_count=sub_count,
             optimize_stream=bool(raw.get("optimizeStream")),
-            output_destination="gdrive" if raw.get("outputDestination") == "gdrive" else "vps",
+            output_destination=normalized_dest,
             read=bool(raw.get("read")),
             created_at=str(raw.get("createdAt") or now_iso),
             updated_at=str(raw.get("updatedAt") or now_iso),
@@ -176,7 +178,7 @@ class JobStore:
             stage=stage,
             subtitle_count=max(0, int(subtitle_count)),
             optimize_stream=bool(optimize_stream),
-            output_destination="gdrive" if output_destination == "gdrive" else "vps",
+            output_destination=output_destination if output_destination in {"vps", "gdrive", "s3"} else "vps",
             read=False,
         )
         self.jobs[job_id] = job

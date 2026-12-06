@@ -31,6 +31,13 @@ from .media_tools import (
     process_video_with_tools,
     upload_file_to_google_drive,
 )
+from .s3_client import (
+    download_from_s3,
+    encode_s3_key,
+    is_valid_s3_bucket_name,
+    sanitize_s3_key,
+    upload_file_to_s3,
+)
 from .subsource import (
     SubsourceDownloadError,
     download_subsource_archive,
@@ -244,14 +251,41 @@ class ImportGdriveRequest(BaseModel):
     accessToken: str = Field(..., min_length=10)
 
 
+class S3ConnectionConfig(BaseModel):
+    endpoint: str = Field(..., min_length=8, max_length=512)
+    region: str = Field(default="us-east-1", max_length=64)
+    accessKeyId: str = Field(..., min_length=1, max_length=256)
+    secretAccessKey: str = Field(..., min_length=1, max_length=256)
+    forcePathStyle: bool = True
+
+
+class S3UploadConfig(S3ConnectionConfig):
+    bucket: str = Field(..., min_length=1, max_length=63)
+    prefix: str = Field(default="", max_length=512)
+    uploadCutoffBytes: int | None = None
+    chunkSizeBytes: int | None = None
+    publicUrl: str = Field(default="", max_length=512)
+
+
+class ImportS3Request(BaseModel):
+    bucket: str = Field(..., min_length=1, max_length=63)
+    key: str = Field(..., min_length=1, max_length=1024)
+    fileName: str = Field(default="s3-video.mp4", max_length=255)
+    extension: Literal["mp4", "mkv"] = "mp4"
+    s3Config: S3ConnectionConfig
+
+
 class ProcessSource(BaseModel):
-    type: Literal["vps", "gdrive", "url"]
+    type: Literal["vps", "gdrive", "s3", "url"]
     relPath: str | None = None
     url: str | None = None
     fileId: str | None = None
     fileName: str | None = None
     extension: Literal["mp4", "mkv"] | None = None
     accessToken: str | None = None
+    bucket: str | None = None
+    key: str | None = None
+    s3Config: S3ConnectionConfig | None = None
 
 
 class SubtitleTrackInput(BaseModel):
@@ -270,8 +304,9 @@ class ProcessEncodeRequest(BaseModel):
     outputContainer: Literal["mp4", "mkv"] | None = None
     outputName: str | None = None
     subtitles: list[SubtitleTrackInput] = Field(default_factory=list, max_length=6)
-    outputDestination: Literal["vps", "gdrive"] = "vps"
+    outputDestination: Literal["vps", "gdrive", "s3"] = "vps"
     gdriveUploadAccessToken: str | None = None
+    s3UploadConfig: S3UploadConfig | None = None
     workerPublicOrigin: str | None = None
     callbackUrl: str | None = None
     callbackToken: str | None = None
@@ -772,6 +807,73 @@ async def vps_import_gdrive(payload: ImportGdriveRequest, request: Request) -> d
     return {"ok": True, "jobId": job.id, "job": job.to_dict()}
 
 
+@app.post("/api/vps/import/s3", status_code=202, dependencies=[Depends(require_vps_auth)])
+async def vps_import_s3(payload: ImportS3Request, request: Request) -> dict[str, Any]:
+    if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Server sedang sibuk memproses {MAX_CONCURRENT_JOBS} job aktif. Tunggu salah satu selesai.",
+        )
+
+    if not is_valid_s3_bucket_name(payload.bucket):
+        raise HTTPException(status_code=400, detail="Nama bucket S3 tidak valid.")
+    clean_key = sanitize_s3_key(payload.key)
+    if not clean_key:
+        raise HTTPException(status_code=400, detail="Key objek S3 tidak valid.")
+
+    public_base = _get_public_base(request)
+    label_name = payload.fileName.strip() or clean_key.split("/")[-1]
+    job = _create_job(
+        "import_s3",
+        f"Menghubungkan ke S3 Bucket ({payload.bucket})...",
+        title=f"Salin S3 • {label_name[:90]}",
+    )
+
+    async def _run() -> None:
+        try:
+            copied = await download_from_s3(
+                endpoint=payload.s3Config.endpoint,
+                region=payload.s3Config.region,
+                access_key_id=payload.s3Config.accessKeyId,
+                secret_access_key=payload.s3Config.secretAccessKey,
+                bucket=payload.bucket.strip(),
+                key=clean_key,
+                file_name=label_name,
+                extension=payload.extension,
+                force_path_style=payload.s3Config.forcePathStyle,
+                target_dir=DOWNLOADS_DIR,
+                cancel_event=job.cancel_event,
+                on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+            )
+            rel_path = copied["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
+            _update_job(
+                job,
+                status="completed",
+                stage="Berhasil disalin dari S3 Bucket ke VPS",
+                progress=100,
+                completed_at=datetime.now(UTC).isoformat(),
+                result={
+                    "relPath": rel_path,
+                    "name": copied["fileName"],
+                    "extension": copied["extension"],
+                    "sizeBytes": copied["sizeBytes"],
+                    "streamUrl": _build_stream_url(public_base, copied["absPath"]),
+                    "probe": copied["probe"],
+                },
+            )
+        except Exception as exc:
+            _update_job(
+                job,
+                status="cancelled" if job.cancel_event.is_set() else "failed",
+                stage="Dibatalkan" if job.cancel_event.is_set() else "Gagal menyalin dari S3",
+                completed_at=datetime.now(UTC).isoformat(),
+                error=str(exc) or "Gagal menyalin file dari S3 Bucket.",
+            )
+
+    _spawn_background(_run())
+    return {"ok": True, "jobId": job.id, "job": job.to_dict()}
+
+
 @app.post("/api/vps/process/encode", status_code=202, dependencies=[Depends(require_vps_auth)])
 async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) -> dict[str, Any]:
     if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
@@ -830,6 +932,14 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                 status_code=400,
                 detail="Parameter fileId dan accessToken Google Drive tidak lengkap.",
             )
+    elif src_type == "s3":
+        if not src.bucket or not src.key or not src.s3Config:
+            raise HTTPException(
+                status_code=400,
+                detail="Parameter bucket, key, dan s3Config sumber S3 tidak lengkap.",
+            )
+        if not is_valid_s3_bucket_name(src.bucket) or not sanitize_s3_key(src.key):
+            raise HTTPException(status_code=400, detail="Bucket atau key sumber S3 tidak valid.")
     elif src_type == "url":
         if not src_url:
             raise HTTPException(status_code=400, detail="URL sumber video wajib diisi.")
@@ -852,18 +962,29 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
     raw_target_name = (
         (payload.outputName or "").strip()
         or (src.fileName or "").strip()
+        or (Path(src.key).name if src.key else "")
         or (Path(src_rel_path).name if src_rel_path else "")
         or (Path(unquote(src_url.split("?")[0])).name if src_url else "")
         or "Video"
     )
-    output_dest = "gdrive" if payload.outputDestination == "gdrive" else "vps"
+    output_dest = (
+        payload.outputDestination
+        if payload.outputDestination in {"vps", "gdrive", "s3"}
+        else "vps"
+    )
     if output_dest == "gdrive" and not (payload.gdriveUploadAccessToken or "").strip():
         raise HTTPException(
             status_code=400,
             detail="Token akses Google Drive wajib tersedia untuk mengunggah hasil ke Google Drive.",
         )
+    if output_dest == "s3":
+        if not payload.s3UploadConfig or not is_valid_s3_bucket_name(payload.s3UploadConfig.bucket):
+            raise HTTPException(
+                status_code=400,
+                detail="Konfigurasi bucket S3 tujuan tidak lengkap atau tidak valid.",
+            )
 
-    dest_tag = " → Drive" if output_dest == "gdrive" else ""
+    dest_tag = " → Drive" if output_dest == "gdrive" else (" → S3" if output_dest == "s3" else "")
     job_title = f"{action_prefix}{dest_tag} • {raw_target_name[:80]}"
 
     job = _create_job(
@@ -925,7 +1046,8 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
             derived_base = (payload.outputName or "").strip()
             input_abs: Path
 
-            dl_span = 35 if output_dest == "gdrive" else 40
+            is_remote_dest = output_dest in {"gdrive", "s3"}
+            dl_span = 35 if is_remote_dest else 40
             if src_type == "vps":
                 _, resolved_abs, _ = resolve_safe_media_path(MEDIA_DIR, src_rel_path)
                 assert resolved_abs is not None
@@ -948,6 +1070,31 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                 )
                 input_abs = copied["absPath"]
                 derived_base = derived_base or (src.fileName or copied["fileName"])
+            elif src_type == "s3":
+                assert src.s3Config is not None
+                temp_work_dir = WORK_DIR / job.id
+                clean_s3_key = sanitize_s3_key(src.key or "")
+                assert clean_s3_key is not None
+                copied = await download_from_s3(
+                    endpoint=src.s3Config.endpoint,
+                    region=src.s3Config.region,
+                    access_key_id=src.s3Config.accessKeyId,
+                    secret_access_key=src.s3Config.secretAccessKey,
+                    bucket=(src.bucket or "").strip(),
+                    key=clean_s3_key,
+                    file_name=(src.fileName or Path(clean_s3_key).name).strip(),
+                    extension=src.extension or "mp4",
+                    force_path_style=src.s3Config.forcePathStyle,
+                    target_dir=temp_work_dir,
+                    cancel_event=job.cancel_event,
+                    on_progress=lambda st, pct: _update_job(
+                        job,
+                        stage=st,
+                        progress=int(pct * (dl_span / 100.0)) if pct is not None else None,
+                    ),
+                )
+                input_abs = copied["absPath"]
+                derived_base = derived_base or (src.fileName or Path(clean_s3_key).name)
             else:
                 temp_work_dir = WORK_DIR / job.id
                 downloaded = await download_url_with_aria2c(
@@ -966,10 +1113,10 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
 
             has_download = temp_work_dir is not None
             enc_start = dl_span if has_download else 0
-            enc_end = 74 if output_dest == "gdrive" else 98
+            enc_end = 74 if is_remote_dest else 98
             enc_scale = (enc_end - enc_start) / 100.0
 
-            if output_dest == "gdrive":
+            if is_remote_dest:
                 temp_output_dir = WORK_DIR / f"{job.id}-out"
                 target_out_dir = temp_output_dir
             else:
@@ -1001,6 +1148,8 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
             final_size = processed["sizeBytes"]
             final_stream_url = ""
             gdrive_file_id: str | None = None
+            s3_bucket_out: str | None = None
+            s3_key_out: str | None = None
 
             if output_dest == "gdrive":
                 fresh_token = await _fetch_fresh_gdrive_token()
@@ -1025,6 +1174,40 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                     if worker_origin
                     else f"/api/gdrive/stream/{gdrive_file_id}/{quote(safe_stream_name)}"
                 )
+            elif output_dest == "s3":
+                assert payload.s3UploadConfig is not None
+                s3_cfg = payload.s3UploadConfig
+                uploaded = await upload_file_to_s3(
+                    abs_path=processed["absPath"],
+                    file_name=final_name,
+                    extension=final_ext,
+                    endpoint=s3_cfg.endpoint,
+                    region=s3_cfg.region,
+                    bucket=s3_cfg.bucket,
+                    prefix=s3_cfg.prefix,
+                    access_key_id=s3_cfg.accessKeyId,
+                    secret_access_key=s3_cfg.secretAccessKey,
+                    force_path_style=s3_cfg.forcePathStyle,
+                    upload_cutoff_bytes=s3_cfg.uploadCutoffBytes,
+                    chunk_size_bytes=s3_cfg.chunkSizeBytes,
+                    cancel_event=job.cancel_event,
+                    on_progress=lambda st, pct: _update_job(
+                        job,
+                        stage=st,
+                        progress=min(98, int(74 + pct * 0.24)) if pct is not None else None,
+                    ),
+                )
+                s3_bucket_out = uploaded["bucket"]
+                s3_key_out = uploaded["key"]
+                final_name = uploaded["fileName"]
+                encoded_key = encode_s3_key(s3_key_out)
+                public_url_base = (s3_cfg.publicUrl or "").strip().rstrip("/")
+                if public_url_base:
+                    final_stream_url = f"{public_url_base}/{encoded_key}"
+                else:
+                    worker_origin = (payload.workerPublicOrigin or "").strip().rstrip("/")
+                    stream_path = f"/api/s3/stream/{quote(s3_bucket_out, safe='')}/{encoded_key}"
+                    final_stream_url = f"{worker_origin}{stream_path}" if worker_origin else stream_path
             else:
                 final_rel_path = processed["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
                 final_stream_url = _build_stream_url(public_base, processed["absPath"])
@@ -1040,6 +1223,10 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                 if output_dest == "gdrive" and auto_applied
                 else "Selesai diunggah ke Google Drive"
                 if output_dest == "gdrive"
+                else "Selesai diunggah ke S3 Bucket & diterapkan ke konten"
+                if output_dest == "s3" and auto_applied
+                else "Selesai diunggah ke S3 Bucket"
+                if output_dest == "s3"
                 else "Selesai diproses & diterapkan ke konten"
                 if auto_applied
                 else "Selesai diproses & siap diputar"
@@ -1059,6 +1246,8 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                     "streamUrl": final_stream_url,
                     "destination": output_dest,
                     "gdriveFileId": gdrive_file_id,
+                    "s3Bucket": s3_bucket_out,
+                    "s3Key": s3_key_out,
                     "autoApplied": auto_applied,
                     "autoApplyPostId": payload.autoApplyPostId,
                     "autoApplyPostTitle": payload.autoApplyPostTitle,

@@ -215,6 +215,79 @@ class TestJobStorePersistence(unittest.TestCase):
             self.assertIsNotNone(store.get(running.id))
             self.assertIsNone(store.get(finished.id))
 
+    def test_persists_s3_output_destination_across_restarts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "jobs-state.json"
+            store = JobStore(state_file)
+            job = store.create(
+                "process_video",
+                "Mengunggah ke S3 Bucket...",
+                title="Encode → S3 • Oldboy.mp4",
+                output_destination="s3",
+            )
+            store.update(
+                job,
+                status="completed",
+                progress=100,
+                result={
+                    "name": "Oldboy.mp4",
+                    "streamUrl": "https://cinevault.example.com/api/s3/stream/cloud/Oldboy.mp4",
+                    "destination": "s3",
+                    "s3Bucket": "cloud",
+                    "s3Key": "Oldboy.mp4",
+                },
+            )
+            reloaded = JobStore(state_file)
+            reloaded.load()
+            loaded_job = reloaded.get(job.id)
+            assert loaded_job is not None
+            self.assertEqual(loaded_job.output_destination, "s3")
+            self.assertEqual(loaded_job.result["s3Bucket"], "cloud")
+
+
+class TestS3ClientHelpers(unittest.TestCase):
+    def test_bucket_key_prefix_and_url_helpers(self) -> None:
+        from datetime import UTC, datetime
+
+        from app.s3_client import (
+            build_s3_object_url,
+            is_valid_s3_bucket_name,
+            sanitize_s3_key,
+            sanitize_s3_prefix,
+            sign_s3_request_headers,
+        )
+
+        self.assertTrue(is_valid_s3_bucket_name("cloud"))
+        self.assertFalse(is_valid_s3_bucket_name("../bad"))
+        self.assertEqual(sanitize_s3_key("/movies/Film (2025).mkv"), "movies/Film (2025).mkv")
+        self.assertIsNone(sanitize_s3_key("movies/../../etc/passwd"))
+        self.assertEqual(sanitize_s3_prefix("encoded"), "encoded/")
+        self.assertEqual(sanitize_s3_prefix(""), "")
+
+        url = build_s3_object_url(
+            "https://nexus49rd.s3.hf.co",
+            "cloud",
+            "movies/Film (2025) [1080p].mp4",
+            force_path_style=True,
+        )
+        self.assertEqual(
+            url,
+            "https://nexus49rd.s3.hf.co/cloud/movies/Film%20%282025%29%20%5B1080p%5D.mp4",
+        )
+
+        full_url, headers = sign_s3_request_headers(
+            method="POST",
+            url=url,
+            access_key_id="AKIAEXAMPLE",
+            secret_access_key="SECRETEXAMPLE",
+            region="us-east-1",
+            query_params=[("uploads", "")],
+            now_utc=datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC),
+        )
+        self.assertTrue(full_url.endswith("?uploads="))
+        self.assertIn("AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20261206/us-east-1/s3/aws4_request", headers["Authorization"])
+        self.assertEqual(headers["x-amz-date"], "20261206T120000Z")
+
 
 if __name__ == "__main__":
     unittest.main()

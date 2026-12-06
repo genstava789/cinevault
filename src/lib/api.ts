@@ -13,9 +13,12 @@ import type {
   LibraryMediaInput,
   MediaCardItem,
   MediaType,
+  OutputUploadDestination,
   PostRecord,
   PostStatus,
   ReleaseType,
+  S3BrowseResponse,
+  S3StatusResponse,
   SeriesStatus,
   SubsourceAllowedLanguage,
   SubsourceMovieSearchResponse,
@@ -1045,6 +1048,122 @@ export async function browseGoogleDriveFiles(params?: {
   };
 }
 
+// ---------- Admin S3-Compatible Bucket Storage API ----------
+
+export async function fetchS3Status(): Promise<S3StatusResponse> {
+  try {
+    const res = await fetch(buildUrl('/api/admin/s3/status'), {
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`HTTP_${res.status}`);
+    return (await res.json()) as S3StatusResponse;
+  } catch {
+    return {
+      configured: false,
+      reachable: false,
+      provider: 'Ceph',
+      endpoint: '',
+      region: 'us-east-1',
+      bucket: '',
+      publicUrl: '',
+      forcePathStyle: true,
+      listVersion: 2,
+      uploadCutoff: '2Gi',
+      chunkSize: '2Gi',
+      uploadPrefix: '',
+      hasCredentials: false,
+      accessKeyIdMasked: null,
+      secretAccessKeyMasked: null,
+      source: 'none',
+      buckets: [],
+      error: 'Gagal memeriksa status S3 Bucket.',
+    };
+  }
+}
+
+export async function saveS3Settings(input: {
+  rclone_config?: string;
+  provider?: string;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  access_key_id?: string;
+  secret_access_key?: string;
+  public_url?: string;
+  force_path_style?: boolean;
+  list_version?: 1 | 2;
+  upload_cutoff?: string;
+  chunk_size?: string;
+  upload_prefix?: string;
+}): Promise<S3StatusResponse> {
+  const res = await fetch(buildUrl('/api/admin/s3/config'), {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<S3StatusResponse> & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal menyimpan konfigurasi S3 Bucket.');
+  }
+  return data as S3StatusResponse;
+}
+
+export async function clearS3Settings(): Promise<void> {
+  const res = await fetch(buildUrl('/api/admin/s3/config'), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Gagal menghapus konfigurasi S3 Bucket.');
+  }
+}
+
+export async function browseS3Files(params?: {
+  bucket?: string;
+  prefix?: string;
+  q?: string;
+  continuationToken?: string;
+}): Promise<S3BrowseResponse> {
+  const url = new URL(
+    buildUrl('/api/admin/s3/files'),
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
+  );
+  if (params?.bucket?.trim()) url.searchParams.set('bucket', params.bucket.trim());
+  if (params?.prefix) url.searchParams.set('prefix', params.prefix);
+  if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
+  if (params?.continuationToken) url.searchParams.set('continuationToken', params.continuationToken);
+
+  const res = await fetch(url.pathname + url.search, {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<S3BrowseResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal memuat file video dari S3 Bucket.');
+  }
+  return {
+    ok: true,
+    bucket: data.bucket || params?.bucket || '',
+    prefix: data.prefix || '',
+    folders: Array.isArray(data.folders) ? data.folders : [],
+    videos: Array.isArray(data.videos) ? data.videos : [],
+    nextContinuationToken: data.nextContinuationToken ?? null,
+    isTruncated: Boolean(data.isTruncated),
+    buckets: Array.isArray(data.buckets) ? data.buckets : undefined,
+  };
+}
+
 // ---------- Admin VPS Media Backend API (FastAPI via Worker Proxy) ----------
 
 export async function fetchVpsStatus(): Promise<VpsStatusResponse> {
@@ -1195,17 +1314,43 @@ export async function startVpsImportGdrive(input: {
   return data.job;
 }
 
+export async function startVpsImportS3(input: {
+  bucket: string;
+  key: string;
+  fileName: string;
+  extension: 'mp4' | 'mkv';
+}): Promise<VpsJobRecord> {
+  const res = await fetch(buildUrl('/api/admin/vps/import/s3'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    job?: VpsJobRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.job) {
+    throw new Error(data.error || 'Gagal menyalin file dari S3 Bucket ke VPS.');
+  }
+  return data.job;
+}
+
 export interface StartVpsEncodeInput {
   source:
     | { type: 'vps'; relPath: string }
     | { type: 'gdrive'; fileId: string; fileName: string; extension: 'mp4' | 'mkv' }
+    | { type: 's3'; bucket: string; key: string; fileName: string; extension: 'mp4' | 'mkv' }
     | { type: 'url'; url: string };
   optimizeStream: boolean;
   convertAudioAac: boolean;
   reencodeVideoMode: 'smart' | 'force';
   audioBitrate: '128k' | '192k' | '256k';
   outputContainer: 'mp4' | 'mkv';
-  outputDestination?: 'vps' | 'gdrive';
+  outputDestination?: OutputUploadDestination;
+  s3TargetBucket?: string;
+  s3TargetPrefix?: string;
   outputName?: string;
   subtitles: {
     subtitleId: string;

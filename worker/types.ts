@@ -20,6 +20,12 @@ export interface Env {
   S3_ACCESS_KEY_ID?: string;
   S3_SECRET_ACCESS_KEY?: string;
   S3_PUBLIC_URL?: string;
+  S3_FORCE_PATH_STYLE?: string;
+  S3_LIST_VERSION?: string;
+  S3_UPLOAD_CUTOFF?: string;
+  S3_CHUNK_SIZE?: string;
+  S3_PROVIDER?: string;
+  S3_UPLOAD_PREFIX?: string;
 }
 
 export type UserRole = 'user' | 'admin';

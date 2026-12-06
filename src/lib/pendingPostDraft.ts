@@ -1,4 +1,11 @@
-import type { EpisodeRecord, MediaType, PostStatus, ReleaseType, SeriesStatus } from '@/types/media';
+import type {
+  EpisodeRecord,
+  MediaType,
+  OutputUploadDestination,
+  PostStatus,
+  ReleaseType,
+  SeriesStatus,
+} from '@/types/media';
 
 const STORAGE_KEY = 'cv_pending_post_draft_v1';
 
@@ -19,7 +26,7 @@ export interface PendingNewPostDraft {
   savedAt: string;
   target: PendingDraftTarget;
   appliedStreamUrl: string | null;
-  appliedDestination: 'vps' | 'gdrive' | null;
+  appliedDestination: OutputUploadDestination | null;
   form: {
     isContentLocked: boolean;
     tmdbId: string;
@@ -92,7 +99,7 @@ export function clearPendingPostDraft(): void {
 export function applyCompletedJobToPendingDraft(
   jobId: string,
   streamUrl: string,
-  destination: 'vps' | 'gdrive' = 'vps'
+  destination: OutputUploadDestination = 'vps'
 ): PendingNewPostDraft | null {
   const existing = readPendingPostDraft();
   if (!existing || existing.jobId !== jobId) return null;

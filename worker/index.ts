@@ -37,7 +37,27 @@ import {
   writeGdriveSettings,
 } from './lib/gdrive';
 import { checkRateLimit } from './lib/rateLimit';
-import { isS3Configured, uploadImageToS3 } from './lib/s3';
+import {
+  DEFAULT_S3_CHUNK_SIZE,
+  DEFAULT_S3_UPLOAD_CUTOFF,
+  deleteS3Config,
+  extractS3InfoFromStreamUrl,
+  extractS3VideoExtension,
+  fetchS3VideoStream,
+  getResolvedS3Config,
+  isS3ConfigReady,
+  isValidS3BucketName,
+  listS3Buckets,
+  listS3Videos,
+  maskS3Credential,
+  normalizeS3Endpoint,
+  parseRcloneS3Config,
+  sanitizeS3Key,
+  sanitizeS3Prefix,
+  saveS3Config,
+  type StoredS3Config,
+  uploadImageToS3,
+} from './lib/s3';
 import {
   buildRobotsTxt,
   buildSitemapXml,
@@ -467,19 +487,21 @@ async function getResolvedDonationSettings(env: Env): Promise<{
 
 // ---------- Public Health, Capabilities & Config ----------
 
-app.get('/api/health', (c) => {
+app.get('/api/health', async (c) => {
+  const s3Config = await getResolvedS3Config(c.env);
   return c.json({
     ok: true,
     dbConfigured: Boolean(c.env.DB),
-    s3Enabled: isS3Configured(c.env),
+    s3Enabled: isS3ConfigReady(s3Config),
     timestamp: new Date().toISOString(),
   });
 });
 
-app.get('/api/capabilities', (c) => {
+app.get('/api/capabilities', async (c) => {
+  const s3Config = await getResolvedS3Config(c.env);
   c.header('Cache-Control', 'public, max-age=60');
   return c.json({
-    s3Enabled: isS3Configured(c.env),
+    s3Enabled: isS3ConfigReady(s3Config),
     dbConfigured: Boolean(c.env.DB),
   });
 });
@@ -3110,6 +3132,458 @@ async function handleGdriveVideoStream(c: Context<{ Bindings: Env }>): Promise<R
 app.get('/api/gdrive/stream/:fileId/:filename', handleGdriveVideoStream);
 app.on('HEAD', '/api/gdrive/stream/:fileId/:filename', handleGdriveVideoStream);
 
+// ---------- Admin S3-Compatible Bucket Storage (Ceph / Hugging Face / R2 / S3) ----------
+
+app.get('/api/admin/s3/status', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedS3Config(c.env);
+  const configured = isS3ConfigReady(config);
+
+  if (!configured) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      configured: false,
+      reachable: false,
+      provider: config.provider,
+      endpoint: config.endpoint,
+      region: config.region,
+      bucket: config.bucket,
+      publicUrl: config.publicUrl,
+      forcePathStyle: config.forcePathStyle,
+      listVersion: config.listVersion,
+      uploadCutoff: config.uploadCutoff,
+      chunkSize: config.chunkSize,
+      uploadPrefix: config.uploadPrefix,
+      hasCredentials: false,
+      accessKeyIdMasked: null,
+      secretAccessKeyMasked: null,
+      source: config.source,
+      buckets: [],
+      error: null,
+    });
+  }
+
+  const listed = await listS3Buckets(config, 8000);
+  c.header('Cache-Control', 'no-store');
+
+  if (!listed.ok) {
+    return c.json({
+      configured: true,
+      reachable: false,
+      provider: config.provider,
+      endpoint: config.endpoint,
+      region: config.region,
+      bucket: config.bucket,
+      publicUrl: config.publicUrl,
+      forcePathStyle: config.forcePathStyle,
+      listVersion: config.listVersion,
+      uploadCutoff: config.uploadCutoff,
+      chunkSize: config.chunkSize,
+      uploadPrefix: config.uploadPrefix,
+      hasCredentials: true,
+      accessKeyIdMasked: maskS3Credential(config.accessKeyId),
+      secretAccessKeyMasked: maskS3Credential(config.secretAccessKey),
+      source: config.source,
+      buckets: [],
+      error: listed.error,
+    });
+  }
+
+  const effectiveBucket = config.bucket || listed.buckets[0]?.name || '';
+  return c.json({
+    configured: true,
+    reachable: true,
+    provider: config.provider,
+    endpoint: config.endpoint,
+    region: config.region,
+    bucket: effectiveBucket,
+    publicUrl: config.publicUrl,
+    forcePathStyle: config.forcePathStyle,
+    listVersion: config.listVersion,
+    uploadCutoff: config.uploadCutoff,
+    chunkSize: config.chunkSize,
+    uploadPrefix: config.uploadPrefix,
+    hasCredentials: true,
+    accessKeyIdMasked: maskS3Credential(config.accessKeyId),
+    secretAccessKeyMasked: maskS3Credential(config.secretAccessKey),
+    source: config.source,
+    buckets: listed.buckets,
+    error: null,
+  });
+});
+
+app.put('/api/admin/s3/config', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const existing = await getResolvedS3Config(c.env);
+
+  let nextCfg: StoredS3Config;
+
+  if (typeof rawBody.rclone_config === 'string' && rawBody.rclone_config.trim()) {
+    const parsedIni = parseRcloneS3Config(rawBody.rclone_config);
+    if (!parsedIni.ok) {
+      return c.json({ error: parsedIni.error }, 400);
+    }
+    const p = parsedIni.parsed;
+    const overrideBucket =
+      typeof rawBody.bucket === 'string' && rawBody.bucket.trim()
+        ? rawBody.bucket.trim()
+        : p.bucket || existing.bucket;
+    const overridePublicUrl =
+      typeof rawBody.public_url === 'string'
+        ? rawBody.public_url.trim().replace(/\/+$/, '')
+        : p.public_url;
+    const overrideUploadPrefix =
+      typeof rawBody.upload_prefix === 'string'
+        ? (sanitizeS3Prefix(rawBody.upload_prefix) ?? '')
+        : p.upload_prefix;
+
+    nextCfg = {
+      provider: p.provider,
+      endpoint: p.endpoint,
+      region: p.region,
+      bucket: overrideBucket,
+      access_key_id: p.access_key_id,
+      secret_access_key: p.secret_access_key,
+      public_url: overridePublicUrl,
+      force_path_style: p.force_path_style,
+      list_version: p.list_version,
+      upload_cutoff: p.upload_cutoff,
+      chunk_size: p.chunk_size,
+      upload_prefix: overrideUploadPrefix,
+    };
+  } else {
+    const rawEndpoint =
+      typeof rawBody.endpoint === 'string' ? rawBody.endpoint.trim() : existing.endpoint;
+    const rawAccess =
+      typeof rawBody.access_key_id === 'string' && rawBody.access_key_id.trim()
+        ? rawBody.access_key_id.trim()
+        : existing.accessKeyId;
+    const rawSecret =
+      typeof rawBody.secret_access_key === 'string' && rawBody.secret_access_key.trim()
+        ? rawBody.secret_access_key.trim()
+        : existing.secretAccessKey;
+
+    const normalized = normalizeS3Endpoint(rawEndpoint);
+    if (!normalized.ok) {
+      return c.json({ error: normalized.error }, 400);
+    }
+    if (!rawAccess || rawAccess.length > 256) {
+      return c.json({ error: 'Access Key ID S3 wajib diisi.' }, 400);
+    }
+    if (!rawSecret || rawSecret.length > 256) {
+      return c.json({ error: 'Secret Access Key S3 wajib diisi.' }, 400);
+    }
+
+    const rawBucket =
+      typeof rawBody.bucket === 'string' ? rawBody.bucket.trim() : existing.bucket;
+    if (rawBucket && !isValidS3BucketName(rawBucket)) {
+      return c.json({ error: 'Format nama bucket S3 tidak valid.' }, 400);
+    }
+
+    const rawPublicUrl =
+      typeof rawBody.public_url === 'string'
+        ? rawBody.public_url.trim().replace(/\/+$/, '')
+        : existing.publicUrl;
+    if (rawPublicUrl && !isSafeHttpUrl(rawPublicUrl)) {
+      return c.json({ error: 'Public URL S3 harus berupa URL http/https yang valid.' }, 400);
+    }
+
+    const rawUploadPrefix =
+      typeof rawBody.upload_prefix === 'string'
+        ? sanitizeS3Prefix(rawBody.upload_prefix)
+        : existing.uploadPrefix;
+    if (rawUploadPrefix === null) {
+      return c.json({ error: 'Prefix folder upload S3 tidak valid.' }, 400);
+    }
+
+    nextCfg = {
+      provider:
+        typeof rawBody.provider === 'string' && rawBody.provider.trim()
+          ? rawBody.provider.trim().slice(0, 64)
+          : existing.provider || 'Ceph',
+      endpoint: normalized.url,
+      region:
+        typeof rawBody.region === 'string' && rawBody.region.trim()
+          ? rawBody.region.trim().slice(0, 64)
+          : existing.region || 'us-east-1',
+      bucket: rawBucket,
+      access_key_id: rawAccess,
+      secret_access_key: rawSecret,
+      public_url: rawPublicUrl,
+      force_path_style:
+        typeof rawBody.force_path_style === 'boolean'
+          ? rawBody.force_path_style
+          : existing.forcePathStyle,
+      list_version:
+        rawBody.list_version === 1 || rawBody.list_version === '1'
+          ? 1
+          : rawBody.list_version === 2 || rawBody.list_version === '2'
+            ? 2
+            : existing.listVersion,
+      upload_cutoff:
+        typeof rawBody.upload_cutoff === 'string' && rawBody.upload_cutoff.trim()
+          ? rawBody.upload_cutoff.trim().slice(0, 24)
+          : existing.uploadCutoff || DEFAULT_S3_UPLOAD_CUTOFF,
+      chunk_size:
+        typeof rawBody.chunk_size === 'string' && rawBody.chunk_size.trim()
+          ? rawBody.chunk_size.trim().slice(0, 24)
+          : existing.chunkSize || DEFAULT_S3_CHUNK_SIZE,
+      upload_prefix: rawUploadPrefix,
+    };
+  }
+
+  const endpointCheck = normalizeS3Endpoint(nextCfg.endpoint);
+  if (!endpointCheck.ok) {
+    return c.json({ error: endpointCheck.error }, 400);
+  }
+  if (isBlockedInternalHostname(endpointCheck.hostname)) {
+    return c.json({ error: 'Host internal/lokal tidak diizinkan sebagai endpoint S3.' }, 403);
+  }
+  if (nextCfg.bucket && !isValidS3BucketName(nextCfg.bucket)) {
+    return c.json({ error: 'Format nama bucket S3 tidak valid.' }, 400);
+  }
+
+  // Test live S3 connection and auto-discover buckets
+  const probeConfig = {
+    provider: nextCfg.provider,
+    endpoint: nextCfg.endpoint,
+    region: nextCfg.region,
+    bucket: nextCfg.bucket,
+    accessKeyId: nextCfg.access_key_id,
+    secretAccessKey: nextCfg.secret_access_key,
+    publicUrl: nextCfg.public_url,
+    forcePathStyle: nextCfg.force_path_style,
+    listVersion: nextCfg.list_version,
+    uploadCutoff: nextCfg.upload_cutoff,
+    uploadCutoffBytes: 2 * 1024 * 1024 * 1024,
+    chunkSize: nextCfg.chunk_size,
+    chunkSizeBytes: 2 * 1024 * 1024 * 1024,
+    uploadPrefix: nextCfg.upload_prefix,
+    source: 'd1' as const,
+  };
+
+  const probe = await listS3Buckets(probeConfig, 10_000);
+  if (!probe.ok && (probe.status === 401 || probe.status === 403)) {
+    return c.json({ error: probe.error }, probe.status);
+  }
+
+  if (probe.ok && !nextCfg.bucket && probe.buckets.length > 0) {
+    nextCfg.bucket = probe.buckets[0].name;
+  }
+
+  await saveS3Config(c.env.DB, nextCfg);
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    ok: true,
+    configured: true,
+    reachable: probe.ok,
+    provider: nextCfg.provider,
+    endpoint: nextCfg.endpoint,
+    region: nextCfg.region,
+    bucket: nextCfg.bucket,
+    publicUrl: nextCfg.public_url,
+    forcePathStyle: nextCfg.force_path_style,
+    listVersion: nextCfg.list_version,
+    uploadCutoff: nextCfg.upload_cutoff,
+    chunkSize: nextCfg.chunk_size,
+    uploadPrefix: nextCfg.upload_prefix,
+    hasCredentials: true,
+    accessKeyIdMasked: maskS3Credential(nextCfg.access_key_id),
+    secretAccessKeyMasked: maskS3Credential(nextCfg.secret_access_key),
+    source: 'd1',
+    buckets: probe.ok ? probe.buckets : [],
+    error: probe.ok ? null : probe.error,
+  });
+});
+
+app.delete('/api/admin/s3/config', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  await deleteS3Config(c.env.DB);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true });
+});
+
+app.get('/api/admin/s3/buckets', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedS3Config(c.env);
+  const res = await listS3Buckets(config, 10_000);
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, error: res.error }, res.status);
+  }
+  return c.json({
+    ok: true,
+    defaultBucket: config.bucket || res.buckets[0]?.name || '',
+    buckets: res.buckets,
+  });
+});
+
+app.get('/api/admin/s3/files', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedS3Config(c.env);
+  if (!isS3ConfigReady(config)) {
+    return c.json(
+      { ok: false, error: 'S3 Bucket belum dikonfigurasi. Atur S3 di Pengaturan Global CMS.' },
+      503
+    );
+  }
+
+  let bucket = c.req.query('bucket')?.trim() || config.bucket;
+  let availableBuckets: { name: string; creationDate: string | null }[] | undefined;
+
+  if (!bucket) {
+    const listed = await listS3Buckets(config, 8000);
+    if (!listed.ok) {
+      return c.json({ ok: false, error: listed.error }, listed.status);
+    }
+    availableBuckets = listed.buckets;
+    bucket = listed.buckets[0]?.name || '';
+  }
+
+  if (!bucket || !isValidS3BucketName(bucket)) {
+    return c.json(
+      { ok: false, error: 'Tidak ada bucket S3 yang ditemukan atau nama bucket tidak valid.' },
+      400
+    );
+  }
+
+  const prefix = c.req.query('prefix')?.trim() || '';
+  const q = c.req.query('q')?.trim().slice(0, 100) || '';
+  const continuationToken = c.req.query('continuationToken')?.trim() || '';
+  const reqOrigin = new URL(c.req.url).origin;
+
+  const res = await listS3Videos(config, {
+    bucket,
+    prefix,
+    search: q,
+    continuationToken: continuationToken || undefined,
+    reqOrigin,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, error: res.error }, res.status);
+  }
+
+  return c.json({
+    ok: true,
+    bucket: res.bucket,
+    prefix: res.prefix,
+    folders: res.folders,
+    videos: res.videos,
+    nextContinuationToken: res.nextContinuationToken,
+    isTruncated: res.isTruncated,
+    ...(availableBuckets ? { buckets: availableBuckets } : {}),
+  });
+});
+
+async function handleS3VideoStream(c: Context<{ Bindings: Env }>): Promise<Response> {
+  const info = extractS3InfoFromStreamUrl(c.req.url);
+  if (!info) {
+    return c.json(
+      { error: 'Path S3 tidak valid atau hanya format video .mp4 dan .mkv yang diizinkan.' },
+      400
+    );
+  }
+
+  const config = await getResolvedS3Config(c.env);
+  if (!isS3ConfigReady(config)) {
+    return c.json({ error: 'Sumber S3 Bucket sedang tidak dikonfigurasi.' }, 503);
+  }
+
+  const rangeHeader = c.req.header('Range')?.trim();
+  const safeRange = rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader) ? rangeHeader : undefined;
+
+  try {
+    const upstream = await fetchS3VideoStream(config, info.bucket, info.key, {
+      method: c.req.method === 'HEAD' ? 'HEAD' : 'GET',
+      range: safeRange,
+    });
+
+    if (upstream.status === 404) {
+      return c.json({ error: 'File video tidak ditemukan di S3 Bucket.' }, 404);
+    }
+    if (!upstream.ok && upstream.status !== 206) {
+      return c.json({ error: `Upstream S3 mengembalikan status ${upstream.status}.` }, 502);
+    }
+
+    const safeFileName = buildSafeDriveStreamFilename(info.fileName, info.extension);
+    const canonicalMime = info.extension === 'mkv' ? 'video/x-matroska' : 'video/mp4';
+    const upstreamMime = (upstream.headers.get('Content-Type') || '').toLowerCase();
+    const contentType =
+      upstreamMime && upstreamMime !== 'application/octet-stream' && upstreamMime.startsWith('video/')
+        ? upstreamMime
+        : canonicalMime;
+
+    const headers = new Headers();
+    headers.set('Content-Type', contentType);
+    headers.set('Accept-Ranges', 'bytes');
+    headers.set('Content-Disposition', `inline; filename="${safeFileName}"`);
+    headers.set('Access-Control-Allow-Origin', '*');
+    headers.set('Access-Control-Allow-Headers', 'Range, Content-Type');
+    headers.set(
+      'Access-Control-Expose-Headers',
+      'Content-Range, Accept-Ranges, Content-Length'
+    );
+    headers.set('Cache-Control', 'private, max-age=300');
+    headers.set('X-Content-Type-Options', 'nosniff');
+
+    const contentRange = upstream.headers.get('Content-Range');
+    if (contentRange) headers.set('Content-Range', contentRange);
+    const contentLength = upstream.headers.get('Content-Length');
+    if (contentLength) headers.set('Content-Length', contentLength);
+    const etag = upstream.headers.get('ETag');
+    if (etag) headers.set('ETag', etag);
+
+    return new Response(c.req.method === 'HEAD' ? null : upstream.body, {
+      status: upstream.status === 206 ? 206 : 200,
+      headers,
+    });
+  } catch (err) {
+    console.error('GET /api/s3/stream error:', err);
+    return c.json({ error: 'Gagal mengalirkan video dari S3 Bucket.' }, 502);
+  }
+}
+
+app.get('/api/s3/stream/:bucket/*', handleS3VideoStream);
+app.on('HEAD', '/api/s3/stream/:bucket/*', handleS3VideoStream);
+
 // ---------- Admin VPS Backend Proxy (FastAPI: Local Browse, aria2c, Drive Copy, FFmpeg/mkvmerge) ----------
 
 app.get('/api/admin/vps/status', async (c) => {
@@ -3394,6 +3868,69 @@ app.post('/api/admin/vps/import/gdrive', async (c) => {
   return c.json(res.data, 202);
 });
 
+app.post('/api/admin/vps/import/s3', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const bucket = typeof rawBody.bucket === 'string' ? rawBody.bucket.trim() : '';
+  const key = sanitizeS3Key(typeof rawBody.key === 'string' ? rawBody.key : '');
+  const rawName = typeof rawBody.fileName === 'string' ? rawBody.fileName.trim() : '';
+
+  if (!isValidS3BucketName(bucket)) {
+    return c.json({ error: 'Nama bucket S3 tidak valid.' }, 400);
+  }
+  if (!key) {
+    return c.json({ error: 'Path key objek S3 tidak valid.' }, 400);
+  }
+
+  const fileName = rawName || key.split('/').pop() || 's3-video.mp4';
+  const ext = extractS3VideoExtension(key) || extractS3VideoExtension(fileName);
+  if (!ext) {
+    return c.json({ error: 'Hanya file video .mp4 dan .mkv yang dapat disalin dari S3.' }, 400);
+  }
+
+  const s3Config = await getResolvedS3Config(c.env);
+  if (!isS3ConfigReady(s3Config)) {
+    return c.json(
+      { ok: false, error: 'S3 Bucket belum dikonfigurasi. Atur S3 di Pengaturan Global CMS.' },
+      503
+    );
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, '/api/vps/import/s3', {
+    method: 'POST',
+    body: {
+      bucket,
+      key,
+      fileName,
+      extension: ext,
+      s3Config: {
+        endpoint: s3Config.endpoint,
+        region: s3Config.region,
+        accessKeyId: s3Config.accessKeyId,
+        secretAccessKey: s3Config.secretAccessKey,
+        forcePathStyle: s3Config.forcePathStyle,
+      },
+    },
+    timeoutMs: 15_000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data, 202);
+});
+
 app.post('/api/admin/vps/process/encode', async (c) => {
   if (!isAllowedOrigin(c)) {
     return c.json({ error: 'Origin tidak diizinkan.' }, 403);
@@ -3411,18 +3948,26 @@ app.post('/api/admin/vps/process/encode', async (c) => {
       ? ({ ...(rawBody.source as Record<string, unknown>) } as Record<string, unknown>)
       : null;
 
-  if (!rawSource || !['vps', 'gdrive', 'url'].includes(String(rawSource.type || ''))) {
-    return c.json({ error: 'Sumber video tidak valid (pilih vps, gdrive, atau url).' }, 400);
+  if (!rawSource || !['vps', 'gdrive', 's3', 'url'].includes(String(rawSource.type || ''))) {
+    return c.json({ error: 'Sumber video tidak valid (pilih vps, gdrive, s3, atau url).' }, 400);
   }
 
-  // Smart cross-source detection: if user gave a same-site /api/gdrive/stream/... URL, treat as gdrive source!
+  // Smart cross-source detection: detect same-site /api/gdrive/stream/... or /api/s3/stream/... URLs
   if (rawSource.type === 'url' && typeof rawSource.url === 'string') {
     const gdriveDetected = extractGdriveInfoFromStreamUrl(rawSource.url);
+    const s3Detected = !gdriveDetected ? extractS3InfoFromStreamUrl(rawSource.url) : null;
     if (gdriveDetected) {
       rawSource.type = 'gdrive';
       rawSource.fileId = gdriveDetected.fileId;
       rawSource.fileName = gdriveDetected.fileName;
       rawSource.extension = gdriveDetected.extension;
+      delete rawSource.url;
+    } else if (s3Detected) {
+      rawSource.type = 's3';
+      rawSource.bucket = s3Detected.bucket;
+      rawSource.key = s3Detected.key;
+      rawSource.fileName = s3Detected.fileName;
+      rawSource.extension = s3Detected.extension;
       delete rawSource.url;
     } else {
       const cleanUrl = rawSource.url.trim();
@@ -3449,8 +3994,50 @@ app.post('/api/admin/vps/process/encode', async (c) => {
     rawSource.accessToken = tokenResult.accessToken;
   }
 
-  const outputDestination: 'vps' | 'gdrive' =
-    rawBody.outputDestination === 'gdrive' ? 'gdrive' : 'vps';
+  // Inject server-side S3 credentials securely when source is S3 Bucket
+  let cachedS3Config: Awaited<ReturnType<typeof getResolvedS3Config>> | null = null;
+  if (rawSource.type === 's3') {
+    const bucket = typeof rawSource.bucket === 'string' ? rawSource.bucket.trim() : '';
+    const cleanKey = sanitizeS3Key(typeof rawSource.key === 'string' ? rawSource.key : '');
+    if (!isValidS3BucketName(bucket)) {
+      return c.json({ error: 'Nama bucket S3 sumber tidak valid.' }, 400);
+    }
+    if (!cleanKey) {
+      return c.json({ error: 'Key file S3 sumber tidak valid.' }, 400);
+    }
+    const ext = extractS3VideoExtension(cleanKey);
+    if (!ext) {
+      return c.json({ error: 'Hanya file video .mp4 dan .mkv dari S3 yang dapat diproses.' }, 400);
+    }
+    cachedS3Config = await getResolvedS3Config(c.env);
+    if (!isS3ConfigReady(cachedS3Config)) {
+      return c.json(
+        { ok: false, error: 'S3 Bucket belum dikonfigurasi di Pengaturan Global CMS.' },
+        503
+      );
+    }
+    rawSource.bucket = bucket;
+    rawSource.key = cleanKey;
+    rawSource.fileName =
+      typeof rawSource.fileName === 'string' && rawSource.fileName.trim()
+        ? rawSource.fileName.trim()
+        : cleanKey.split('/').pop() || `s3-video.${ext}`;
+    rawSource.extension = ext;
+    rawSource.s3Config = {
+      endpoint: cachedS3Config.endpoint,
+      region: cachedS3Config.region,
+      accessKeyId: cachedS3Config.accessKeyId,
+      secretAccessKey: cachedS3Config.secretAccessKey,
+      forcePathStyle: cachedS3Config.forcePathStyle,
+    };
+  }
+
+  const outputDestination: 'vps' | 'gdrive' | 's3' =
+    rawBody.outputDestination === 'gdrive'
+      ? 'gdrive'
+      : rawBody.outputDestination === 's3'
+        ? 's3'
+        : 'vps';
   const requestOrigin = new URL(c.req.url).origin;
 
   let gdriveUploadAccessToken: string | undefined;
@@ -3471,6 +4058,79 @@ app.post('/api/admin/vps/process/encode', async (c) => {
       );
     }
     gdriveUploadAccessToken = tokenResult.accessToken;
+  }
+
+  let s3UploadConfig:
+    | {
+        endpoint: string;
+        region: string;
+        bucket: string;
+        prefix: string;
+        accessKeyId: string;
+        secretAccessKey: string;
+        forcePathStyle: boolean;
+        uploadCutoffBytes: number;
+        chunkSizeBytes: number;
+        publicUrl: string;
+      }
+    | undefined;
+
+  if (outputDestination === 's3') {
+    const s3Cfg = cachedS3Config ?? (await getResolvedS3Config(c.env));
+    if (!isS3ConfigReady(s3Cfg)) {
+      return c.json(
+        {
+          ok: false,
+          code: 'S3_NOT_CONFIGURED',
+          error:
+            'S3 Bucket belum dikonfigurasi. Buka Pengaturan Global CMS (D1) dan simpan kredensial S3 Bucket terlebih dahulu.',
+        },
+        503
+      );
+    }
+
+    let targetBucket =
+      typeof rawBody.s3TargetBucket === 'string' && rawBody.s3TargetBucket.trim()
+        ? rawBody.s3TargetBucket.trim()
+        : s3Cfg.bucket;
+
+    if (!targetBucket) {
+      const listed = await listS3Buckets(s3Cfg, 8000);
+      if (listed.ok && listed.buckets.length > 0) {
+        targetBucket = listed.buckets[0].name;
+      }
+    }
+
+    if (!targetBucket || !isValidS3BucketName(targetBucket)) {
+      return c.json(
+        {
+          ok: false,
+          error:
+            'Bucket tujuan S3 belum ditemukan atau tidak valid. Pilih bucket tujuan atau atur bucket default di Pengaturan S3.',
+        },
+        400
+      );
+    }
+
+    const rawPrefix =
+      typeof rawBody.s3TargetPrefix === 'string' ? rawBody.s3TargetPrefix : s3Cfg.uploadPrefix;
+    const cleanPrefix = sanitizeS3Prefix(rawPrefix);
+    if (cleanPrefix === null) {
+      return c.json({ ok: false, error: 'Prefix folder tujuan S3 tidak valid.' }, 400);
+    }
+
+    s3UploadConfig = {
+      endpoint: s3Cfg.endpoint,
+      region: s3Cfg.region,
+      bucket: targetBucket,
+      prefix: cleanPrefix,
+      accessKeyId: s3Cfg.accessKeyId,
+      secretAccessKey: s3Cfg.secretAccessKey,
+      forcePathStyle: s3Cfg.forcePathStyle,
+      uploadCutoffBytes: s3Cfg.uploadCutoffBytes,
+      chunkSizeBytes: s3Cfg.chunkSizeBytes,
+      publicUrl: s3Cfg.publicUrl,
+    };
   }
 
   // Parse optional auto-apply target so VPS can automatically update the D1 post on completion
@@ -3545,6 +4205,7 @@ app.post('/api/admin/vps/process/encode', async (c) => {
     outputDestination,
     workerPublicOrigin: requestOrigin,
     ...(gdriveUploadAccessToken ? { gdriveUploadAccessToken } : {}),
+    ...(s3UploadConfig ? { s3UploadConfig } : {}),
     ...(callbackToken ? { callbackToken } : {}),
     ...(callbackUrl ? { callbackUrl } : {}),
     ...(gdriveRefreshUrl ? { gdriveRefreshUrl } : {}),
@@ -4306,7 +4967,8 @@ app.post('/api/upload', async (c) => {
     return c.json({ error: auth.error }, auth.status);
   }
 
-  if (!isS3Configured(c.env)) {
+  const s3Config = await getResolvedS3Config(c.env);
+  if (!isS3ConfigReady(s3Config)) {
     return c.json(
       {
         error:

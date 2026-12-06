@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
+  Cloud,
   CloudDownload,
   Download,
   Film,
@@ -31,10 +32,12 @@ import {
 import { Input } from '@/components/ui/input';
 import {
   browseGoogleDriveFiles,
+  browseS3Files,
   browseVpsFiles,
   cancelVpsJob,
   fetchVpsJobStatus,
   startVpsImportGdrive,
+  startVpsImportS3,
   startVpsImportUrl,
 } from '@/lib/api';
 import { showToast } from '@/lib/uiPrompt';
@@ -42,6 +45,9 @@ import { cn } from '@/lib/utils';
 import type {
   GoogleDriveFolderItem,
   GoogleDriveVideoItem,
+  S3BucketItem,
+  S3FolderItem,
+  S3VideoItem,
   VpsJobRecord,
   VpsVideoItem,
 } from '@/types/media';
@@ -52,6 +58,9 @@ interface VpsMediaPickerDialogProps {
   targetLabel?: string;
   vpsReachable: boolean;
   gdriveConnected: boolean;
+  s3Configured?: boolean;
+  s3DefaultBucket?: string;
+  s3Buckets?: S3BucketItem[];
   onJobStartedBackground?: (job: VpsJobRecord) => void;
   onSelectVideo: (video: {
     streamUrl: string;
@@ -61,7 +70,7 @@ interface VpsMediaPickerDialogProps {
   }) => void;
 }
 
-type PickerTab = 'local' | 'url' | 'gdrive';
+type PickerTab = 'local' | 'url' | 'gdrive' | 's3';
 
 function formatBytes(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return '—';
@@ -81,6 +90,9 @@ export function VpsMediaPickerDialog({
   targetLabel = 'URL Video',
   vpsReachable,
   gdriveConnected,
+  s3Configured = false,
+  s3DefaultBucket = '',
+  s3Buckets = [],
   onJobStartedBackground,
   onSelectVideo,
 }: VpsMediaPickerDialogProps) {
@@ -102,6 +114,12 @@ export function VpsMediaPickerDialog({
   const [driveSearch, setDriveSearch] = useState('');
   const [debouncedDriveSearch, setDebouncedDriveSearch] = useState('');
 
+  // S3 Bucket copy-to-VPS browsing state
+  const [s3Bucket, setS3Bucket] = useState(s3DefaultBucket || s3Buckets[0]?.name || '');
+  const [s3Prefix, setS3Prefix] = useState('');
+  const [s3Search, setS3Search] = useState('');
+  const [debouncedS3Search, setDebouncedS3Search] = useState('');
+
   // Active background import job state (aria2c or gdrive copy)
   const [activeJob, setActiveJob] = useState<VpsJobRecord | null>(null);
   const [startingJob, setStartingJob] = useState(false);
@@ -118,6 +136,11 @@ export function VpsMediaPickerDialog({
     const t = window.setTimeout(() => setDebouncedDriveSearch(driveSearch.trim()), 260);
     return () => window.clearTimeout(t);
   }, [driveSearch]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedS3Search(s3Search.trim()), 260);
+    return () => window.clearTimeout(t);
+  }, [s3Search]);
 
   const localQuery = useQuery({
     queryKey: ['admin-vps-files', currentDir, debouncedSearch],
@@ -141,6 +164,20 @@ export function VpsMediaPickerDialog({
         q: debouncedDriveSearch || undefined,
       }),
     enabled: open && activeTab === 'gdrive' && gdriveConnected,
+    staleTime: 25_000,
+    retry: false,
+  });
+
+  const effectiveS3Bucket = s3Bucket || s3DefaultBucket || s3Buckets[0]?.name || '';
+  const s3Query = useQuery({
+    queryKey: ['admin-vps-s3-list', effectiveS3Bucket, s3Prefix, debouncedS3Search],
+    queryFn: () =>
+      browseS3Files({
+        bucket: effectiveS3Bucket || undefined,
+        prefix: s3Prefix || undefined,
+        q: debouncedS3Search || undefined,
+      }),
+    enabled: open && activeTab === 's3' && s3Configured,
     staleTime: 25_000,
     retry: false,
   });
@@ -244,6 +281,36 @@ export function VpsMediaPickerDialog({
     }
   };
 
+  const handleStartS3Copy = async (video: S3VideoItem) => {
+    setActionError(null);
+    setStartingJob(true);
+    try {
+      const job = await startVpsImportS3({
+        bucket: video.bucket,
+        key: video.key,
+        fileName: video.name,
+        extension: video.extension,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
+      showToast(
+        `Menyalin "${video.name}" dari S3 Bucket ke VPS di background. Pantau progresnya di ikon notifikasi header.`,
+        'success'
+      );
+      if (onJobStartedBackground) {
+        onOpenChange(false);
+        onJobStartedBackground(job);
+      } else {
+        setActiveJob(job);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyalin file dari S3 Bucket ke VPS.';
+      setActionError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setStartingJob(false);
+    }
+  };
+
   const handleCancelJob = async () => {
     if (!activeJobId || cancellingJob) return;
     setCancellingJob(true);
@@ -294,6 +361,14 @@ export function VpsMediaPickerDialog({
       : driveQuery.isError
         ? 'Gagal memuat daftar file Google Drive.'
         : null;
+  const s3Error =
+    s3Query.error instanceof Error
+      ? s3Query.error.message
+      : s3Query.isError
+        ? 'Gagal memuat daftar file S3 Bucket.'
+        : null;
+  const resolvedS3Bucket = s3Query.data?.bucket || effectiveS3Bucket;
+  const s3PrefixSegments = s3Prefix ? s3Prefix.split('/').filter(Boolean) : [];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -317,18 +392,19 @@ export function VpsMediaPickerDialog({
           </div>
           <DialogDescription className="mt-1 text-xs">
             Target: {targetLabel} — Pilih file lokal VPS, unduh dari URL via aria2c, atau salin
-            langsung dari Google Drive.
+            langsung dari Google Drive / S3 Bucket.
           </DialogDescription>
         </DialogHeader>
 
         {/* Tabs */}
         <div className="shrink-0 border-b border-line bg-elevated/40 px-4 py-2.5 sm:px-5">
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-card p-1">
+          <div className="grid grid-cols-4 gap-1 rounded-xl border border-line bg-card p-1">
             {(
               [
-                { id: 'local', label: 'File Lokal VPS', icon: Folder },
-                { id: 'url', label: 'URL (aria2c)', icon: CloudDownload },
+                { id: 'local', label: 'Lokal VPS', icon: Folder },
+                { id: 'url', label: 'URL', icon: CloudDownload },
                 { id: 'gdrive', label: 'Salin Drive', icon: HardDrive },
+                { id: 's3', label: 'Salin S3', icon: Cloud },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -831,6 +907,199 @@ export function VpsMediaPickerDialog({
                           variant="glass"
                           disabled={startingJob || isJobActive}
                           onClick={() => void handleStartDriveCopy(video)}
+                          className="h-7 shrink-0 px-2.5 text-[11px]"
+                        >
+                          <Download className="size-3" />
+                          Salin ke VPS
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          ) : null}
+
+          {/* TAB 4: DIRECT COPY FROM CONNECTED S3 BUCKET */}
+          {activeTab === 's3' ? (
+            !s3Configured ? (
+              <div className="rounded-2xl border border-dashed border-line p-8 text-center">
+                <Cloud className="mx-auto mb-2.5 size-7 text-zinc-500" />
+                <p className="text-sm font-medium text-white">S3 Bucket Belum Dikonfigurasi</p>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Atur kredensial S3 Bucket melalui menu{' '}
+                  <strong className="text-zinc-200">Pengaturan → S3 Bucket Storage</strong> untuk
+                  menyalin file video langsung dari S3 ke VPS.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center gap-1.5">
+                  {s3Buckets.length > 1 ? (
+                    <select
+                      value={resolvedS3Bucket}
+                      onChange={(e) => {
+                        setS3Bucket(e.target.value);
+                        setS3Prefix('');
+                      }}
+                      aria-label="Pilih bucket S3"
+                      className="h-8.5 rounded-xl border border-line bg-card px-2 font-mono text-xs text-zinc-100 focus:outline-none"
+                    >
+                      {s3Buckets.map((b) => (
+                        <option key={b.name} value={b.name}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-500" />
+                    <Input
+                      value={s3Search}
+                      onChange={(e) => setS3Search(e.target.value)}
+                      placeholder="Cari video MP4/MKV di S3 Bucket..."
+                      className="h-8.5 pr-7 pl-8 text-xs"
+                    />
+                    {s3Search ? (
+                      <button
+                        type="button"
+                        onClick={() => setS3Search('')}
+                        aria-label="Hapus pencarian S3"
+                        className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-zinc-400 hover:text-white"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void s3Query.refetch()}
+                    disabled={s3Query.isFetching}
+                    aria-label="Muat ulang S3 Bucket"
+                    className="flex size-8.5 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-line bg-card text-zinc-300 hover:text-white"
+                  >
+                    <RefreshCw className={cn('size-3.5', s3Query.isFetching && 'animate-spin')} />
+                  </button>
+                </div>
+
+                {!debouncedS3Search ? (
+                  <div className="scrollbar-none flex items-center gap-1 overflow-x-auto text-xs">
+                    {s3PrefixSegments.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const parent = s3PrefixSegments.slice(0, -1).join('/');
+                          setS3Prefix(parent ? `${parent}/` : '');
+                        }}
+                        aria-label="Kembali"
+                        className="mr-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line bg-card text-zinc-300 hover:text-white"
+                      >
+                        <ArrowLeft className="size-3" />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={s3PrefixSegments.length === 0}
+                      onClick={() => setS3Prefix('')}
+                      className={cn(
+                        'rounded-md px-1.5 py-0.5 font-mono text-xs',
+                        s3PrefixSegments.length === 0
+                          ? 'font-medium text-white'
+                          : 'cursor-pointer text-zinc-400 hover:text-white'
+                      )}
+                    >
+                      {resolvedS3Bucket || 'S3 Bucket'}
+                    </button>
+                    {s3PrefixSegments.map((seg, idx) => {
+                      const nextPref = `${s3PrefixSegments.slice(0, idx + 1).join('/')}/`;
+                      const isLast = idx === s3PrefixSegments.length - 1;
+                      return (
+                        <div key={nextPref} className="flex shrink-0 items-center gap-1">
+                          <ChevronRight className="size-3 text-zinc-600" />
+                          <button
+                            type="button"
+                            disabled={isLast}
+                            onClick={() => setS3Prefix(nextPref)}
+                            className={cn(
+                              'max-w-[130px] truncate rounded-md px-1.5 py-0.5 text-xs',
+                              isLast
+                                ? 'font-medium text-white'
+                                : 'cursor-pointer text-zinc-400 hover:text-white'
+                            )}
+                          >
+                            {seg}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                {s3Error ? (
+                  <div className="rounded-xl border border-rose-500/35 bg-rose-500/12 p-4 text-center text-xs text-rose-200">
+                    {s3Error}
+                  </div>
+                ) : s3Query.isPending ? (
+                  <div className="flex flex-col items-center justify-center gap-2 py-12 text-xs text-zinc-400">
+                    <Loader2 className="size-5 animate-spin text-amber-400" />
+                    <span>Memuat S3 Bucket...</span>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {s3Query.data?.folders.map((folder: S3FolderItem) => (
+                      <button
+                        key={folder.prefix}
+                        type="button"
+                        onClick={() => {
+                          setS3Search('');
+                          setDebouncedS3Search('');
+                          setS3Prefix(folder.prefix);
+                        }}
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-elevated/45 px-3 py-2 text-left hover:border-white/20 hover:bg-elevated"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-300">
+                            <Folder className="size-3.5" />
+                          </span>
+                          <span className="truncate text-xs font-medium text-zinc-100">
+                            {folder.name}
+                          </span>
+                        </div>
+                        <ChevronRight className="size-4 shrink-0 text-zinc-500" />
+                      </button>
+                    ))}
+
+                    {s3Query.data?.videos.map((video) => (
+                      <div
+                        key={`${video.bucket}:${video.key}`}
+                        className="flex items-center justify-between gap-2.5 rounded-xl border border-line bg-card px-3 py-2"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          <span
+                            className={cn(
+                              'flex h-7 w-9 shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-semibold uppercase',
+                              video.extension === 'mkv'
+                                ? 'border border-indigo-400/35 bg-indigo-500/15 text-indigo-200'
+                                : 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                            )}
+                          >
+                            {video.extension}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-medium text-white" title={video.key}>
+                              {video.name}
+                            </p>
+                            <p className="font-mono text-[10px] text-zinc-400">
+                              {formatBytes(video.sizeBytes)}
+                            </p>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="glass"
+                          disabled={startingJob || isJobActive}
+                          onClick={() => void handleStartS3Copy(video)}
                           className="h-7 shrink-0 px-2.5 text-[11px]"
                         >
                           <Download className="size-3" />

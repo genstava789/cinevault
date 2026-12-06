@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCopy,
   Clock,
+  Cloud,
   ExternalLink,
   HardDrive,
   ListFilter,
@@ -96,6 +97,7 @@ function formatRelativeTime(iso: string | null | undefined): string {
 function getJobKindMeta(job: VpsJobRecord): { label: string; isSubtitleOnly: boolean } {
   if (job.kind === 'import_url') return { label: 'aria2c URL', isSubtitleOnly: false };
   if (job.kind === 'import_gdrive') return { label: 'Google Drive', isSubtitleOnly: false };
+  if (job.kind === 'import_s3') return { label: 'S3 Bucket', isSubtitleOnly: false };
   if (job.kind === 'process_video') {
     if (!job.optimizeStream && (job.subtitleCount ?? 0) > 0) {
       return { label: 'Softsub', isSubtitleOnly: true };
@@ -113,6 +115,7 @@ function getJobDisplayTitle(job: VpsJobRecord): string {
   if (job.result?.name) return job.result.name;
   if (job.kind === 'import_url') return 'Download URL (aria2c)';
   if (job.kind === 'import_gdrive') return 'Salin Google Drive';
+  if (job.kind === 'import_s3') return 'Salin S3 Bucket';
   return 'Proses Video VPS';
 }
 
@@ -159,7 +162,12 @@ export function AdminJobsWatcher() {
       if (prevStatus && ACTIVE_STATUSES.has(prevStatus) && !ACTIVE_STATUSES.has(job.status)) {
         const label = job.result?.name || getJobDisplayTitle(job);
         if (job.status === 'completed') {
-          const destLabel = job.result?.destination === 'gdrive' ? 'Google Drive' : 'VPS';
+          const destLabel =
+            job.result?.destination === 'gdrive'
+              ? 'Google Drive'
+              : job.result?.destination === 's3'
+                ? 'S3 Bucket'
+                : 'VPS';
           const appliedDraft = job.result?.streamUrl
             ? applyCompletedJobToPendingDraft(
                 job.id,
@@ -290,7 +298,9 @@ function JobNotificationCard({
                   variant={
                     (job.result?.destination ?? job.outputDestination) === 'gdrive'
                       ? 'emerald'
-                      : 'sky'
+                      : (job.result?.destination ?? job.outputDestination) === 's3'
+                        ? 'amber'
+                        : 'sky'
                   }
                   className="px-1.5 py-0 text-[9px]"
                 >
@@ -298,6 +308,11 @@ function JobNotificationCard({
                     <>
                       <HardDrive className="size-2.5" />
                       Drive
+                    </>
+                  ) : (job.result?.destination ?? job.outputDestination) === 's3' ? (
+                    <>
+                      <Cloud className="size-2.5" />
+                      S3
                     </>
                   ) : (
                     <>

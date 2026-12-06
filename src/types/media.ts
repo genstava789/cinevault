@@ -304,6 +304,62 @@ export interface GoogleDriveBrowseResponse {
   nextPageToken: string | null;
 }
 
+export interface S3BucketItem {
+  name: string;
+  creationDate: string | null;
+}
+
+export interface S3FolderItem {
+  prefix: string;
+  name: string;
+}
+
+export interface S3VideoItem {
+  bucket: string;
+  key: string;
+  name: string;
+  extension: 'mp4' | 'mkv';
+  mimeType: string;
+  sizeBytes: number;
+  lastModified: string | null;
+  etag: string | null;
+  streamUrl: string;
+}
+
+export interface S3StatusResponse {
+  configured: boolean;
+  reachable: boolean;
+  provider: string;
+  endpoint: string;
+  region: string;
+  bucket: string;
+  publicUrl: string;
+  forcePathStyle: boolean;
+  listVersion: 1 | 2;
+  uploadCutoff: string;
+  chunkSize: string;
+  uploadPrefix: string;
+  hasCredentials: boolean;
+  accessKeyIdMasked: string | null;
+  secretAccessKeyMasked: string | null;
+  source: 'd1' | 'env' | 'none';
+  buckets: S3BucketItem[];
+  error: string | null;
+}
+
+export interface S3BrowseResponse {
+  ok: boolean;
+  bucket: string;
+  prefix: string;
+  folders: S3FolderItem[];
+  videos: S3VideoItem[];
+  nextContinuationToken: string | null;
+  isTruncated: boolean;
+  buckets?: S3BucketItem[];
+}
+
+export type OutputUploadDestination = 'vps' | 'gdrive' | 's3';
+
 export interface VpsToolStatus {
   available: boolean;
   version: string | null;
@@ -394,8 +450,10 @@ export interface VpsJobResult {
   extension: 'mp4' | 'mkv';
   sizeBytes: number;
   streamUrl: string;
-  destination?: 'vps' | 'gdrive';
+  destination?: OutputUploadDestination;
   gdriveFileId?: string | null;
+  s3Bucket?: string | null;
+  s3Key?: string | null;
   autoApplied?: boolean;
   autoApplyPostId?: number | null;
   autoApplyPostTitle?: string | null;
@@ -407,14 +465,14 @@ export interface VpsJobResult {
 
 export interface VpsJobRecord {
   id: string;
-  kind: 'import_url' | 'import_gdrive' | 'process_video' | string;
+  kind: 'import_url' | 'import_gdrive' | 'import_s3' | 'process_video' | string;
   title?: string;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   stage: string;
   progress: number;
   subtitleCount?: number;
   optimizeStream?: boolean;
-  outputDestination?: 'vps' | 'gdrive';
+  outputDestination?: OutputUploadDestination;
   read?: boolean;
   createdAt: string;
   updatedAt: string;

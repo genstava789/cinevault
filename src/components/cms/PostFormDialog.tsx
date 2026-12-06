@@ -3,6 +3,7 @@ import {
   Calendar,
   CheckCircle2,
   ChevronDown,
+  Cloud,
   Download,
   FileText,
   Film,
@@ -29,6 +30,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GoogleDrivePickerDialog } from '@/components/cms/GoogleDrivePickerDialog';
 import { MarkdownEditor } from '@/components/cms/MarkdownEditor';
+import { S3BucketPickerDialog } from '@/components/cms/S3BucketPickerDialog';
 import { TmdbGalleryDialog } from '@/components/cms/TmdbGalleryDialog';
 import { VpsMediaPickerDialog } from '@/components/cms/VpsMediaPickerDialog';
 import { VpsVideoProcessDialog } from '@/components/cms/VpsVideoProcessDialog';
@@ -74,6 +76,8 @@ import type {
   PostRecord,
   PostStatus,
   ReleaseType,
+  S3BucketItem,
+  S3VideoItem,
   SeriesStatus,
 } from '@/types/media';
 
@@ -83,6 +87,12 @@ interface PostFormDialogProps {
   editingPost: PostRecord | null;
   pendingDraft?: PendingNewPostDraft | null;
   s3Enabled: boolean;
+  s3Configured?: boolean;
+  s3Reachable?: boolean;
+  s3DefaultBucket?: string;
+  s3Buckets?: S3BucketItem[];
+  s3UploadPrefix?: string;
+  s3Endpoint?: string;
   gdriveConnected?: boolean;
   gdriveCanUpload?: boolean;
   gdriveAccountEmail?: string | null;
@@ -125,6 +135,12 @@ export function PostFormDialog({
   editingPost,
   pendingDraft = null,
   s3Enabled,
+  s3Configured = false,
+  s3Reachable = false,
+  s3DefaultBucket = '',
+  s3Buckets = [],
+  s3UploadPrefix = '',
+  s3Endpoint = '',
   gdriveConnected = false,
   gdriveCanUpload = false,
   gdriveAccountEmail = null,
@@ -142,6 +158,12 @@ export function PostFormDialog({
           editingPost={editingPost}
           pendingDraft={!editingPost ? pendingDraft : null}
           s3Enabled={s3Enabled}
+          s3Configured={s3Configured}
+          s3Reachable={s3Reachable}
+          s3DefaultBucket={s3DefaultBucket}
+          s3Buckets={s3Buckets}
+          s3UploadPrefix={s3UploadPrefix}
+          s3Endpoint={s3Endpoint}
           gdriveConnected={gdriveConnected}
           gdriveCanUpload={gdriveCanUpload}
           gdriveAccountEmail={gdriveAccountEmail}
@@ -161,6 +183,12 @@ interface PostFormDialogBodyProps {
   editingPost: PostRecord | null;
   pendingDraft: PendingNewPostDraft | null;
   s3Enabled: boolean;
+  s3Configured: boolean;
+  s3Reachable: boolean;
+  s3DefaultBucket: string;
+  s3Buckets: S3BucketItem[];
+  s3UploadPrefix: string;
+  s3Endpoint: string;
   gdriveConnected: boolean;
   gdriveCanUpload: boolean;
   gdriveAccountEmail: string | null;
@@ -176,6 +204,12 @@ function PostFormDialogBody({
   editingPost,
   pendingDraft,
   s3Enabled,
+  s3Configured,
+  s3Reachable,
+  s3DefaultBucket,
+  s3Buckets,
+  s3UploadPrefix,
+  s3Endpoint,
   gdriveConnected,
   gdriveCanUpload,
   gdriveAccountEmail,
@@ -285,6 +319,7 @@ function PostFormDialogBody({
   const [galleryInitialTab, setGalleryInitialTab] = useState<'posters' | 'backdrops'>('posters');
   const [galleryTarget, setGalleryTarget] = useState<'thumbnail' | 'backdrop'>('thumbnail');
   const [drivePickerTarget, setDrivePickerTarget] = useState<VideoFieldTarget | null>(null);
+  const [s3PickerTarget, setS3PickerTarget] = useState<VideoFieldTarget | null>(null);
   const [vpsPickerTarget, setVpsPickerTarget] = useState<VideoFieldTarget | null>(null);
   const [encodeTarget, setEncodeTarget] = useState<VideoFieldTarget | null>(null);
   const [saving, setSaving] = useState(false);
@@ -664,6 +699,16 @@ function PostFormDialogBody({
     setDrivePickerTarget(null);
   };
 
+  const handleSelectS3Video = (video: S3VideoItem) => {
+    if (!s3PickerTarget) return;
+    applyUrlToVideoTarget(s3PickerTarget, video.streamUrl);
+    showToast(
+      `Video "${video.name}" (${video.extension.toUpperCase()}) dipilih dari S3 Bucket (${video.bucket})`,
+      'success'
+    );
+    setS3PickerTarget(null);
+  };
+
   const handleSelectVpsVideo = (video: {
     streamUrl: string;
     name: string;
@@ -829,7 +874,11 @@ function PostFormDialogBody({
               <span>
                 URL <strong>{pendingDraft.target.label}</strong> otomatis terisi dari hasil upload{' '}
                 <strong>
-                  {pendingDraft.appliedDestination === 'gdrive' ? 'Google Drive' : 'VPS'}
+                  {pendingDraft.appliedDestination === 'gdrive'
+                    ? 'Google Drive'
+                    : pendingDraft.appliedDestination === 's3'
+                      ? 'S3 Bucket'
+                      : 'VPS'}
                 </strong>
                 . Klik <strong>Publikasikan</strong> untuk menyimpan konten.
               </span>
@@ -1176,6 +1225,21 @@ function PostFormDialogBody({
                   Upload from Drive
                 </button>
               ) : null}
+              {s3Configured ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setS3PickerTarget({
+                      kind: 'main',
+                      label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
+                    })
+                  }
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
+                >
+                  <Cloud className="size-3 text-amber-300" />
+                  Upload from S3
+                </button>
+              ) : null}
               {vpsConfigured ? (
                 <>
                   <button
@@ -1259,6 +1323,23 @@ function PostFormDialogBody({
                       className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
                     >
                       <HardDrive className="size-3.5" />
+                    </button>
+                  ) : null}
+                  {s3Configured ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setS3PickerTarget({
+                          kind: 'backup',
+                          index: idx,
+                          label: `Server ${idx + 2}`,
+                        })
+                      }
+                      title="Upload from S3 Bucket"
+                      aria-label={`Pilih video dari S3 Bucket untuk Server ${idx + 2}`}
+                      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-amber-400/30 bg-amber-500/12 text-amber-300 transition-colors hover:bg-amber-500/20 hover:text-white"
+                    >
+                      <Cloud className="size-3.5" />
                     </button>
                   ) : null}
                   {vpsConfigured ? (
@@ -1462,6 +1543,24 @@ function PostFormDialogBody({
                               <HardDrive className="size-3.5" />
                             </button>
                           ) : null}
+                          {s3Configured ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setS3PickerTarget({
+                                  kind: 'episode',
+                                  seasonNumber: ep.season_number,
+                                  episodeNumber: ep.episode_number,
+                                  label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
+                                })
+                              }
+                              title="Upload from S3 Bucket"
+                              aria-label={`Pilih video dari S3 Bucket untuk S${ep.season_number}E${ep.episode_number}`}
+                              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-amber-400/30 bg-amber-500/12 text-amber-300 transition-colors hover:bg-amber-500/20 hover:text-white"
+                            >
+                              <Cloud className="size-3.5" />
+                            </button>
+                          ) : null}
                           {vpsConfigured ? (
                             <>
                               <button
@@ -1547,6 +1646,64 @@ function PostFormDialogBody({
                                 >
                                   <HardDrive className="size-3" />
                                 </button>
+                              ) : null}
+                              {s3Configured ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setS3PickerTarget({
+                                      kind: 'episode-backup',
+                                      seasonNumber: ep.season_number,
+                                      episodeNumber: ep.episode_number,
+                                      index: srvIdx,
+                                      label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
+                                    })
+                                  }
+                                  title="Upload from S3 Bucket"
+                                  aria-label={`Pilih video S3 untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
+                                  className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-amber-400/30 bg-amber-500/12 text-amber-300 transition-colors hover:bg-amber-500/20 hover:text-white"
+                                >
+                                  <Cloud className="size-3" />
+                                </button>
+                              ) : null}
+                              {vpsConfigured ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setVpsPickerTarget({
+                                        kind: 'episode-backup',
+                                        seasonNumber: ep.season_number,
+                                        episodeNumber: ep.episode_number,
+                                        index: srvIdx,
+                                        label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
+                                      })
+                                    }
+                                    title="Upload from Server (VPS)"
+                                    aria-label={`Pilih video VPS untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
+                                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/12 text-sky-300 transition-colors hover:bg-sky-500/20 hover:text-white"
+                                  >
+                                    <Server className="size-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEncodeTarget({
+                                        kind: 'episode-backup',
+                                        seasonNumber: ep.season_number,
+                                        episodeNumber: ep.episode_number,
+                                        index: srvIdx,
+                                        label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
+                                        currentUrl: srvUrl,
+                                      })
+                                    }
+                                    title="Encode / Tambah Subtitle (VPS)"
+                                    aria-label={`Encode atau tambah subtitle untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
+                                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
+                                  >
+                                    <Wand2 className="size-3" />
+                                  </button>
+                                </>
                               ) : null}
                               <button
                                 type="button"
@@ -1914,6 +2071,20 @@ function PostFormDialogBody({
         />
       ) : null}
 
+      {s3Configured ? (
+        <S3BucketPickerDialog
+          open={Boolean(s3PickerTarget)}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setS3PickerTarget(null);
+          }}
+          targetLabel={s3PickerTarget?.label}
+          defaultBucket={s3DefaultBucket}
+          availableBuckets={s3Buckets}
+          endpointLabel={s3Endpoint}
+          onSelectVideo={handleSelectS3Video}
+        />
+      ) : null}
+
       {vpsConfigured ? (
         <>
           <VpsMediaPickerDialog
@@ -1924,6 +2095,9 @@ function PostFormDialogBody({
             targetLabel={vpsPickerTarget?.label}
             vpsReachable={vpsReachable}
             gdriveConnected={gdriveConnected}
+            s3Configured={s3Configured}
+            s3DefaultBucket={s3DefaultBucket}
+            s3Buckets={s3Buckets}
             onJobStartedBackground={() => {
               setVpsPickerTarget(null);
               onClose();
@@ -1943,6 +2117,12 @@ function PostFormDialogBody({
             gdriveConnected={gdriveConnected}
             gdriveCanUpload={gdriveCanUpload}
             gdriveAccountEmail={gdriveAccountEmail}
+            s3Configured={s3Configured}
+            s3Reachable={s3Reachable}
+            s3DefaultBucket={s3DefaultBucket}
+            s3Buckets={s3Buckets}
+            s3UploadPrefix={s3UploadPrefix}
+            s3Endpoint={s3Endpoint}
             subsourceConfigured={subsourceConfigured}
             autoApplyTarget={
               encodeTarget

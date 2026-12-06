@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  Cloud,
   FolderOpen,
   Globe,
   HardDrive,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GoogleDrivePickerDialog } from '@/components/cms/GoogleDrivePickerDialog';
+import { S3BucketPickerDialog } from '@/components/cms/S3BucketPickerDialog';
 import {
   SubSourceSubtitlePicker,
   type SubsourceTmdbContext,
@@ -44,7 +46,14 @@ import {
 } from '@/lib/api';
 import { showToast } from '@/lib/uiPrompt';
 import { cn } from '@/lib/utils';
-import type { GoogleDriveVideoItem, VpsJobRecord, VpsUploadedSubtitle } from '@/types/media';
+import type {
+  GoogleDriveVideoItem,
+  OutputUploadDestination,
+  S3BucketItem,
+  S3VideoItem,
+  VpsJobRecord,
+  VpsUploadedSubtitle,
+} from '@/types/media';
 
 interface VpsVideoProcessDialogProps {
   open: boolean;
@@ -57,6 +66,12 @@ interface VpsVideoProcessDialogProps {
   gdriveConnected: boolean;
   gdriveCanUpload?: boolean;
   gdriveAccountEmail?: string | null;
+  s3Configured?: boolean;
+  s3Reachable?: boolean;
+  s3DefaultBucket?: string;
+  s3Buckets?: S3BucketItem[];
+  s3UploadPrefix?: string;
+  s3Endpoint?: string;
   subsourceConfigured?: boolean;
   tmdbContext?: SubsourceTmdbContext;
   autoApplyTarget?: StartVpsEncodeInput['autoApply'];
@@ -68,7 +83,7 @@ interface VpsVideoProcessDialogProps {
   }) => void;
 }
 
-type SourceKind = 'url' | 'vps' | 'gdrive';
+type SourceKind = 'url' | 'vps' | 'gdrive' | 's3';
 
 interface StagedSubtitleTrack {
   subtitle: VpsUploadedSubtitle;
@@ -96,6 +111,7 @@ function parseInitialSource(
   vpsRelPath: string;
   vpsName: string;
   driveFile: { id: string; name: string; extension: 'mp4' | 'mkv' } | null;
+  s3File: { bucket: string; key: string; name: string; extension: 'mp4' | 'mkv' } | null;
 } {
   const trimmed = (rawUrl || '').trim();
   if (trimmed) {
@@ -117,6 +133,7 @@ function parseInitialSource(
               vpsRelPath: rel,
               vpsName: rel.split('/').pop() || rel,
               driveFile: null,
+              s3File: null,
             };
           }
         }
@@ -140,15 +157,53 @@ function parseInitialSource(
           vpsRelPath: '',
           vpsName: '',
           driveFile: { id: match[1], name: fileName, extension: ext },
+          s3File: null,
         };
+      }
+
+      // 3. Check if it's already a Worker S3 stream URL
+      const s3Marker = '/api/s3/stream/';
+      if (parsed.pathname.startsWith(s3Marker)) {
+        const rest = parsed.pathname.slice(s3Marker.length);
+        const slashIdx = rest.indexOf('/');
+        if (slashIdx > 0) {
+          const bucket = decodeURIComponent(rest.slice(0, slashIdx)).trim();
+          const keySegs = rest
+            .slice(slashIdx + 1)
+            .split('/')
+            .filter(Boolean)
+            .map((s) => decodeURIComponent(s));
+          if (bucket && keySegs.length > 0) {
+            const key = keySegs.join('/');
+            const fileName = keySegs[keySegs.length - 1];
+            if (/\.(mp4|mkv)$/i.test(fileName)) {
+              const ext = /\.mkv$/i.test(fileName) ? 'mkv' : 'mp4';
+              return {
+                kind: 's3',
+                url: '',
+                vpsRelPath: '',
+                vpsName: '',
+                driveFile: null,
+                s3File: { bucket, key, name: fileName, extension: ext },
+              };
+            }
+          }
+        }
       }
     } catch {
       // Not a valid URL
     }
 
-    return { kind: 'url', url: trimmed, vpsRelPath: '', vpsName: '', driveFile: null };
+    return {
+      kind: 'url',
+      url: trimmed,
+      vpsRelPath: '',
+      vpsName: '',
+      driveFile: null,
+      s3File: null,
+    };
   }
-  return { kind: 'vps', url: '', vpsRelPath: '', vpsName: '', driveFile: null };
+  return { kind: 'vps', url: '', vpsRelPath: '', vpsName: '', driveFile: null, s3File: null };
 }
 
 function formatBytes(bytes: number | null | undefined): string {
@@ -186,6 +241,12 @@ function VpsVideoProcessDialogBody({
   gdriveConnected,
   gdriveCanUpload = false,
   gdriveAccountEmail,
+  s3Configured = false,
+  s3Reachable = false,
+  s3DefaultBucket = '',
+  s3Buckets = [],
+  s3UploadPrefix = '',
+  s3Endpoint = '',
   subsourceConfigured = false,
   tmdbContext,
   autoApplyTarget,
@@ -203,9 +264,16 @@ function VpsVideoProcessDialogBody({
     name: string;
     extension: 'mp4' | 'mkv';
   } | null>(initial.driveFile);
+  const [s3File, setS3File] = useState<{
+    bucket: string;
+    key: string;
+    name: string;
+    extension: 'mp4' | 'mkv';
+  } | null>(initial.s3File);
 
   const [vpsPickerOpen, setVpsPickerOpen] = useState(false);
   const [drivePickerOpen, setDrivePickerOpen] = useState(false);
+  const [s3PickerOpen, setS3PickerOpen] = useState(false);
 
   // Encode & Optimization Options
   const [optimizeStream, setOptimizeStream] = useState(true);
@@ -213,7 +281,11 @@ function VpsVideoProcessDialogBody({
   const [reencodeVideoMode, setReencodeVideoMode] = useState<'smart' | 'force'>('smart');
   const [audioBitrate, setAudioBitrate] = useState<'128k' | '192k' | '256k'>('192k');
   const [outputContainer, setOutputContainer] = useState<'mp4' | 'mkv'>('mp4');
-  const [outputDestination, setOutputDestination] = useState<'vps' | 'gdrive'>('vps');
+  const [outputDestination, setOutputDestination] = useState<OutputUploadDestination>('vps');
+  const [s3TargetBucket, setS3TargetBucket] = useState(
+    s3DefaultBucket || s3Buckets[0]?.name || ''
+  );
+  const [s3TargetPrefix, setS3TargetPrefix] = useState(s3UploadPrefix || '');
   const [outputName, setOutputName] = useState(initialTitleHint || '');
 
   // Softsub tracks (no burn / no video re-encode)
@@ -336,7 +408,7 @@ function VpsVideoProcessDialogBody({
     if (outputDestination === 'gdrive') {
       if (!gdriveConnected) {
         setError(
-          'Google Drive belum terhubung. Hubungkan Google Drive di Pengaturan Global CMS (D1) terlebih dahulu atau pilih Server VPS.'
+          'Google Drive belum terhubung. Hubungkan Google Drive di Pengaturan Global CMS (D1) terlebih dahulu atau pilih Server VPS / S3 Bucket.'
         );
         return;
       }
@@ -346,6 +418,13 @@ function VpsVideoProcessDialogBody({
         );
         return;
       }
+    }
+
+    if (outputDestination === 's3' && !s3Configured) {
+      setError(
+        'S3 Bucket belum dikonfigurasi. Atur kredensial S3 Bucket di Pengaturan Global CMS (D1) terlebih dahulu.'
+      );
+      return;
     }
 
     let sourcePayload: StartVpsEncodeInput['source'];
@@ -366,6 +445,18 @@ function VpsVideoProcessDialogBody({
         fileName: driveFile.name,
         extension: driveFile.extension,
       };
+    } else if (sourceKind === 's3') {
+      if (!s3File) {
+        setError('Pilih file video dari S3 Bucket terlebih dahulu.');
+        return;
+      }
+      sourcePayload = {
+        type: 's3',
+        bucket: s3File.bucket,
+        key: s3File.key,
+        fileName: s3File.name,
+        extension: s3File.extension,
+      };
     } else {
       if (!manualUrl.trim()) {
         setError('Masukkan URL sumber video terlebih dahulu.');
@@ -376,6 +467,7 @@ function VpsVideoProcessDialogBody({
 
     setStarting(true);
     try {
+      const effectiveS3Bucket = s3TargetBucket.trim() || s3DefaultBucket || s3Buckets[0]?.name || '';
       const job = await startVpsEncodeProcess({
         source: sourcePayload,
         optimizeStream,
@@ -384,6 +476,12 @@ function VpsVideoProcessDialogBody({
         audioBitrate,
         outputContainer,
         outputDestination,
+        ...(outputDestination === 's3'
+          ? {
+              ...(effectiveS3Bucket ? { s3TargetBucket: effectiveS3Bucket } : {}),
+              ...(s3TargetPrefix.trim() ? { s3TargetPrefix: s3TargetPrefix.trim() } : {}),
+            }
+          : {}),
         outputName: outputName.trim() || undefined,
         subtitles: subtitles.map((s) => ({
           subtitleId: s.subtitle.id,
@@ -400,7 +498,12 @@ function VpsVideoProcessDialogBody({
           : subtitles.length > 0
             ? 'Penggabungan subtitle'
             : 'Encode video';
-      const destLabel = outputDestination === 'gdrive' ? 'Google Drive' : 'VPS';
+      const destLabel =
+        outputDestination === 'gdrive'
+          ? 'Google Drive'
+          : outputDestination === 's3'
+            ? `S3 Bucket${effectiveS3Bucket ? ` (${effectiveS3Bucket})` : ''}`
+            : 'VPS';
       showToast(
         `${actionLabel} → ${destLabel} dimulai di background. URL video akan otomatis diperbarui saat selesai.`,
         'success'
@@ -461,7 +564,7 @@ function VpsVideoProcessDialogBody({
           </div>
           <DialogDescription className="mt-1 text-xs">
             Target: {targetLabel} — Optimisasi streaming browser + audio AAC atau gabung softsub
-            tanpa burn/re-encode video dari VPS, Google Drive, atau URL manual.
+            tanpa burn/re-encode video dari VPS, Google Drive, S3 Bucket, atau URL manual.
           </DialogDescription>
         </DialogHeader>
 
@@ -619,7 +722,8 @@ function VpsVideoProcessDialogBody({
                   [
                     { id: 'vps', label: 'VPS', icon: Server },
                     { id: 'gdrive', label: 'Drive', icon: HardDrive },
-                    { id: 'url', label: 'URL Manual', icon: Link2 },
+                    { id: 's3', label: 'S3', icon: Cloud },
+                    { id: 'url', label: 'URL', icon: Link2 },
                   ] as const
                 ).map((opt) => {
                   const Icon = opt.icon;
@@ -697,6 +801,39 @@ function VpsVideoProcessDialogBody({
                   >
                     <HardDrive className="size-3.5 text-emerald-300" />
                     Pilih Drive
+                  </Button>
+                </div>
+              )
+            ) : sourceKind === 's3' ? (
+              !s3Configured ? (
+                <p className="rounded-xl border border-dashed border-line p-3 text-center text-xs text-zinc-400">
+                  S3 Bucket belum dikonfigurasi. Atur melalui{' '}
+                  <strong className="text-zinc-200">Pengaturan → S3 Bucket Storage</strong>.
+                </p>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3 py-2 text-xs">
+                    {s3File ? (
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-white">{s3File.name}</p>
+                        <p className="truncate font-mono text-[10px] text-amber-300">
+                          s3://{s3File.bucket}/{s3File.key}
+                        </p>
+                      </div>
+                    ) : (
+                      <span className="text-zinc-500">Belum ada file S3 Bucket dipilih...</span>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="glass"
+                    size="sm"
+                    disabled={isJobActive}
+                    onClick={() => setS3PickerOpen(true)}
+                    className="h-9 shrink-0 text-xs"
+                  >
+                    <Cloud className="size-3.5 text-amber-300" />
+                    Pilih S3
                   </Button>
                 </div>
               )
@@ -871,18 +1008,31 @@ function VpsVideoProcessDialogBody({
               </div>
             </div>
 
-            {/* Output Upload Destination (VPS vs Google Drive) + Auto-Apply Info */}
+            {/* Output Upload Destination (VPS vs Google Drive vs S3 Bucket) + Auto-Apply Info */}
             <div className="space-y-2 border-t border-line pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="block text-[11px] font-medium text-zinc-300">
                   Tujuan Upload Hasil (Otomatis Mengisi URL Video)
                 </label>
-                <Badge variant={outputDestination === 'gdrive' ? 'emerald' : 'sky'} className="text-[9px]">
-                  {outputDestination === 'gdrive' ? 'Upload ke Google Drive' : 'Simpan di VPS'}
+                <Badge
+                  variant={
+                    outputDestination === 'gdrive'
+                      ? 'emerald'
+                      : outputDestination === 's3'
+                        ? 'amber'
+                        : 'sky'
+                  }
+                  className="text-[9px]"
+                >
+                  {outputDestination === 'gdrive'
+                    ? 'Upload ke Google Drive'
+                    : outputDestination === 's3'
+                      ? 'Upload ke S3 Bucket'
+                      : 'Simpan di VPS'}
                 </Badge>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <button
                   type="button"
                   disabled={isJobActive}
@@ -905,7 +1055,7 @@ function VpsVideoProcessDialogBody({
                   />
                   <div className="min-w-0">
                     <p className="text-xs font-semibold">Server VPS</p>
-                    <p className="truncate text-[10px] text-zinc-400">Simpan lokal &amp; stream cepat</p>
+                    <p className="truncate text-[10px] text-zinc-400">Simpan lokal VPS</p>
                   </div>
                 </button>
 
@@ -936,11 +1086,85 @@ function VpsVideoProcessDialogBody({
                         ? 'Belum terhubung'
                         : !gdriveCanUpload
                           ? 'Perlu izin upload'
-                          : 'Folder CineVault Uploads'}
+                          : 'CineVault Uploads'}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isJobActive}
+                  onClick={() => {
+                    setOutputDestination('s3');
+                    setError(null);
+                  }}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors',
+                    outputDestination === 's3'
+                      ? 'border-amber-400/50 bg-amber-500/15 text-white'
+                      : 'border-line bg-card/80 text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+                  )}
+                >
+                  <Cloud
+                    className={cn(
+                      'size-4 shrink-0',
+                      outputDestination === 's3' ? 'text-amber-300' : 'text-zinc-500'
+                    )}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold">S3 Bucket</p>
+                    <p className="truncate text-[10px] text-zinc-400">
+                      {!s3Configured
+                        ? 'Belum diatur'
+                        : s3TargetBucket || s3DefaultBucket || (s3Reachable ? 'Siap unggah' : 'Cek S3')}
                     </p>
                   </div>
                 </button>
               </div>
+
+              {outputDestination === 's3' && s3Configured ? (
+                <div className="grid grid-cols-1 gap-2 rounded-xl border border-amber-500/25 bg-amber-500/6 p-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-amber-200/90">
+                      Bucket S3 Tujuan
+                    </label>
+                    {s3Buckets.length > 0 ? (
+                      <select
+                        value={s3TargetBucket || s3DefaultBucket || s3Buckets[0]?.name || ''}
+                        disabled={isJobActive}
+                        onChange={(e) => setS3TargetBucket(e.target.value)}
+                        className="h-8 w-full rounded-lg border border-line bg-card px-2 font-mono text-xs text-zinc-100 focus:border-amber-400/60 focus:outline-none"
+                      >
+                        {s3Buckets.map((b) => (
+                          <option key={b.name} value={b.name}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Input
+                        value={s3TargetBucket}
+                        disabled={isJobActive}
+                        onChange={(e) => setS3TargetBucket(e.target.value)}
+                        placeholder={s3DefaultBucket || 'Auto-deteksi bucket (mis. cloud)'}
+                        className="h-8 font-mono text-xs"
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-amber-200/90">
+                      Folder / Prefix (Opsional)
+                    </label>
+                    <Input
+                      value={s3TargetPrefix}
+                      disabled={isJobActive}
+                      onChange={(e) => setS3TargetPrefix(e.target.value)}
+                      placeholder="Root bucket (atau mis. movies/)"
+                      className="h-8 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              ) : null}
 
               {outputDestination === 'gdrive' && (!gdriveConnected || !gdriveCanUpload) ? (
                 <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
@@ -951,13 +1175,22 @@ function VpsVideoProcessDialogBody({
                       : 'Akun Google Drive terhubung dengan izin baca saja. Buka Pengaturan Global CMS (D1) lalu klik "Aktifkan Izin Upload" sekali agar VPS dapat mengunggah video ke Drive.'}
                   </span>
                 </div>
+              ) : outputDestination === 's3' && !s3Configured ? (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    S3 Bucket belum dikonfigurasi. Buka{' '}
+                    <strong>Pengaturan Global CMS (D1) → S3 Bucket Storage</strong> dan simpan
+                    kredensial S3 Anda terlebih dahulu.
+                  </span>
+                </div>
               ) : autoApplyTarget ? (
                 <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-1.5 text-[11px] text-emerald-200">
                   <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
                   <span>
                     {autoApplyTarget.postId
-                      ? `Saat selesai diunggah ke ${outputDestination === 'gdrive' ? 'Google Drive' : 'VPS'}, URL ${targetLabel} konten ini akan otomatis diperbarui.`
-                      : `Saat selesai diunggah ke ${outputDestination === 'gdrive' ? 'Google Drive' : 'VPS'}, URL ${targetLabel} akan otomatis mengisi draft konten baru Anda.`}
+                      ? `Saat selesai diunggah ke ${outputDestination === 'gdrive' ? 'Google Drive' : outputDestination === 's3' ? 'S3 Bucket' : 'VPS'}, URL ${targetLabel} konten ini akan otomatis diperbarui.`
+                      : `Saat selesai diunggah ke ${outputDestination === 'gdrive' ? 'Google Drive' : outputDestination === 's3' ? 'S3 Bucket' : 'VPS'}, URL ${targetLabel} akan otomatis mengisi draft konten baru Anda.`}
                   </span>
                 </div>
               ) : null}
@@ -1175,8 +1408,8 @@ function VpsVideoProcessDialogBody({
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-card/95 px-5 py-3.5">
           <span className="font-mono text-[10px] text-zinc-400">
             {optimizeStream
-              ? `${outputContainer.toUpperCase()} • ${reencodeVideoMode === 'smart' ? 'Smart Copy' : 'H.264'}${convertAudioAac ? ` + AAC ${audioBitrate}` : ''} → ${outputDestination === 'gdrive' ? 'Drive' : 'VPS'}`
-              : `Softsub ${outputContainer.toUpperCase()} (No Re-encode) → ${outputDestination === 'gdrive' ? 'Drive' : 'VPS'}`}
+              ? `${outputContainer.toUpperCase()} • ${reencodeVideoMode === 'smart' ? 'Smart Copy' : 'H.264'}${convertAudioAac ? ` + AAC ${audioBitrate}` : ''} → ${outputDestination === 'gdrive' ? 'Drive' : outputDestination === 's3' ? 'S3' : 'VPS'}`
+              : `Softsub ${outputContainer.toUpperCase()} (No Re-encode) → ${outputDestination === 'gdrive' ? 'Drive' : outputDestination === 's3' ? 'S3' : 'VPS'}`}
           </span>
           <div className="flex items-center gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
@@ -1206,6 +1439,9 @@ function VpsVideoProcessDialogBody({
         targetLabel="Sumber Encode / Subtitle"
         vpsReachable={vpsReachable}
         gdriveConnected={gdriveConnected}
+        s3Configured={s3Configured}
+        s3DefaultBucket={s3DefaultBucket}
+        s3Buckets={s3Buckets}
         onSelectVideo={(video) => {
           if (video.relPath) {
             setSourceKind('vps');
@@ -1228,6 +1464,27 @@ function VpsVideoProcessDialogBody({
           onSelectVideo={(video: GoogleDriveVideoItem) => {
             setSourceKind('gdrive');
             setDriveFile({ id: video.id, name: video.name, extension: video.extension });
+            if (!outputName) setOutputName(video.name.replace(/\.(mp4|mkv)$/i, ''));
+          }}
+        />
+      ) : null}
+
+      {s3Configured ? (
+        <S3BucketPickerDialog
+          open={s3PickerOpen}
+          onOpenChange={setS3PickerOpen}
+          targetLabel="Sumber Encode / Subtitle (S3 Bucket)"
+          defaultBucket={s3DefaultBucket}
+          availableBuckets={s3Buckets}
+          endpointLabel={s3Endpoint}
+          onSelectVideo={(video: S3VideoItem) => {
+            setSourceKind('s3');
+            setS3File({
+              bucket: video.bucket,
+              key: video.key,
+              name: video.name,
+              extension: video.extension,
+            });
             if (!outputName) setOutputName(video.name.replace(/\.(mp4|mkv)$/i, ''));
           }}
         />
