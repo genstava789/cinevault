@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from .job_store import JobStore, TrackedJob
 from .media_tools import (
     detect_tools,
     download_from_google_drive,
@@ -55,37 +56,9 @@ DOWNLOADS_DIR = MEDIA_DIR / "downloads"
 ENCODED_DIR = MEDIA_DIR / "encoded"
 SUBS_DIR = MEDIA_DIR / "tmp" / "subs"
 WORK_DIR = MEDIA_DIR / "tmp" / "work"
+JOBS_STATE_FILE = MEDIA_DIR / "tmp" / "jobs-state.json"
 
 STARTED_AT = time.time()
-
-
-@dataclass
-class TrackedJob:
-    id: str
-    kind: str
-    status: str = "running"
-    stage: str = "Menyiapkan..."
-    progress: int = 0
-    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
-    updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
-    completed_at: str | None = None
-    error: str | None = None
-    result: dict[str, Any] | None = None
-    cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "kind": self.kind,
-            "status": self.status,
-            "stage": self.stage,
-            "progress": self.progress,
-            "createdAt": self.created_at,
-            "updatedAt": self.updated_at,
-            "completedAt": self.completed_at,
-            "error": self.error,
-            "result": self.result,
-        }
 
 
 @dataclass
@@ -98,7 +71,7 @@ class SubtitleEntry:
     created_at_ts: float
 
 
-jobs: dict[str, TrackedJob] = {}
+job_store = JobStore(JOBS_STATE_FILE, max_jobs=80)
 subtitle_registry: dict[str, SubtitleEntry] = {}
 cached_tools: dict[str, dict[str, Any]] | None = None
 background_tasks: set[asyncio.Task[Any]] = set()
@@ -128,20 +101,24 @@ def _build_stream_url(public_base: str, abs_file: Path) -> str:
 
 
 def _count_running_jobs() -> int:
-    return sum(1 for j in jobs.values() if j.status in {"queued", "running"})
+    return job_store.count_running()
 
 
-def _create_job(kind: str, stage: str) -> TrackedJob:
-    job_id = f"job_{hex(int(time.time() * 1000))[2:]}_{secrets.token_hex(4)}"
-    job = TrackedJob(id=job_id, kind=kind, stage=stage)
-    jobs[job_id] = job
-    if len(jobs) > 100:
-        for old_id in list(jobs.keys()):
-            if jobs[old_id].status not in {"queued", "running"}:
-                del jobs[old_id]
-                if len(jobs) <= 80:
-                    break
-    return job
+def _create_job(
+    kind: str,
+    stage: str,
+    *,
+    title: str = "Tugas VPS",
+    subtitle_count: int = 0,
+    optimize_stream: bool = False,
+) -> TrackedJob:
+    return job_store.create(
+        kind,
+        stage,
+        title=title,
+        subtitle_count=subtitle_count,
+        optimize_stream=optimize_stream,
+    )
 
 
 def _update_job(
@@ -154,19 +131,15 @@ def _update_job(
     result: dict[str, Any] | None = None,
     completed_at: str | None = None,
 ) -> None:
-    if stage is not None:
-        job.stage = stage
-    if progress is not None:
-        job.progress = max(0, min(100, int(progress)))
-    if status is not None:
-        job.status = status
-    if error is not None:
-        job.error = error
-    if result is not None:
-        job.result = result
-    if completed_at is not None:
-        job.completed_at = completed_at
-    job.updated_at = datetime.now(UTC).isoformat()
+    job_store.update(
+        job,
+        stage=stage,
+        progress=progress,
+        status=status,
+        error=error,
+        result=result,
+        completed_at=completed_at,
+    )
 
 
 def _cleanup_old_temp_files() -> None:
@@ -200,6 +173,7 @@ async def _periodic_cleanup() -> None:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     global cached_tools
     _ensure_dirs()
+    job_store.load()
     cached_tools = await detect_tools()
     cleanup_task = asyncio.create_task(_periodic_cleanup())
     try:
@@ -685,7 +659,12 @@ async def vps_import_url(payload: ImportUrlRequest, request: Request) -> dict[st
 
     public_base = _get_public_base(request)
     target_dir = LIBRARY_DIR if payload.targetDir == "library" else DOWNLOADS_DIR
-    job = _create_job("import_url", "Menyiapkan download aria2c...")
+    url_label = (payload.fileName or "").strip() or Path(unquote(payload.url.split("?")[0])).name or "Video URL"
+    job = _create_job(
+        "import_url",
+        "Menyiapkan download aria2c...",
+        title=f"Download URL • {url_label[:90]}",
+    )
 
     async def _run() -> None:
         try:
@@ -734,7 +713,11 @@ async def vps_import_gdrive(payload: ImportGdriveRequest, request: Request) -> d
         )
 
     public_base = _get_public_base(request)
-    job = _create_job("import_gdrive", "Menghubungkan ke Google Drive...")
+    job = _create_job(
+        "import_gdrive",
+        "Menghubungkan ke Google Drive...",
+        title=f"Salin Google Drive • {payload.fileName.strip()[:90]}",
+    )
 
     async def _run() -> None:
         try:
@@ -846,7 +829,29 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
     )
     convert_aac = bool(payload.convertAudioAac and payload.optimizeStream)
 
-    job = _create_job("process_video", "Menyiapkan pemrosesan video...")
+    if payload.optimizeStream and resolved_subs:
+        action_prefix = "Encode & Softsub"
+    elif resolved_subs:
+        action_prefix = "Gabung Subtitle"
+    else:
+        action_prefix = "Encode Video"
+
+    raw_target_name = (
+        (payload.outputName or "").strip()
+        or (src.fileName or "").strip()
+        or (Path(src_rel_path).name if src_rel_path else "")
+        or (Path(unquote(src_url.split("?")[0])).name if src_url else "")
+        or "Video"
+    )
+    job_title = f"{action_prefix} • {raw_target_name[:90]}"
+
+    job = _create_job(
+        "process_video",
+        "Menyiapkan pemrosesan video...",
+        title=job_title,
+        subtitle_count=len(resolved_subs),
+        optimize_stream=bool(payload.optimizeStream),
+    )
 
     async def _run() -> None:
         temp_work_dir: Path | None = None
@@ -946,22 +951,50 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
 
 
 @app.get("/api/vps/jobs", dependencies=[Depends(require_vps_auth)])
-async def vps_list_jobs() -> dict[str, Any]:
-    recent = [j.to_dict() for j in list(jobs.values())[-20:]][::-1]
-    return {"ok": True, "jobs": recent}
+async def vps_list_jobs(limit: int = Query(default=50, ge=1, le=100)) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "jobs": job_store.list_recent(limit=limit),
+        "summary": job_store.summary(),
+    }
+
+
+@app.post("/api/vps/jobs/mark-read", dependencies=[Depends(require_vps_auth)])
+async def vps_mark_jobs_read(request: Request) -> dict[str, Any]:
+    body = await request.json() if (request.headers.get("content-type") or "").startswith("application/json") else {}
+    job_id = str(body.get("jobId") or "").strip() if isinstance(body, dict) else ""
+    updated = job_store.mark_read(job_id or None)
+    return {"ok": True, "updated": updated, "summary": job_store.summary()}
+
+
+@app.post("/api/vps/jobs/clear", dependencies=[Depends(require_vps_auth)])
+async def vps_clear_finished_jobs() -> dict[str, Any]:
+    cleared = job_store.clear_finished()
+    return {"ok": True, "cleared": cleared, "summary": job_store.summary()}
 
 
 @app.get("/api/vps/jobs/{job_id}", dependencies=[Depends(require_vps_auth)])
 async def vps_get_job(job_id: str) -> dict[str, Any]:
-    job = jobs.get(job_id)
+    job = job_store.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dibersihkan.")
     return {"ok": True, "job": job.to_dict()}
 
 
+@app.delete("/api/vps/jobs/{job_id}", dependencies=[Depends(require_vps_auth)])
+async def vps_delete_job(job_id: str) -> dict[str, Any]:
+    try:
+        deleted = job_store.delete(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Notifikasi job tidak ditemukan.")
+    return {"ok": True, "deleted": True, "summary": job_store.summary()}
+
+
 @app.post("/api/vps/jobs/{job_id}/cancel", dependencies=[Depends(require_vps_auth)])
 async def vps_cancel_job(job_id: str) -> dict[str, Any]:
-    job = jobs.get(job_id)
+    job = job_store.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
     if job.status in {"queued", "running"}:

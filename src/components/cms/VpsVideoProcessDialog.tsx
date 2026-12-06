@@ -1,5 +1,7 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  Bell,
   CheckCircle2,
   FolderOpen,
   Globe,
@@ -34,6 +36,7 @@ import {
 import { Input } from '@/components/ui/input';
 import {
   cancelVpsJob,
+  fetchVpsJobs,
   fetchVpsJobStatus,
   type StartVpsEncodeInput,
   startVpsEncodeProcess,
@@ -213,10 +216,26 @@ function VpsVideoProcessDialogBody({
   const subInputRef = useRef<HTMLInputElement | null>(null);
 
   // Active processing job state
+  const queryClient = useQueryClient();
   const [activeJob, setActiveJob] = useState<VpsJobRecord | null>(null);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const backgroundJobsQuery = useQuery({
+    queryKey: ['admin-vps-jobs'],
+    queryFn: () => fetchVpsJobs(50),
+    staleTime: 1500,
+    refetchInterval: (q) => ((q.state.data?.summary.active ?? 0) > 0 ? 2000 : false),
+  });
+
+  const runningBackgroundProcessJob =
+    !activeJob
+      ? (backgroundJobsQuery.data?.jobs.find(
+          (j) =>
+            j.kind === 'process_video' && (j.status === 'running' || j.status === 'queued')
+        ) ?? null)
+      : null;
 
   const activeJobId = activeJob?.id ?? null;
   const isJobActive = activeJob?.status === 'queued' || activeJob?.status === 'running';
@@ -229,9 +248,10 @@ function VpsVideoProcessDialogBody({
         const next = await fetchVpsJobStatus(activeJobId);
         if (!alive) return;
         setActiveJob(next);
-        if (next.status === 'completed' && next.result) {
-          showToast(`Proses selesai: ${next.result.name}`, 'success');
-        } else if (next.status === 'failed') {
+        if (next.status === 'completed' || next.status === 'failed' || next.status === 'cancelled') {
+          void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
+        }
+        if (next.status === 'failed') {
           setError(next.error || 'Proses video di VPS gagal.');
         }
       } catch (err) {
@@ -249,7 +269,7 @@ function VpsVideoProcessDialogBody({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [activeJobId, isJobActive]);
+  }, [activeJobId, isJobActive, queryClient]);
 
   const handleSubtitleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -350,6 +370,8 @@ function VpsVideoProcessDialogBody({
         })),
       });
       setActiveJob(job);
+      void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
+      showToast('Proses dimulai di background VPS. Progres dapat dipantau di ikon notifikasi header.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memulai pemrosesan video di VPS.';
       setError(msg);
@@ -365,6 +387,7 @@ function VpsVideoProcessDialogBody({
     try {
       const updated = await cancelVpsJob(activeJobId);
       if (updated) setActiveJob(updated);
+      void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
       showToast('Proses dibatalkan', 'success');
     } catch {
       showToast('Gagal membatalkan proses', 'error');
@@ -412,6 +435,46 @@ function VpsVideoProcessDialogBody({
           {error ? (
             <div className="rounded-xl border border-rose-500/35 bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-200">
               {error}
+            </div>
+          ) : null}
+
+          {/* Resumable Background Job Banner (survives refresh / different browser) */}
+          {runningBackgroundProcessJob ? (
+            <div className="space-y-2 rounded-xl border border-indigo-400/35 bg-indigo-500/10 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-indigo-100">
+                  <Loader2 className="size-3.5 shrink-0 animate-spin text-indigo-300" />
+                  <span className="truncate">
+                    Sedang berjalan di background:{' '}
+                    <strong className="text-white">
+                      {runningBackgroundProcessJob.title || runningBackgroundProcessJob.stage}
+                    </strong>
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-xs text-white">
+                  {runningBackgroundProcessJob.progress}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/45">
+                <div
+                  className="h-full rounded-full bg-linear-to-r from-indigo-500 to-emerald-400 transition-all duration-300"
+                  style={{ width: `${Math.max(4, runningBackgroundProcessJob.progress)}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[11px] text-zinc-300">
+                  {runningBackgroundProcessJob.stage}
+                </span>
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  onClick={() => setActiveJob(runningBackgroundProcessJob)}
+                  className="h-7 shrink-0 px-2.5 text-[11px]"
+                >
+                  Pantau &amp; Ambil Hasil
+                </Button>
+              </div>
             </div>
           ) : null}
 
@@ -473,18 +536,38 @@ function VpsVideoProcessDialogBody({
                   </Button>
                 </div>
               ) : isJobActive ? (
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={cancelling}
-                    onClick={() => void handleCancel()}
-                    className="h-7 px-2.5 text-[11px] text-rose-300"
-                  >
-                    <Square className="size-3 fill-current" />
-                    Batalkan
-                  </Button>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300">
+                    <Bell className="size-3 text-indigo-300" />
+                    Aman ditutup / refresh — tetap jalan di background.
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="glass"
+                      size="sm"
+                      onClick={() => {
+                        showToast(
+                          'Proses tetap berjalan di background. Pantau progresnya di ikon notifikasi header.'
+                        );
+                        onOpenChange(false);
+                      }}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      Jalan di Background
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={cancelling}
+                      onClick={() => void handleCancel()}
+                      className="h-7 px-2.5 text-[11px] text-rose-300"
+                    >
+                      <Square className="size-3 fill-current" />
+                      Batalkan
+                    </Button>
+                  </div>
                 </div>
               ) : null}
             </div>

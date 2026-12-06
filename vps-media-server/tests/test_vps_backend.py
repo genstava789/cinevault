@@ -4,6 +4,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from app.job_store import JobStore
 from app.subsource import decode_subtitle_to_utf8, extract_subtitle_from_subsource_payload
 from app.validators import (
     encode_rel_path_for_stream,
@@ -149,6 +150,70 @@ class TestSubsourceExtractor(unittest.TestCase):
         utf16 = "1\n00:00:01,000 --> 00:00:02,000\nCafé\n".encode("utf-16")
         decoded = decode_subtitle_to_utf8(utf16).decode("utf-8")
         self.assertIn("Café", decoded)
+
+
+class TestJobStorePersistence(unittest.TestCase):
+    def test_persists_jobs_across_restarts_and_recovers_orphaned_running(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "jobs-state.json"
+            store = JobStore(state_file)
+            active = store.create(
+                "process_video",
+                "Menggabungkan subtitle...",
+                title="Gabung Subtitle • Avengers",
+                subtitle_count=2,
+                optimize_stream=False,
+            )
+            store.update(active, progress=55)
+
+            done = store.create("import_url", "Download...", title="Download URL • Bunny.mp4")
+            store.update(
+                done,
+                status="completed",
+                progress=100,
+                stage="Selesai",
+                result={"name": "Bunny.mp4", "streamUrl": "https://example.com/stream/Bunny.mp4"},
+            )
+
+            self.assertEqual(store.summary(), {"total": 2, "active": 1, "completed": 1, "failed": 0, "unread": 1})
+
+            # Cannot delete an active running job
+            with self.assertRaises(ValueError):
+                store.delete(active.id)
+
+            # Mark read updates unread count
+            self.assertEqual(store.mark_read(), 1)
+            self.assertEqual(store.summary()["unread"], 0)
+
+            # Simulate VPS restart -> reload into fresh JobStore
+            reloaded = JobStore(state_file)
+            reloaded.load()
+            self.assertEqual(len(reloaded.jobs), 2)
+            recovered_active = reloaded.get(active.id)
+            assert recovered_active is not None
+            self.assertEqual(recovered_active.status, "failed")
+            self.assertFalse(recovered_active.read)
+
+            reloaded_done = reloaded.get(done.id)
+            assert reloaded_done is not None
+            self.assertEqual(reloaded_done.status, "completed")
+            self.assertTrue(reloaded_done.read)
+
+            # Clear finished deletes both now-terminal jobs
+            self.assertEqual(reloaded.clear_finished(), 2)
+            self.assertEqual(reloaded.summary()["total"], 0)
+
+    def test_clear_finished_preserves_running_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(Path(tmp) / "jobs-state.json")
+            running = store.create("process_video", "Encoding...", title="Encode • Film A")
+            finished = store.create("process_video", "Selesai", title="Encode • Film B")
+            store.update(finished, status="completed", progress=100)
+
+            cleared = store.clear_finished()
+            self.assertEqual(cleared, 1)
+            self.assertIsNotNone(store.get(running.id))
+            self.assertIsNone(store.get(finished.id))
 
 
 if __name__ == "__main__":

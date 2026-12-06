@@ -156,5 +156,55 @@ describe('Worker VPS Admin Proxy Integration', () => {
       env
     );
     expect(badSub.status).toBe(400);
+
+    // Jobs list returns clean unconfigured response for admin instead of 503
+    const jobsRes = await app.request(
+      '/api/admin/vps/jobs',
+      { headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    expect(jobsRes.status).toBe(200);
+    expect(await jobsRes.json()).toMatchObject({
+      ok: true,
+      configured: false,
+      reachable: false,
+      jobs: [],
+      summary: { total: 0, active: 0, completed: 0, failed: 0, unread: 0 },
+    });
+
+    // Rejects non-admin user tokens on jobs notification routes
+    const { token: userToken } = await signJwt('regular-user', baseEnv.JWT_SECRET!, 3600, {
+      role: 'user',
+      username: 'regular-user',
+    });
+    expect(
+      (
+        await app.request(
+          '/api/admin/vps/jobs',
+          { headers: { Authorization: `Bearer ${userToken}` } },
+          env
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await app.request(
+          '/api/admin/vps/jobs/clear',
+          { method: 'POST', headers: { Authorization: `Bearer ${userToken}` } },
+          env
+        )
+      ).status
+    ).toBe(403);
+
+    // Invalid jobId on DELETE returns 400
+    expect(
+      (
+        await app.request(
+          '/api/admin/vps/jobs/bad!id',
+          { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+          env
+        )
+      ).status
+    ).toBe(400);
   });
 });

@@ -41,6 +41,16 @@ const SearchModal = lazy(() =>
 const DonateModal = lazy(() =>
   import('@/components/DonateModal').then((m) => ({ default: m.DonateModal }))
 );
+const AdminNotificationBell = lazy(() =>
+  import('@/components/AdminNotificationCenter').then((m) => ({
+    default: m.AdminNotificationBell,
+  }))
+);
+const AdminJobsWatcher = lazy(() =>
+  import('@/components/AdminNotificationCenter').then((m) => ({
+    default: m.AdminJobsWatcher,
+  }))
+);
 
 export function Navbar() {
   const location = useLocation();
@@ -110,6 +120,7 @@ export function Navbar() {
 
   const handleLogout = async () => {
     await logoutAccount();
+    queryClient.removeQueries({ queryKey: ['admin-vps-jobs'] });
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['auth'] }),
       queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
@@ -330,7 +341,13 @@ export function Navbar() {
             <span className="text-signal">Stream</span>
           </Link>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            {isAdmin ? (
+              <Suspense fallback={null}>
+                <AdminNotificationBell variant="mobile" />
+              </Suspense>
+            ) : null}
+
             <DropdownMenuPrimitive.Root>
               <DropdownMenuPrimitive.Trigger asChild>
                 <button
@@ -465,7 +482,22 @@ export function Navbar() {
             );
           })}
         </nav>
+
+        {isAdmin ? (
+          <div className="pointer-events-auto absolute top-5 right-8">
+            <Suspense fallback={null}>
+              <AdminNotificationBell variant="desktop" />
+            </Suspense>
+          </div>
+        ) : null}
       </div>
+
+      {/* Global Background VPS Jobs Monitor (Admin-only, mounted once) */}
+      {isAdmin ? (
+        <Suspense fallback={null}>
+          <AdminJobsWatcher />
+        </Suspense>
+      ) : null}
 
       {/* Unified User & Admin Login / Register Modal (lazy-mounted) */}
       {authMounted ? (

@@ -25,6 +25,7 @@ import type {
   VideoResolution,
   VpsBrowseResponse,
   VpsJobRecord,
+  VpsJobsListResponse,
   VpsStatusResponse,
   VpsUploadedSubtitle,
   WatchHistoryInput,
@@ -1256,6 +1257,84 @@ export async function cancelVpsJob(jobId: string): Promise<VpsJobRecord | null> 
   });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; job?: VpsJobRecord };
   return data.job ?? null;
+}
+
+export async function fetchVpsJobs(limit = 50): Promise<VpsJobsListResponse> {
+  const emptySummary = { total: 0, active: 0, completed: 0, failed: 0, unread: 0 };
+  try {
+    const res = await fetch(buildUrl(`/api/admin/vps/jobs?limit=${limit}`), {
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        configured: false,
+        reachable: false,
+        jobs: [],
+        summary: emptySummary,
+        error: `HTTP_${res.status}`,
+      };
+    }
+    const data = (await res.json()) as VpsJobsListResponse;
+    return {
+      ok: Boolean(data.ok),
+      configured: Boolean(data.configured),
+      reachable: Boolean(data.reachable),
+      jobs: Array.isArray(data.jobs) ? data.jobs : [],
+      summary: data.summary ?? emptySummary,
+      error: data.error ?? null,
+      errorCode: data.errorCode,
+    };
+  } catch {
+    return {
+      ok: false,
+      configured: false,
+      reachable: false,
+      jobs: [],
+      summary: emptySummary,
+      error: 'Gagal memuat daftar aktivitas VPS.',
+    };
+  }
+}
+
+export async function markVpsJobsRead(jobId?: string): Promise<void> {
+  await fetch(buildUrl('/api/admin/vps/jobs/mark-read'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(jobId ? { jobId } : {}),
+  });
+}
+
+export async function deleteVpsJobNotification(jobId: string): Promise<void> {
+  const res = await fetch(buildUrl(`/api/admin/vps/jobs/${encodeURIComponent(jobId)}`), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Gagal menghapus notifikasi.');
+  }
+}
+
+export async function clearVpsJobNotifications(): Promise<{ cleared: number }> {
+  const res = await fetch(buildUrl('/api/admin/vps/jobs/clear'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    cleared?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal membersihkan notifikasi.');
+  }
+  return { cleared: Number(data.cleared ?? 0) };
 }
 
 // ---------- Admin SubSource Online Subtitle API (Indonesian & English Only) ----------

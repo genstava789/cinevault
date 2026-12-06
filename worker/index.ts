@@ -3461,6 +3461,135 @@ app.post('/api/admin/vps/process/encode', async (c) => {
   return c.json(res.data, 202);
 });
 
+app.get('/api/admin/vps/jobs', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const emptySummary = { total: 0, active: 0, completed: 0, failed: 0, unread: 0 };
+  const config = await getResolvedVpsConfig(c.env);
+  if (!config.baseUrl || !config.apiKey) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ok: true,
+      configured: false,
+      reachable: false,
+      jobs: [],
+      summary: emptySummary,
+      error: null,
+    });
+  }
+
+  const rawLimit = Number.parseInt(c.req.query('limit') || '50', 10);
+  const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 100 ? rawLimit : 50;
+
+  const res = await callVpsApi<{
+    ok?: boolean;
+    jobs?: unknown[];
+    summary?: typeof emptySummary;
+  }>(config, `/api/vps/jobs?limit=${limit}`, { timeoutMs: 8000 });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({
+      ok: true,
+      configured: true,
+      reachable: false,
+      jobs: [],
+      summary: emptySummary,
+      error: res.error,
+      errorCode: res.code,
+    });
+  }
+
+  return c.json({
+    ok: true,
+    configured: true,
+    reachable: true,
+    jobs: Array.isArray(res.data?.jobs) ? res.data.jobs : [],
+    summary: res.data?.summary ?? emptySummary,
+    error: null,
+  });
+});
+
+app.post('/api/admin/vps/jobs/mark-read', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const jobId = typeof rawBody.jobId === 'string' ? rawBody.jobId.trim() : '';
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, '/api/vps/jobs/mark-read', {
+    method: 'POST',
+    body: jobId ? { jobId } : {},
+    timeoutMs: 8000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data);
+});
+
+app.post('/api/admin/vps/jobs/clear', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, '/api/vps/jobs/clear', {
+    method: 'POST',
+    timeoutMs: 8000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data);
+});
+
+app.delete('/api/admin/vps/jobs/:jobId', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const jobId = c.req.param('jobId')?.trim() || '';
+  if (!/^[a-zA-Z0-9_-]{4,80}$/.test(jobId)) {
+    return c.json({ error: 'ID job tidak valid.' }, 400);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, `/api/vps/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'DELETE',
+    timeoutMs: 8000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data);
+});
+
 app.get('/api/admin/vps/jobs/:jobId', async (c) => {
   const auth = await requireAdminSession(c);
   if (!auth.ok) {

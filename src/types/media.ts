@@ -399,14 +399,36 @@ export interface VpsJobResult {
 export interface VpsJobRecord {
   id: string;
   kind: 'import_url' | 'import_gdrive' | 'process_video' | string;
+  title?: string;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   stage: string;
   progress: number;
+  subtitleCount?: number;
+  optimizeStream?: boolean;
+  read?: boolean;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
   error: string | null;
   result: VpsJobResult | null;
+}
+
+export interface VpsJobsSummary {
+  total: number;
+  active: number;
+  completed: number;
+  failed: number;
+  unread: number;
+}
+
+export interface VpsJobsListResponse {
+  ok: boolean;
+  configured: boolean;
+  reachable: boolean;
+  jobs: VpsJobRecord[];
+  summary: VpsJobsSummary;
+  error: string | null;
+  errorCode?: string;
 }
 
 export type SubsourceAllowedLanguage = 'indonesian' | 'english';

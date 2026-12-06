@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -105,6 +105,7 @@ export function VpsMediaPickerDialog({
   const [startingJob, setStartingJob] = useState(false);
   const [cancellingJob, setCancellingJob] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedSearch(searchInput.trim()), 260);
@@ -154,8 +155,10 @@ export function VpsMediaPickerDialog({
         const next = await fetchVpsJobStatus(activeJobId);
         if (!alive) return;
         setActiveJob(next);
+        if (next.status === 'completed' || next.status === 'failed' || next.status === 'cancelled') {
+          void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
+        }
         if (next.status === 'completed' && next.result) {
-          showToast(`"${next.result.name}" siap digunakan di VPS`, 'success');
           void localQuery.refetch();
         } else if (next.status === 'failed') {
           setActionError(next.error || 'Proses di VPS gagal.');
@@ -175,7 +178,7 @@ export function VpsMediaPickerDialog({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [open, activeJobId, isJobActive, localQuery]);
+  }, [open, activeJobId, isJobActive, localQuery, queryClient]);
 
   const handleStartUrlDownload = async () => {
     setActionError(null);
@@ -191,6 +194,7 @@ export function VpsMediaPickerDialog({
         fileName: customFileName.trim() || undefined,
       });
       setActiveJob(job);
+      void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memulai download aria2c di VPS.';
       setActionError(msg);
@@ -210,6 +214,7 @@ export function VpsMediaPickerDialog({
         extension: video.extension,
       });
       setActiveJob(job);
+      void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyalin file dari Google Drive ke VPS.';
       setActionError(msg);
@@ -225,6 +230,7 @@ export function VpsMediaPickerDialog({
     try {
       const updated = await cancelVpsJob(activeJobId);
       if (updated) setActiveJob(updated);
+      void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
       showToast('Proses dibatalkan', 'success');
     } catch {
       showToast('Gagal membatalkan job di VPS', 'error');
