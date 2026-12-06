@@ -41,10 +41,13 @@ import {
   DEFAULT_S3_CHUNK_SIZE,
   DEFAULT_S3_UPLOAD_CUTOFF,
   deleteS3Config,
+  extractS3ImageInfoFromUrl,
   extractS3InfoFromStreamUrl,
   extractS3VideoExtension,
+  fetchS3ImageObject,
   fetchS3VideoStream,
   getResolvedS3Config,
+  getS3ImageMimeType,
   isS3ConfigReady,
   isValidS3BucketName,
   listS3Buckets,
@@ -3615,6 +3618,82 @@ async function handleS3VideoStream(c: Context<{ Bindings: Env }>): Promise<Respo
 app.get('/api/s3/stream/:bucket/*', handleS3VideoStream);
 app.on('HEAD', '/api/s3/stream/:bucket/*', handleS3VideoStream);
 
+async function handleS3ImageProxy(c: Context<{ Bindings: Env }>): Promise<Response> {
+  const info = extractS3ImageInfoFromUrl(c.req.url);
+  if (!info) {
+    return c.json({ error: 'Path gambar S3 tidak valid atau format gambar tidak didukung.' }, 400);
+  }
+
+  const isHead = c.req.method === 'HEAD';
+  const cacheStorage =
+    typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }).default : undefined;
+  const cacheKey = new Request(c.req.url, { method: 'GET' });
+  if (!isHead && cacheStorage) {
+    const cached = await cacheStorage.match(cacheKey).catch(() => undefined);
+    if (cached) {
+      return cached;
+    }
+  }
+
+  const config = await getResolvedS3Config(c.env);
+  if (!isS3ConfigReady(config)) {
+    return c.json({ error: 'Sumber S3 Bucket sedang tidak dikonfigurasi.' }, 503);
+  }
+
+  try {
+    const upstream = await fetchS3ImageObject(
+      config,
+      info.bucket,
+      info.key,
+      isHead ? 'HEAD' : 'GET'
+    );
+    if (upstream.status === 404) {
+      return c.json({ error: 'Gambar tidak ditemukan di S3 Bucket.' }, 404);
+    }
+    if (!upstream.ok) {
+      return c.json({ error: `Upstream S3 mengembalikan status ${upstream.status}.` }, 502);
+    }
+
+    const canonicalMime = getS3ImageMimeType(info.extension);
+    const upstreamMime = (upstream.headers.get('Content-Type') || '').toLowerCase();
+    const contentType =
+      upstreamMime && upstreamMime.startsWith('image/') ? upstreamMime : canonicalMime;
+
+    const headers = new Headers();
+    headers.set('Content-Type', contentType);
+    headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    headers.set('Access-Control-Allow-Origin', '*');
+    headers.set('X-Content-Type-Options', 'nosniff');
+
+    const contentLength = upstream.headers.get('Content-Length');
+    if (contentLength) headers.set('Content-Length', contentLength);
+    const etag = upstream.headers.get('ETag');
+    if (etag) headers.set('ETag', etag);
+
+    const response = new Response(isHead ? null : upstream.body, {
+      status: 200,
+      headers,
+    });
+
+    if (!isHead && cacheStorage) {
+      const toCache = response.clone();
+      try {
+        c.executionCtx.waitUntil(cacheStorage.put(cacheKey, toCache));
+      } catch {
+        // ExecutionContext unavailable in unit tests
+      }
+    }
+
+    return response;
+  } catch (err) {
+    console.error('GET /api/s3/image error:', err);
+    return c.json({ error: 'Gagal memuat gambar dari S3 Bucket.' }, 502);
+  }
+}
+
+app.get('/api/s3/image/:bucket/*', handleS3ImageProxy);
+app.on('HEAD', '/api/s3/image/:bucket/*', handleS3ImageProxy);
+
 // ---------- Admin VPS Backend Proxy (FastAPI: Local Browse, aria2c, Drive Copy, FFmpeg/mkvmerge) ----------
 
 app.get('/api/admin/vps/status', async (c) => {
@@ -5139,7 +5218,10 @@ app.post('/api/upload', async (c) => {
     return c.json({ error: 'Field file wajib disertakan.' }, 400);
   }
 
-  const result = await uploadImageToS3(c.env, file);
+  const rawKind = formData ? formData.get('kind') : null;
+  const kind: 'poster' | 'backdrop' = rawKind === 'backdrop' ? 'backdrop' : 'poster';
+  const reqOrigin = new URL(c.req.url).origin;
+  const result = await uploadImageToS3(c.env, file, { reqOrigin, kind });
   if (!result.ok) {
     return c.json({ error: result.error }, result.status as 400 | 501 | 502);
   }

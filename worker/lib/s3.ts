@@ -8,14 +8,26 @@ export const S3_SETTINGS_KEYS = {
 export const ALLOWED_S3_VIDEO_EXTENSIONS = ['mp4', 'mkv'] as const;
 export type AllowedS3VideoExtension = (typeof ALLOWED_S3_VIDEO_EXTENSIONS)[number];
 
+export const ALLOWED_S3_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif'] as const;
+export type AllowedS3ImageExtension = (typeof ALLOWED_S3_IMAGE_EXTENSIONS)[number];
+
 const ALLOWED_IMAGE_TYPES = new Map<string, string>([
   ['image/jpeg', 'jpg'],
+  ['image/jpg', 'jpg'],
   ['image/png', 'png'],
   ['image/webp', 'webp'],
   ['image/avif', 'avif'],
 ]);
 
-const MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+const IMAGE_EXT_TO_MIME: Record<AllowedS3ImageExtension, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+};
+
+const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB (supports high-res hero backdrops)
 const MIN_S3_PART_BYTES = 5 * 1024 * 1024; // 5 MiB (S3 spec minimum)
 const MAX_S3_PART_BYTES = 5 * 1024 * 1024 * 1024; // 5 GiB (S3 spec single-PUT / part max)
 export const DEFAULT_S3_UPLOAD_CUTOFF = '2Gi';
@@ -197,6 +209,22 @@ export function extractS3VideoExtension(nameOrKey: string): AllowedS3VideoExtens
   return null;
 }
 
+export function extractS3ImageExtension(nameOrKey: string): AllowedS3ImageExtension | null {
+  const trimmed = nameOrKey.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.endsWith('/')) return null;
+  const match = trimmed.match(/\.([a-z0-9]+)$/i);
+  if (!match) return null;
+  const ext = match[1].toLowerCase();
+  if (ext === 'jpg' || ext === 'jpeg' || ext === 'png' || ext === 'webp' || ext === 'avif') {
+    return ext;
+  }
+  return null;
+}
+
+export function getS3ImageMimeType(ext: AllowedS3ImageExtension): string {
+  return IMAGE_EXT_TO_MIME[ext];
+}
+
 export function encodeRfc3986Segment(seg: string): string {
   return encodeURIComponent(seg).replace(
     /[!'()*]/g,
@@ -245,6 +273,58 @@ export function buildS3VideoStreamUrl(
   const cleanOrigin = origin.trim().replace(/\/+$/, '');
   const streamPath = `/api/s3/stream/${encodeURIComponent(bucket)}/${encodedKey}`;
   return cleanOrigin ? `${cleanOrigin}${streamPath}` : streamPath;
+}
+
+export function buildS3ImageProxyUrl(
+  config: Pick<ResolvedS3Config, 'publicUrl'>,
+  origin: string,
+  bucket: string,
+  key: string
+): string {
+  const encodedKey = encodeS3KeyForUrl(key);
+  const publicBase = config.publicUrl.trim().replace(/\/+$/, '');
+  if (publicBase) {
+    return `${publicBase}/${encodedKey}`;
+  }
+  const cleanOrigin = origin.trim().replace(/\/+$/, '');
+  const imagePath = `/api/s3/image/${encodeURIComponent(bucket)}/${encodedKey}`;
+  return cleanOrigin ? `${cleanOrigin}${imagePath}` : imagePath;
+}
+
+export function extractS3ImageInfoFromUrl(
+  rawUrl: string
+): { bucket: string; key: string; fileName: string; extension: AllowedS3ImageExtension } | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const marker = '/api/s3/image/';
+    if (!parsed.pathname.startsWith(marker)) return null;
+    const rest = parsed.pathname.slice(marker.length);
+    const slashIdx = rest.indexOf('/');
+    if (slashIdx <= 0) return null;
+    const bucket = decodeURIComponent(rest.slice(0, slashIdx)).trim();
+    if (!isValidS3BucketName(bucket)) return null;
+
+    const rawSegments = rest
+      .slice(slashIdx + 1)
+      .split('/')
+      .filter((s) => s.length > 0);
+    if (rawSegments.length === 0) return null;
+
+    const decodedSegments: string[] = [];
+    for (const seg of rawSegments) {
+      const dec = decodeURIComponent(seg);
+      if (!dec || dec === '.' || dec === '..' || dec.includes('\0')) return null;
+      decodedSegments.push(dec);
+    }
+    const key = decodedSegments.join('/');
+    const fileName = decodedSegments[decodedSegments.length - 1];
+    const extension = extractS3ImageExtension(fileName);
+    if (!extension) return null;
+
+    return { bucket, key, fileName, extension };
+  } catch {
+    return null;
+  }
 }
 
 export function extractS3InfoFromStreamUrl(
@@ -874,9 +954,34 @@ export async function fetchS3VideoStream(
   });
 }
 
+export async function fetchS3ImageObject(
+  config: ResolvedS3Config,
+  bucket: string,
+  key: string,
+  method: 'GET' | 'HEAD' = 'GET'
+): Promise<Response> {
+  const client = createAwsS3Client(config);
+  const objectUrl = buildS3ObjectUrl(config, bucket, key);
+  return client.fetch(objectUrl, {
+    method,
+    redirect: 'follow',
+  });
+}
+
+async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  const bytes = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
 export async function uploadImageToS3(
   env: Env,
-  file: File
+  file: File,
+  options?: { reqOrigin?: string; kind?: 'poster' | 'backdrop' }
 ): Promise<{ ok: true; url: string; key: string } | { ok: false; status: number; error: string }> {
   const config = await getResolvedS3Config(env);
   if (!isS3ConfigReady(config)) {
@@ -902,8 +1007,17 @@ export async function uploadImageToS3(
     };
   }
 
-  const ext = ALLOWED_IMAGE_TYPES.get(file.type);
-  if (!ext) {
+  const normalizedMime = (file.type || '').trim().toLowerCase();
+  let ext = ALLOWED_IMAGE_TYPES.get(normalizedMime);
+  let contentType = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
+  if (!ext && file.name) {
+    const fallbackExt = extractS3ImageExtension(file.name);
+    if (fallbackExt) {
+      ext = fallbackExt === 'jpeg' ? 'jpg' : fallbackExt;
+      contentType = getS3ImageMimeType(fallbackExt);
+    }
+  }
+  if (!ext || !contentType) {
     return {
       ok: false,
       status: 400,
@@ -915,38 +1029,39 @@ export async function uploadImageToS3(
     return {
       ok: false,
       status: 400,
-      error: 'Ukuran file harus antara 1 byte hingga 5 MB.',
+      error: 'Ukuran file harus antara 1 byte hingga 10 MB.',
     };
   }
 
   const now = new Date();
   const ym = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
   const randomId = crypto.randomUUID().slice(0, 12);
-  const key = `thumbnails/${ym}/${randomId}.${ext}`;
+  const folder = options?.kind === 'backdrop' ? 'backdrops' : 'thumbnails';
+  const key = `${folder}/${ym}/${randomId}.${ext}`;
   const uploadUrl = buildS3ObjectUrl(config, bucket, key);
 
   const client = createAwsS3Client(config);
   const body = await file.arrayBuffer();
+  const payloadHash = await sha256Hex(body);
   const response = await client.fetch(uploadUrl, {
     method: 'PUT',
     headers: {
-      'Content-Type': file.type,
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Content-Type': contentType,
+      'x-amz-content-sha256': payloadHash,
     },
     body,
   });
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
+    const xmlMsg = extractXmlTag(errText, 'Message');
     return {
       ok: false,
       status: 502,
-      error: `Upload ke S3 bucket gagal (${response.status}): ${errText.slice(0, 160)}`,
+      error: `Upload ke S3 bucket gagal (${response.status}): ${xmlMsg || errText.slice(0, 160)}`,
     };
   }
 
-  const publicBase = config.publicUrl.trim().replace(/\/+$/, '');
-  const publicUrl = publicBase ? `${publicBase}/${key}` : uploadUrl;
-
-  return { ok: true, url: publicUrl, key };
+  const resolvedUrl = buildS3ImageProxyUrl(config, options?.reqOrigin || '', bucket, key);
+  return { ok: true, url: resolvedUrl, key };
 }

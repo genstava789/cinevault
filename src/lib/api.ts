@@ -554,9 +554,13 @@ export async function deleteAdminPost(id: number): Promise<void> {
   }
 }
 
-export async function uploadThumbnailToBucket(file: File): Promise<string> {
+export async function uploadThumbnailToBucket(
+  file: File,
+  kind: 'poster' | 'backdrop' = 'poster'
+): Promise<string> {
   const form = new FormData();
   form.append('file', file);
+  form.append('kind', kind);
   const res = await fetch(buildUrl('/api/upload'), {
     method: 'POST',
     credentials: 'include',

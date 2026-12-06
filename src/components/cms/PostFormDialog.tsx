@@ -320,7 +320,7 @@ function PostFormDialogBody({
   );
   const [loadingSeasonEps, setLoadingSeasonEps] = useState(false);
 
-  const [uploadingS3, setUploadingS3] = useState(false);
+  const [uploadingS3Target, setUploadingS3Target] = useState<'thumbnail' | 'backdrop' | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryInitialTab, setGalleryInitialTab] = useState<'posters' | 'backdrops'>('posters');
   const [galleryTarget, setGalleryTarget] = useState<'thumbnail' | 'backdrop'>('thumbnail');
@@ -747,19 +747,37 @@ function PostFormDialogBody({
     setEncodeTarget(null);
   };
 
-  const handleS3Upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleS3ImageUpload = async (
+    target: 'thumbnail' | 'backdrop',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadingS3(true);
+    setUploadingS3Target(target);
     setError(null);
     try {
-      const url = await uploadThumbnailToBucket(file);
-      setThumbnailUrl(url);
-      showToast('Thumbnail berhasil diunggah ke S3', 'success');
+      const url = await uploadThumbnailToBucket(
+        file,
+        target === 'backdrop' ? 'backdrop' : 'poster'
+      );
+      if (target === 'backdrop') {
+        setBackdropUrl(url);
+        showToast('Gambar Hero berhasil diunggah ke S3', 'success');
+      } else {
+        setThumbnailUrl(url);
+        showToast('Poster berhasil diunggah ke S3', 'success');
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mengunggah thumbnail.');
+      const msg =
+        err instanceof Error
+          ? err.message
+          : target === 'backdrop'
+            ? 'Gagal mengunggah gambar Hero ke S3.'
+            : 'Gagal mengunggah poster ke S3.';
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
-      setUploadingS3(false);
+      setUploadingS3Target(null);
       e.target.value = '';
     }
   };
@@ -1782,10 +1800,13 @@ function PostFormDialogBody({
                 </button>
                 {s3Enabled ? (
                   <label
-                    title="Unggah ke S3 Bucket"
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
+                    title="Unggah poster ke S3 Bucket"
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1 rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25',
+                      uploadingS3Target !== null && 'pointer-events-none opacity-60'
+                    )}
                   >
-                    {uploadingS3 ? (
+                    {uploadingS3Target === 'thumbnail' ? (
                       <Loader2 className="size-3 animate-spin" />
                     ) : (
                       <Upload className="size-3" />
@@ -1795,8 +1816,8 @@ function PostFormDialogBody({
                       type="file"
                       accept="image/jpeg,image/png,image/webp,image/avif"
                       className="hidden"
-                      onChange={handleS3Upload}
-                      disabled={uploadingS3}
+                      onChange={(e) => void handleS3ImageUpload('thumbnail', e)}
+                      disabled={uploadingS3Target !== null}
                     />
                   </label>
                 ) : null}
@@ -1862,6 +1883,29 @@ function PostFormDialogBody({
                   <Images className="size-3 text-indigo-400" />
                   Galeri
                 </button>
+                {s3Enabled ? (
+                  <label
+                    title="Unggah gambar Hero ke S3 Bucket"
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1 rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25',
+                      uploadingS3Target !== null && 'pointer-events-none opacity-60'
+                    )}
+                  >
+                    {uploadingS3Target === 'backdrop' ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <Upload className="size-3" />
+                    )}
+                    S3
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/avif"
+                      className="hidden"
+                      onChange={(e) => void handleS3ImageUpload('backdrop', e)}
+                      disabled={uploadingS3Target !== null}
+                    />
+                  </label>
+                ) : null}
               </div>
             </div>
 
@@ -1869,7 +1913,7 @@ function PostFormDialogBody({
               <div className="relative aspect-video w-20 shrink-0 overflow-hidden rounded-md border border-line bg-card">
                 {backdropUrl ? (
                   <>
-                    <img src={backdropUrl} alt="Backdrop Hero" className="size-full object-cover" />
+                    <PosterImage src={backdropUrl} alt="Backdrop Hero" compact />
                     {activeHeroBackdropMeta.isTextless ? (
                       <div className="pointer-events-none absolute inset-0 flex items-end bg-linear-to-t from-black/85 via-black/25 to-transparent p-1.5">
                         {activeHeroBackdropMeta.preferredLogoUrl ? (

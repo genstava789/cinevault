@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import app from '../worker/index';
 import { signJwt } from '../worker/lib/crypto';
 import {
+  buildS3ImageProxyUrl,
   buildS3ObjectUrl,
   buildS3VideoStreamUrl,
   DEFAULT_S3_CHUNK_SIZE_BYTES,
   DEFAULT_S3_UPLOAD_CUTOFF_BYTES,
+  extractS3ImageInfoFromUrl,
   extractS3InfoFromStreamUrl,
   isValidS3BucketName,
   parseByteSize,
@@ -115,6 +117,30 @@ describe('S3 Helper Validation & Parsing', () => {
         'https://cinevault.example.com/api/s3/stream/cloud/%2e%2e/movie.mp4'
       )
     ).toBeNull();
+
+    const imageProxyUrl = buildS3ImageProxyUrl(
+      { publicUrl: '' },
+      'https://cinevault.example.com',
+      'cloud',
+      'backdrops/2026/12/hero-01.webp'
+    );
+    expect(imageProxyUrl).toBe(
+      'https://cinevault.example.com/api/s3/image/cloud/backdrops/2026/12/hero-01.webp'
+    );
+    expect(extractS3ImageInfoFromUrl(imageProxyUrl)).toEqual({
+      bucket: 'cloud',
+      key: 'backdrops/2026/12/hero-01.webp',
+      fileName: 'hero-01.webp',
+      extension: 'webp',
+    });
+    expect(
+      extractS3ImageInfoFromUrl('https://cinevault.example.com/api/s3/image/cloud/movie.mp4')
+    ).toBeNull();
+    expect(
+      extractS3ImageInfoFromUrl(
+        'https://cinevault.example.com/api/s3/image/cloud/%2e%2e/secret.jpg'
+      )
+    ).toBeNull();
   });
 
   it('parses Ceph/S3 ListBuckets and ListObjectsV2 XML including CommonPrefixes and entities', () => {
@@ -205,8 +231,9 @@ describe('Worker S3 Admin & Stream API Integration', () => {
       (await app.request('/api/admin/vps/import/s3', { method: 'POST' }, baseEnv)).status
     ).toBe(401);
 
-    // Rejects non-mp4/mkv stream extensions immediately
+    // Rejects non-mp4/mkv stream extensions and non-image extensions immediately
     expect((await app.request('/api/s3/stream/cloud/notes.txt', {}, baseEnv)).status).toBe(400);
+    expect((await app.request('/api/s3/image/cloud/video.mp4', {}, baseEnv)).status).toBe(400);
 
     const { db } = createMockDb();
     const env: Env = { ...baseEnv, DB: db };
@@ -341,6 +368,101 @@ describe('Worker S3 Admin & Stream API Integration', () => {
       );
       expect(delRes.status).toBe(200);
       expect(store.has(S3_SETTINGS_KEYS.CONFIG)).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('uploads poster and hero backdrop images to private S3 with SHA-256 signature and serves them via /api/s3/image proxy', async () => {
+    const { db, store } = createMockDb();
+    store.set(
+      S3_SETTINGS_KEYS.CONFIG,
+      JSON.stringify({
+        provider: 'Ceph',
+        endpoint: 'https://demo.s3.hf.co',
+        region: 'us-east-1',
+        bucket: 'cloud',
+        access_key_id: 'HFAKExampleAccessKey123456',
+        secret_access_key: 'deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567',
+        public_url: '',
+        force_path_style: true,
+        list_version: 2,
+        upload_cutoff: '2Gi',
+        chunk_size: '2Gi',
+        upload_prefix: '',
+      })
+    );
+    const env: Env = { ...baseEnv, DB: db };
+    const { token } = await signJwt('admin', baseEnv.JWT_SECRET!, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+
+    const uploadedObjects = new Map<string, { bytes: Uint8Array; contentType: string }>();
+    const putHeadersSeen: { auth: string | null; sha256: string | null }[] = [];
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(String(input));
+      if (req.method === 'PUT' && req.url.startsWith('https://demo.s3.hf.co/cloud/')) {
+        putHeadersSeen.push({
+          auth: req.headers.get('Authorization'),
+          sha256: req.headers.get('x-amz-content-sha256'),
+        });
+        const buf = new Uint8Array(await req.arrayBuffer());
+        uploadedObjects.set(req.url, {
+          bytes: buf,
+          contentType: req.headers.get('Content-Type') || 'image/jpeg',
+        });
+        return new Response(null, { status: 200, headers: { ETag: '"img-etag-1"' } });
+      }
+      if (req.method === 'GET' && uploadedObjects.has(req.url)) {
+        // Require AWS SigV4 Authorization header just like private Ceph S3
+        if (!req.headers.get('Authorization')?.startsWith('AWS4-HMAC-SHA256 ')) {
+          return new Response(
+            '<Error><Code>AccessDenied</Code><Message>Signature is required</Message></Error>',
+            { status: 403 }
+          );
+        }
+        const obj = uploadedObjects.get(req.url)!;
+        return new Response(obj.bytes, {
+          status: 200,
+          headers: { 'Content-Type': obj.contentType, ETag: '"img-etag-1"' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    try {
+      const heroForm = new FormData();
+      heroForm.append(
+        'file',
+        new File([new Uint8Array([1, 2, 3, 4])], 'hero.webp', { type: 'image/webp' })
+      );
+      heroForm.append('kind', 'backdrop');
+
+      const uploadRes = await app.request(
+        'https://cinevault.example.com/api/upload',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: heroForm,
+        },
+        env
+      );
+      expect(uploadRes.status).toBe(200);
+      const uploadJson = (await uploadRes.json()) as { url: string; key: string };
+      expect(uploadJson.key).toMatch(/^backdrops\/\d{4}\/\d{2}\/[a-f0-9-]+\.webp$/);
+      expect(uploadJson.url).toBe(
+        `https://cinevault.example.com/api/s3/image/cloud/${uploadJson.key}`
+      );
+      expect(putHeadersSeen[0]?.auth).toMatch(/^AWS4-HMAC-SHA256 /);
+      expect(putHeadersSeen[0]?.sha256).toMatch(/^[a-f0-9]{64}$/);
+
+      // Public browser request to the returned proxy URL works without AccessDenied
+      const imgRes = await app.request(uploadJson.url, {}, env);
+      expect(imgRes.status).toBe(200);
+      expect(imgRes.headers.get('Content-Type')).toBe('image/webp');
+      expect(new Uint8Array(await imgRes.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]));
     } finally {
       fetchSpy.mockRestore();
     }
