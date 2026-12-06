@@ -1,0 +1,252 @@
+import type { Env } from '../types';
+
+export const VPS_SETTINGS_KEYS = {
+  BACKEND_URL: 'vps_backend_url',
+  API_KEY: 'vps_api_key',
+} as const;
+
+export const ALLOWED_SUBTITLE_EXTENSIONS = new Set(['srt', 'vtt', 'ass']);
+export const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export interface ResolvedVpsConfig {
+  baseUrl: string;
+  apiKey: string;
+  source: 'd1' | 'env' | 'none';
+}
+
+export function normalizeVpsBaseUrl(
+  rawUrl: string
+): { ok: true; url: string; hostname: string } | { ok: false; error: string } {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed.length > 512) {
+    return { ok: false, error: 'URL Backend VPS wajib diisi dan maksimal 512 karakter.' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Format URL Backend VPS tidak valid.' };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, error: 'URL Backend VPS wajib menggunakan protokol http atau https.' };
+  }
+  return {
+    ok: true,
+    url: `${parsed.origin}${parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '')}`,
+    hostname: parsed.hostname,
+  };
+}
+
+export function maskSecretPreview(secret: string): string | null {
+  const trimmed = secret.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= 8) return '••••••••';
+  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+}
+
+export function extractSubtitleExt(fileName: string): 'srt' | 'vtt' | 'ass' | null {
+  const trimmed = fileName.trim();
+  if (!trimmed || trimmed.includes('\0')) return null;
+  const match = trimmed.match(/\.([a-z0-9]+)$/i);
+  if (!match) return null;
+  const ext = match[1].toLowerCase();
+  if (ext === 'srt' || ext === 'vtt' || ext === 'ass') return ext;
+  return null;
+}
+
+export function extractGdriveInfoFromStreamUrl(
+  rawUrl: string
+): { fileId: string; fileName: string; extension: 'mp4' | 'mkv' } | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const match = parsed.pathname.match(/^\/api\/gdrive\/stream\/([a-zA-Z0-9_-]{10,128})\/([^/]+)$/);
+    if (!match) return null;
+    const fileId = match[1];
+    const fileName = decodeURIComponent(match[2]);
+    const extMatch = fileName.match(/\.(mp4|mkv)$/i);
+    if (!extMatch) return null;
+    return {
+      fileId,
+      fileName,
+      extension: extMatch[1].toLowerCase() === 'mkv' ? 'mkv' : 'mp4',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readSettingText(db: D1Database, key: string): Promise<string | null> {
+  try {
+    const row = await db
+      .prepare('SELECT value FROM settings WHERE key = ? LIMIT 1')
+      .bind(key)
+      .first<{ value: string | null }>();
+    const trimmed = row?.value?.trim();
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getResolvedVpsConfig(env: Env): Promise<ResolvedVpsConfig> {
+  let dbUrl: string | null = null;
+  let dbKey: string | null = null;
+  if (env.DB) {
+    [dbUrl, dbKey] = await Promise.all([
+      readSettingText(env.DB, VPS_SETTINGS_KEYS.BACKEND_URL),
+      readSettingText(env.DB, VPS_SETTINGS_KEYS.API_KEY),
+    ]);
+  }
+  const baseUrl = (dbUrl || env.VPS_BACKEND_URL || '').trim().replace(/\/+$/, '');
+  const apiKey = (dbKey || env.VPS_API_KEY || '').trim();
+  const source: 'd1' | 'env' | 'none' = dbUrl || dbKey ? 'd1' : baseUrl || apiKey ? 'env' : 'none';
+  return { baseUrl, apiKey, source };
+}
+
+export async function saveVpsConfig(
+  db: D1Database,
+  baseUrl: string,
+  apiKey: string
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .bind(VPS_SETTINGS_KEYS.BACKEND_URL, baseUrl, nowIso),
+    db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .bind(VPS_SETTINGS_KEYS.API_KEY, apiKey, nowIso),
+  ]);
+}
+
+export async function deleteVpsConfig(db: D1Database): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM settings WHERE key = ?').bind(VPS_SETTINGS_KEYS.BACKEND_URL),
+    db.prepare('DELETE FROM settings WHERE key = ?').bind(VPS_SETTINGS_KEYS.API_KEY),
+  ]);
+}
+
+export type VpsProxyResult<T = Record<string, unknown>> =
+  | { ok: true; status: number; data: T }
+  | {
+      ok: false;
+      status: 400 | 401 | 404 | 409 | 413 | 429 | 502 | 503 | 504;
+      code: 'VPS_NOT_CONFIGURED' | 'VPS_UNREACHABLE' | 'VPS_AUTH_FAILED' | 'VPS_TIMEOUT' | 'VPS_ERROR';
+      error: string;
+    };
+
+export async function callVpsApi<T = Record<string, unknown>>(
+  config: ResolvedVpsConfig,
+  path: string,
+  init: {
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    body?: unknown;
+    timeoutMs?: number;
+  } = {}
+): Promise<VpsProxyResult<T>> {
+  if (!config.baseUrl || !config.apiKey) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'VPS_NOT_CONFIGURED',
+      error:
+        'Backend VPS belum dikonfigurasi. Atur URL Backend VPS dan API Key di Pengaturan Global CMS.',
+    };
+  }
+
+  const targetUrl = `${config.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+  const method = init.method || 'GET';
+  const timeoutMs = init.timeoutMs ?? 12_000;
+
+  try {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${config.apiKey}`,
+      Accept: 'application/json',
+    };
+    let encodedBody: string | undefined;
+    if (init.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      encodedBody = JSON.stringify(init.body);
+    }
+
+    const res = await fetch(targetUrl, {
+      method,
+      headers,
+      body: encodedBody,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    const parsed = (await res.json().catch(() => null)) as (Record<string, unknown> & {
+      error?: string;
+      detail?: string;
+    }) | null;
+
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'VPS_AUTH_FAILED',
+        error:
+          parsed?.error ||
+          parsed?.detail ||
+          'Autentikasi ke Backend VPS gagal. Periksa kembali VPS API Key.',
+      };
+    }
+
+    if (!res.ok) {
+      const msg =
+        parsed?.error ||
+        parsed?.detail ||
+        `Backend VPS mengembalikan status HTTP ${res.status}.`;
+      const mappedStatus =
+        res.status === 400 ||
+        res.status === 404 ||
+        res.status === 409 ||
+        res.status === 413 ||
+        res.status === 429
+          ? (res.status as 400 | 404 | 409 | 413 | 429)
+          : 502;
+      return {
+        ok: false,
+        status: mappedStatus,
+        code: 'VPS_ERROR',
+        error: msg,
+      };
+    }
+
+    if (!parsed) {
+      return {
+        ok: false,
+        status: 502,
+        code: 'VPS_UNREACHABLE',
+        error: 'Backend VPS tidak mengembalikan respons JSON yang valid (kemungkinan server sedang mati atau proxy salah).',
+      };
+    }
+
+    return { ok: true, status: res.status, data: parsed as T };
+  } catch (err) {
+    if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      return {
+        ok: false,
+        status: 504,
+        code: 'VPS_TIMEOUT',
+        error: 'Koneksi ke Backend VPS timeout. Pastikan service FastAPI di VPS sedang aktif.',
+      };
+    }
+    return {
+      ok: false,
+      status: 502,
+      code: 'VPS_UNREACHABLE',
+      error:
+        'Tidak dapat terhubung ke Backend VPS. Pastikan server VPS hidup dan URL backend sudah benar.',
+    };
+  }
+}

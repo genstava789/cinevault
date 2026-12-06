@@ -18,6 +18,10 @@ import type {
   ReleaseType,
   SeriesStatus,
   VideoResolution,
+  VpsBrowseResponse,
+  VpsJobRecord,
+  VpsStatusResponse,
+  VpsUploadedSubtitle,
   WatchHistoryInput,
   WatchHistoryItem,
 } from '@/types/media';
@@ -1033,4 +1037,218 @@ export async function browseGoogleDriveFiles(params?: {
     videos: Array.isArray(data.videos) ? data.videos : [],
     nextPageToken: data.nextPageToken ?? null,
   };
+}
+
+// ---------- Admin VPS Media Backend API (FastAPI via Worker Proxy) ----------
+
+export async function fetchVpsStatus(): Promise<VpsStatusResponse> {
+  try {
+    const res = await fetch(buildUrl('/api/admin/vps/status'), {
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`HTTP_${res.status}`);
+    return (await res.json()) as VpsStatusResponse;
+  } catch {
+    return {
+      configured: false,
+      reachable: false,
+      baseUrl: '',
+      hasApiKey: false,
+      apiKeyMasked: null,
+      source: 'none',
+      health: null,
+      error: 'Gagal memeriksa status VPS.',
+    };
+  }
+}
+
+export async function saveVpsSettings(input: {
+  base_url: string;
+  api_key?: string;
+}): Promise<VpsStatusResponse> {
+  const res = await fetch(buildUrl('/api/admin/vps/config'), {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<VpsStatusResponse> & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal menyimpan konfigurasi Backend VPS.');
+  }
+  return data as VpsStatusResponse;
+}
+
+export async function clearVpsSettings(): Promise<void> {
+  const res = await fetch(buildUrl('/api/admin/vps/config'), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Gagal menghapus konfigurasi VPS.');
+  }
+}
+
+export async function browseVpsFiles(params?: {
+  dir?: string;
+  q?: string;
+}): Promise<VpsBrowseResponse> {
+  const url = new URL(
+    buildUrl('/api/admin/vps/files'),
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
+  );
+  if (params?.dir) url.searchParams.set('dir', params.dir);
+  if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
+
+  const res = await fetch(url.pathname + url.search, {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<VpsBrowseResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal memuat file lokal dari Backend VPS.');
+  }
+  return {
+    ok: true,
+    dir: data.dir || '',
+    folders: Array.isArray(data.folders) ? data.folders : [],
+    videos: Array.isArray(data.videos) ? data.videos : [],
+  };
+}
+
+export async function uploadVpsSubtitleFile(file: File): Promise<VpsUploadedSubtitle> {
+  const content = await file.text();
+  const res = await fetch(buildUrl('/api/admin/vps/subtitles/upload'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({ fileName: file.name, content }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    subtitle?: VpsUploadedSubtitle;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.subtitle) {
+    throw new Error(data.error || 'Gagal mengunggah dan memvalidasi file subtitle.');
+  }
+  return data.subtitle;
+}
+
+export async function startVpsImportUrl(input: {
+  url: string;
+  fileName?: string;
+  targetDir?: 'downloads' | 'library';
+}): Promise<VpsJobRecord> {
+  const res = await fetch(buildUrl('/api/admin/vps/import/url'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    job?: VpsJobRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.job) {
+    throw new Error(data.error || 'Gagal memulai download URL di VPS (aria2c).');
+  }
+  return data.job;
+}
+
+export async function startVpsImportGdrive(input: {
+  fileId: string;
+  fileName: string;
+  extension: 'mp4' | 'mkv';
+}): Promise<VpsJobRecord> {
+  const res = await fetch(buildUrl('/api/admin/vps/import/gdrive'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    job?: VpsJobRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.job) {
+    throw new Error(data.error || 'Gagal menyalin file dari Google Drive ke VPS.');
+  }
+  return data.job;
+}
+
+export interface StartVpsEncodeInput {
+  source:
+    | { type: 'vps'; relPath: string }
+    | { type: 'gdrive'; fileId: string; fileName: string; extension: 'mp4' | 'mkv' }
+    | { type: 'url'; url: string };
+  optimizeStream: boolean;
+  convertAudioAac: boolean;
+  reencodeVideoMode: 'smart' | 'force';
+  audioBitrate: '128k' | '192k' | '256k';
+  outputContainer: 'mp4' | 'mkv';
+  outputName?: string;
+  subtitles: {
+    subtitleId: string;
+    language: string;
+    title: string;
+    isDefault: boolean;
+  }[];
+}
+
+export async function startVpsEncodeProcess(input: StartVpsEncodeInput): Promise<VpsJobRecord> {
+  const res = await fetch(buildUrl('/api/admin/vps/process/encode'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    job?: VpsJobRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.job) {
+    throw new Error(data.error || 'Gagal memulai proses encode / subtitle di VPS.');
+  }
+  return data.job;
+}
+
+export async function fetchVpsJobStatus(jobId: string): Promise<VpsJobRecord> {
+  const res = await fetch(buildUrl(`/api/admin/vps/jobs/${encodeURIComponent(jobId)}`), {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    job?: VpsJobRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.job) {
+    throw new Error(data.error || 'Gagal membaca progres job dari Backend VPS.');
+  }
+  return data.job;
+}
+
+export async function cancelVpsJob(jobId: string): Promise<VpsJobRecord | null> {
+  const res = await fetch(buildUrl(`/api/admin/vps/jobs/${encodeURIComponent(jobId)}/cancel`), {
+    method: 'POST',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; job?: VpsJobRecord };
+  return data.job ?? null;
 }

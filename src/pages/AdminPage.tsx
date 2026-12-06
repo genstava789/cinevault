@@ -29,6 +29,7 @@ import { Link } from 'react-router';
 import { AuthForm, type AuthModalMode } from '@/components/AuthModal';
 import { GoogleDriveAuthCard } from '@/components/cms/GoogleDriveAuthCard';
 import { PostFormDialog } from '@/components/cms/PostFormDialog';
+import { VpsBackendSettingsCard } from '@/components/cms/VpsBackendSettingsCard';
 import { getReleaseTypeStyle } from '@/components/MovieCard';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
@@ -49,6 +50,7 @@ import {
   fetchCapabilities,
   fetchGoogleDriveStatus,
   fetchPublicConfig,
+  fetchVpsStatus,
   logoutAccount,
   saveAppSettings,
 } from '@/lib/api';
@@ -170,6 +172,13 @@ export function AdminPage() {
   const gdriveStatusQuery = useQuery({
     queryKey: ['admin-gdrive-status'],
     queryFn: fetchGoogleDriveStatus,
+    enabled: isAdmin,
+    staleTime: 30_000,
+  });
+
+  const vpsStatusQuery = useQuery({
+    queryKey: ['admin-vps-status'],
+    queryFn: fetchVpsStatus,
     enabled: isAdmin,
     staleTime: 30_000,
   });
@@ -378,6 +387,9 @@ export function AdminPage() {
   const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled);
   const gdriveConnected = Boolean(gdriveStatusQuery.data?.connected);
   const gdriveAccountEmail = gdriveStatusQuery.data?.account?.email ?? null;
+  const vpsConfigured = Boolean(vpsStatusQuery.data?.configured);
+  const vpsReachable = Boolean(vpsStatusQuery.data?.reachable);
+  const vpsBaseUrl = vpsStatusQuery.data?.baseUrl ?? '';
   const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
   const rangeStart = totalItems === 0 ? 0 : (safePage - 1) * POSTS_PER_PAGE + 1;
   const rangeEnd = Math.min(safePage * POSTS_PER_PAGE, totalItems);
@@ -439,6 +451,11 @@ export function AdminPage() {
               {s3Enabled ? 'S3 Upload Aktif' : 'URL CDN Mode'}
             </Badge>
             {gdriveConnected ? <Badge variant="emerald">Google Drive Aktif</Badge> : null}
+            {vpsConfigured ? (
+              <Badge variant={vpsReachable ? 'sky' : 'amber'}>
+                {vpsReachable ? 'VPS Online' : 'VPS Offline'}
+              </Badge>
+            ) : null}
           </div>
           <div>
             <h1 className="text-2xl font-medium tracking-[-0.04em] text-white sm:text-3xl">
@@ -1001,6 +1018,9 @@ export function AdminPage() {
         s3Enabled={s3Enabled}
         gdriveConnected={gdriveConnected}
         gdriveAccountEmail={gdriveAccountEmail}
+        vpsConfigured={vpsConfigured}
+        vpsReachable={vpsReachable}
+        vpsBaseUrl={vpsBaseUrl}
         onSaved={() => {
           void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
           void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
@@ -1086,6 +1106,15 @@ export function AdminPage() {
               isLoading={gdriveStatusQuery.isLoading}
               onStatusChange={() => {
                 void queryClient.invalidateQueries({ queryKey: ['admin-gdrive-status'] });
+              }}
+            />
+
+            {/* Compact VPS Media Backend (FastAPI) Settings inside Settings Modal */}
+            <VpsBackendSettingsCard
+              status={vpsStatusQuery.data}
+              isLoading={vpsStatusQuery.isLoading}
+              onStatusChange={() => {
+                void queryClient.invalidateQueries({ queryKey: ['admin-vps-status'] });
               }}
             />
 

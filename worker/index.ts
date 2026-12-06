@@ -55,6 +55,17 @@ import {
   validateRegisterPayload,
   validateWatchHistoryPayload,
 } from './lib/validation';
+import {
+  callVpsApi,
+  deleteVpsConfig,
+  extractGdriveInfoFromStreamUrl,
+  extractSubtitleExt,
+  getResolvedVpsConfig,
+  maskSecretPreview,
+  MAX_SUBTITLE_BYTES,
+  normalizeVpsBaseUrl,
+  saveVpsConfig,
+} from './lib/vps';
 import type {
   BookmarkRecord,
   ContentRequestRecord,
@@ -3079,6 +3090,412 @@ async function handleGdriveVideoStream(c: Context<{ Bindings: Env }>): Promise<R
 
 app.get('/api/gdrive/stream/:fileId/:filename', handleGdriveVideoStream);
 app.on('HEAD', '/api/gdrive/stream/:fileId/:filename', handleGdriveVideoStream);
+
+// ---------- Admin VPS Backend Proxy (FastAPI: Local Browse, aria2c, Drive Copy, FFmpeg/mkvmerge) ----------
+
+app.get('/api/admin/vps/status', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const configured = Boolean(config.baseUrl && config.apiKey);
+
+  if (!configured) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      configured: false,
+      reachable: false,
+      baseUrl: config.baseUrl,
+      hasApiKey: Boolean(config.apiKey),
+      apiKeyMasked: maskSecretPreview(config.apiKey),
+      source: config.source,
+      health: null,
+      error: null,
+    });
+  }
+
+  const ping = await callVpsApi(config, '/api/vps/health', { timeoutMs: 6000 });
+  c.header('Cache-Control', 'no-store');
+  if (!ping.ok) {
+    return c.json({
+      configured: true,
+      reachable: false,
+      baseUrl: config.baseUrl,
+      hasApiKey: true,
+      apiKeyMasked: maskSecretPreview(config.apiKey),
+      source: config.source,
+      health: null,
+      error: ping.error,
+      errorCode: ping.code,
+    });
+  }
+
+  return c.json({
+    configured: true,
+    reachable: true,
+    baseUrl: config.baseUrl,
+    hasApiKey: true,
+    apiKeyMasked: maskSecretPreview(config.apiKey),
+    source: config.source,
+    health: ping.data,
+    error: null,
+  });
+});
+
+app.put('/api/admin/vps/config', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+
+  const existing = await getResolvedVpsConfig(c.env);
+  const rawUrl = typeof rawBody.base_url === 'string' ? rawBody.base_url.trim() : existing.baseUrl;
+  const rawKey = typeof rawBody.api_key === 'string' ? rawBody.api_key.trim() : '';
+  const effectiveKey = rawKey || existing.apiKey;
+
+  const normalized = normalizeVpsBaseUrl(rawUrl);
+  if (!normalized.ok) {
+    return c.json({ error: normalized.error }, 400);
+  }
+  if (isBlockedInternalHostname(normalized.hostname)) {
+    return c.json({ error: 'Host internal/lokal tidak diizinkan sebagai URL Backend VPS.' }, 403);
+  }
+  if (!effectiveKey || effectiveKey.length < 8 || effectiveKey.length > 256) {
+    return c.json({ error: 'VPS API Key wajib diisi (minimal 8 karakter).' }, 400);
+  }
+
+  // Test live connection before saving (or still allow saving with warning? Let's test and fail fast if auth fails!)
+  const probe = await callVpsApi(
+    { baseUrl: normalized.url, apiKey: effectiveKey, source: 'd1' },
+    '/api/vps/health',
+    { timeoutMs: 8000 }
+  );
+
+  if (!probe.ok && probe.code === 'VPS_AUTH_FAILED') {
+    return c.json({ error: probe.error, code: probe.code }, 401);
+  }
+
+  await saveVpsConfig(c.env.DB, normalized.url, effectiveKey);
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    ok: true,
+    configured: true,
+    reachable: probe.ok,
+    baseUrl: normalized.url,
+    hasApiKey: true,
+    apiKeyMasked: maskSecretPreview(effectiveKey),
+    source: 'd1',
+    health: probe.ok ? probe.data : null,
+    error: probe.ok ? null : probe.error,
+  });
+});
+
+app.delete('/api/admin/vps/config', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  await deleteVpsConfig(c.env.DB);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true });
+});
+
+app.get('/api/admin/vps/files', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const dir = c.req.query('dir')?.trim() || '';
+  const q = c.req.query('q')?.trim().slice(0, 100) || '';
+  const qs = new URLSearchParams();
+  if (dir) qs.set('dir', dir);
+  if (q) qs.set('q', q);
+
+  const res = await callVpsApi(config, `/api/vps/files${qs.toString() ? `?${qs.toString()}` : ''}`, {
+    timeoutMs: 12_000,
+  });
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data);
+});
+
+app.post('/api/admin/vps/subtitles/upload', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+
+  const fileName = typeof rawBody.fileName === 'string' ? rawBody.fileName.trim() : '';
+  const content = typeof rawBody.content === 'string' ? rawBody.content : '';
+  const contentBase64 = typeof rawBody.contentBase64 === 'string' ? rawBody.contentBase64 : '';
+
+  const ext = extractSubtitleExt(fileName);
+  if (!ext) {
+    return c.json(
+      { error: 'Format subtitle tidak didukung. Hanya file .srt, .vtt, dan .ass yang diizinkan.' },
+      400
+    );
+  }
+
+  if (!content && !contentBase64) {
+    return c.json({ error: 'Konten file subtitle wajib diisi.' }, 400);
+  }
+
+  const approxBytes = contentBase64
+    ? Math.floor((contentBase64.length * 3) / 4)
+    : new TextEncoder().encode(content).byteLength;
+  if (approxBytes > MAX_SUBTITLE_BYTES) {
+    return c.json({ error: 'Ukuran file subtitle maksimal 5 MB.' }, 413);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, '/api/vps/subtitles/upload', {
+    method: 'POST',
+    body: contentBase64 ? { fileName, contentBase64 } : { fileName, content },
+    timeoutMs: 15_000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data, 201);
+});
+
+app.post('/api/admin/vps/import/url', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const url = typeof rawBody.url === 'string' ? rawBody.url.trim() : '';
+  if (!isSafeHttpUrl(url)) {
+    return c.json({ error: 'URL direct download harus berupa URL http/https yang valid.' }, 400);
+  }
+  if (isBlockedInternalHostname(new URL(url).hostname)) {
+    return c.json({ error: 'Host internal/lokal tidak diizinkan untuk diunduh.' }, 403);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, '/api/vps/import/url', {
+    method: 'POST',
+    body: {
+      url,
+      fileName: typeof rawBody.fileName === 'string' ? rawBody.fileName.trim() : undefined,
+      targetDir: rawBody.targetDir === 'library' ? 'library' : 'downloads',
+    },
+    timeoutMs: 20_000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data, 202);
+});
+
+app.post('/api/admin/vps/import/gdrive', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const fileId = typeof rawBody.fileId === 'string' ? rawBody.fileId.trim() : '';
+  const fileName = typeof rawBody.fileName === 'string' ? rawBody.fileName.trim() : 'gdrive-video.mp4';
+  const extension = rawBody.extension === 'mkv' ? 'mkv' : 'mp4';
+
+  if (!isValidDriveFileId(fileId)) {
+    return c.json({ error: 'ID file Google Drive tidak valid.' }, 400);
+  }
+
+  const tokenResult = await getValidGdriveAccessToken(c.env);
+  if (!tokenResult.ok) {
+    return c.json({ ok: false, code: tokenResult.code, error: tokenResult.error }, 401);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, '/api/vps/import/gdrive', {
+    method: 'POST',
+    body: {
+      fileId,
+      fileName,
+      extension,
+      accessToken: tokenResult.accessToken,
+    },
+    timeoutMs: 15_000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data, 202);
+});
+
+app.post('/api/admin/vps/process/encode', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const rawSource =
+    rawBody.source && typeof rawBody.source === 'object'
+      ? ({ ...(rawBody.source as Record<string, unknown>) } as Record<string, unknown>)
+      : null;
+
+  if (!rawSource || !['vps', 'gdrive', 'url'].includes(String(rawSource.type || ''))) {
+    return c.json({ error: 'Sumber video tidak valid (pilih vps, gdrive, atau url).' }, 400);
+  }
+
+  // Smart cross-source detection: if user gave a same-site /api/gdrive/stream/... URL, treat as gdrive source!
+  if (rawSource.type === 'url' && typeof rawSource.url === 'string') {
+    const gdriveDetected = extractGdriveInfoFromStreamUrl(rawSource.url);
+    if (gdriveDetected) {
+      rawSource.type = 'gdrive';
+      rawSource.fileId = gdriveDetected.fileId;
+      rawSource.fileName = gdriveDetected.fileName;
+      rawSource.extension = gdriveDetected.extension;
+      delete rawSource.url;
+    } else {
+      const cleanUrl = rawSource.url.trim();
+      if (!isSafeHttpUrl(cleanUrl)) {
+        return c.json({ error: 'URL sumber video harus berupa URL http/https yang valid.' }, 400);
+      }
+      if (isBlockedInternalHostname(new URL(cleanUrl).hostname)) {
+        return c.json({ error: 'Host internal/lokal tidak diizinkan.' }, 403);
+      }
+      rawSource.url = cleanUrl;
+    }
+  }
+
+  // Inject server-side Google Drive OAuth accessToken securely when source is Google Drive
+  if (rawSource.type === 'gdrive') {
+    const fileId = typeof rawSource.fileId === 'string' ? rawSource.fileId.trim() : '';
+    if (!isValidDriveFileId(fileId)) {
+      return c.json({ error: 'ID file Google Drive tidak valid.' }, 400);
+    }
+    const tokenResult = await getValidGdriveAccessToken(c.env);
+    if (!tokenResult.ok) {
+      return c.json({ ok: false, code: tokenResult.code, error: tokenResult.error }, 401);
+    }
+    rawSource.accessToken = tokenResult.accessToken;
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, '/api/vps/process/encode', {
+    method: 'POST',
+    body: {
+      ...rawBody,
+      source: rawSource,
+    },
+    timeoutMs: 20_000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data, 202);
+});
+
+app.get('/api/admin/vps/jobs/:jobId', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const jobId = c.req.param('jobId')?.trim() || '';
+  if (!/^[a-zA-Z0-9_-]{4,80}$/.test(jobId)) {
+    return c.json({ error: 'ID job tidak valid.' }, 400);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, `/api/vps/jobs/${encodeURIComponent(jobId)}`, {
+    timeoutMs: 8000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data);
+});
+
+app.post('/api/admin/vps/jobs/:jobId/cancel', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const jobId = c.req.param('jobId')?.trim() || '';
+  if (!/^[a-zA-Z0-9_-]{4,80}$/.test(jobId)) {
+    return c.json({ error: 'ID job tidak valid.' }, 400);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, `/api/vps/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+    timeoutMs: 8000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data);
+});
 
 // ---------- Optional S3-Compatible Image Upload Endpoint ----------
 

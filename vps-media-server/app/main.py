@@ -1,0 +1,883 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hmac
+import os
+import re
+import secrets
+import shutil
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import unquote
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from .media_tools import (
+    detect_tools,
+    download_from_google_drive,
+    download_url_with_aria2c,
+    get_disk_stats,
+    probe_media_file,
+    process_video_with_tools,
+)
+from .validators import (
+    MAX_SUBTITLE_BYTES,
+    encode_rel_path_for_stream,
+    extract_video_extension,
+    normalize_subtitle_lang,
+    parse_vps_stream_rel_path,
+    resolve_safe_media_path,
+    sanitize_base_filename,
+    validate_subtitle_content,
+)
+
+MEDIA_DIR = Path(os.getenv("MEDIA_DIR", str(Path.cwd() / "media"))).resolve()
+PUBLIC_BASE_URL = (os.getenv("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+VPS_API_KEY = (os.getenv("VPS_API_KEY") or "").strip()
+MAX_CONCURRENT_JOBS = max(1, int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
+
+LIBRARY_DIR = MEDIA_DIR / "library"
+DOWNLOADS_DIR = MEDIA_DIR / "downloads"
+ENCODED_DIR = MEDIA_DIR / "encoded"
+SUBS_DIR = MEDIA_DIR / "tmp" / "subs"
+WORK_DIR = MEDIA_DIR / "tmp" / "work"
+
+STARTED_AT = time.time()
+
+
+@dataclass
+class TrackedJob:
+    id: str
+    kind: str
+    status: str = "running"
+    stage: str = "Menyiapkan..."
+    progress: int = 0
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    completed_at: str | None = None
+    error: str | None = None
+    result: dict[str, Any] | None = None
+    cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "status": self.status,
+            "stage": self.stage,
+            "progress": self.progress,
+            "createdAt": self.created_at,
+            "updatedAt": self.updated_at,
+            "completedAt": self.completed_at,
+            "error": self.error,
+            "result": self.result,
+        }
+
+
+@dataclass
+class SubtitleEntry:
+    id: str
+    file_name: str
+    format: str
+    size_bytes: int
+    abs_path: Path
+    created_at_ts: float
+
+
+jobs: dict[str, TrackedJob] = {}
+subtitle_registry: dict[str, SubtitleEntry] = {}
+cached_tools: dict[str, dict[str, Any]] | None = None
+background_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _ensure_dirs() -> None:
+    for d in (LIBRARY_DIR, DOWNLOADS_DIR, ENCODED_DIR, SUBS_DIR, WORK_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+
+
+def _get_public_base(request: Request) -> str:
+    if PUBLIC_BASE_URL:
+        return PUBLIC_BASE_URL
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+    host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or request.url.netloc
+        or "localhost:3100"
+    ).split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
+def _build_stream_url(public_base: str, abs_file: Path) -> str:
+    rel = abs_file.resolve().relative_to(MEDIA_DIR).as_posix()
+    return f"{public_base}/stream/{encode_rel_path_for_stream(rel)}"
+
+
+def _count_running_jobs() -> int:
+    return sum(1 for j in jobs.values() if j.status in {"queued", "running"})
+
+
+def _create_job(kind: str, stage: str) -> TrackedJob:
+    job_id = f"job_{hex(int(time.time() * 1000))[2:]}_{secrets.token_hex(4)}"
+    job = TrackedJob(id=job_id, kind=kind, stage=stage)
+    jobs[job_id] = job
+    if len(jobs) > 100:
+        for old_id in list(jobs.keys()):
+            if jobs[old_id].status not in {"queued", "running"}:
+                del jobs[old_id]
+                if len(jobs) <= 80:
+                    break
+    return job
+
+
+def _update_job(
+    job: TrackedJob,
+    *,
+    stage: str | None = None,
+    progress: int | None = None,
+    status: str | None = None,
+    error: str | None = None,
+    result: dict[str, Any] | None = None,
+    completed_at: str | None = None,
+) -> None:
+    if stage is not None:
+        job.stage = stage
+    if progress is not None:
+        job.progress = max(0, min(100, int(progress)))
+    if status is not None:
+        job.status = status
+    if error is not None:
+        job.error = error
+    if result is not None:
+        job.result = result
+    if completed_at is not None:
+        job.completed_at = completed_at
+    job.updated_at = datetime.now(UTC).isoformat()
+
+
+def _cleanup_old_temp_files() -> None:
+    cutoff = time.time() - 2 * 60 * 60
+    for sub_id in list(subtitle_registry.keys()):
+        entry = subtitle_registry[sub_id]
+        if entry.created_at_ts < cutoff:
+            subtitle_registry.pop(sub_id, None)
+            entry.abs_path.unlink(missing_ok=True)
+    for folder in (SUBS_DIR, WORK_DIR):
+        if not folder.exists():
+            continue
+        for item in folder.iterdir():
+            try:
+                if item.stat().st_mtime < cutoff:
+                    if item.is_dir():
+                        shutil.rmtree(item, ignore_errors=True)
+                    else:
+                        item.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+async def _periodic_cleanup() -> None:
+    while True:
+        await asyncio.sleep(30 * 60)
+        _cleanup_old_temp_files()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    global cached_tools
+    _ensure_dirs()
+    cached_tools = await detect_tools()
+    cleanup_task = asyncio.create_task(_periodic_cleanup())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        for t in list(background_tasks):
+            t.cancel()
+
+
+app = FastAPI(
+    title="CineVault VPS Media Backend",
+    version="1.0.0",
+    docs_url=None,
+    redoc_url=None,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"],
+    allow_headers=["Content-Type", "Authorization", "Range"],
+    expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
+)
+
+
+def require_vps_auth(authorization: str | None = Header(default=None)) -> None:
+    expected = (os.getenv("VPS_API_KEY") or VPS_API_KEY).strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="VPS_API_KEY belum dikonfigurasi pada server VPS.",
+        )
+    auth = (authorization or "").strip()
+    if not auth.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Unauthorized. VPS API Key tidak valid.")
+    provided = auth[7:].strip()
+    if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Unauthorized. VPS API Key tidak valid.")
+
+
+@app.exception_handler(HTTPException)
+async def _http_exc_handler(_request: Request, exc: HTTPException) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"ok": False, "error": str(exc.detail)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+# ---------- Pydantic Schemas ----------
+
+
+class ImportUrlRequest(BaseModel):
+    url: str = Field(..., min_length=8, max_length=2048)
+    fileName: str | None = Field(default=None, max_length=180)
+    targetDir: Literal["downloads", "library"] = "downloads"
+
+
+class ImportGdriveRequest(BaseModel):
+    fileId: str = Field(..., min_length=10, max_length=128)
+    fileName: str = Field(default="gdrive-video", max_length=200)
+    extension: Literal["mp4", "mkv"] = "mp4"
+    accessToken: str = Field(..., min_length=10)
+
+
+class ProcessSource(BaseModel):
+    type: Literal["vps", "gdrive", "url"]
+    relPath: str | None = None
+    url: str | None = None
+    fileId: str | None = None
+    fileName: str | None = None
+    extension: Literal["mp4", "mkv"] | None = None
+    accessToken: str | None = None
+
+
+class SubtitleTrackInput(BaseModel):
+    subtitleId: str
+    language: str = "ind"
+    title: str | None = None
+    isDefault: bool = False
+
+
+class ProcessEncodeRequest(BaseModel):
+    source: ProcessSource
+    optimizeStream: bool = True
+    convertAudioAac: bool = True
+    reencodeVideoMode: Literal["smart", "force"] = "smart"
+    audioBitrate: Literal["128k", "192k", "256k"] = "192k"
+    outputContainer: Literal["mp4", "mkv"] | None = None
+    outputName: str | None = None
+    subtitles: list[SubtitleTrackInput] = Field(default_factory=list, max_length=6)
+
+
+class ProbeRequest(BaseModel):
+    relPath: str = Field(..., min_length=1, max_length=512)
+
+
+# ---------- Public Liveness & HTTP Range Video Streaming ----------
+
+
+@app.get("/health")
+@app.head("/health")
+async def public_health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "service": "cinevault-vps-media-fastapi",
+        "uptimeSeconds": int(time.time() - STARTED_AT),
+    }
+
+
+def _file_chunk_generator(abs_path: Path, start: int, length: int, chunk_size: int = 512 * 1024):
+    with abs_path.open("rb") as fh:
+        fh.seek(start)
+        remaining = length
+        while remaining > 0:
+            data = fh.read(min(chunk_size, remaining))
+            if not data:
+                break
+            remaining -= len(data)
+            yield data
+
+
+@app.api_route("/stream/{rel_path:path}", methods=["GET", "HEAD"])
+async def stream_video(rel_path: str, request: Request) -> Response:
+    decoded_rel = "/".join(unquote(s) for s in rel_path.split("/") if s)
+    ok, abs_path, clean_rel = resolve_safe_media_path(MEDIA_DIR, decoded_rel)
+    if not ok or abs_path is None or not clean_rel or clean_rel == "tmp" or clean_rel.startswith("tmp/"):
+        raise HTTPException(status_code=403, detail="Akses file ditolak.")
+
+    ext = extract_video_extension(clean_rel)
+    if not ext:
+        raise HTTPException(status_code=403, detail="Hanya file video .mp4 dan .mkv yang dapat di-stream.")
+
+    if not abs_path.is_file():
+        raise HTTPException(status_code=404, detail="File video tidak ditemukan.")
+    file_size = abs_path.stat().st_size
+    if file_size <= 0:
+        raise HTTPException(status_code=404, detail="File video kosong.")
+
+    content_type = "video/x-matroska" if ext == "mkv" else "video/mp4"
+    safe_filename = f"{sanitize_base_filename(abs_path.name, 'video')}.{ext}"
+
+    headers = {
+        "Content-Type": content_type,
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": f'inline; filename="{safe_filename}"',
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length",
+        "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+    range_header = request.headers.get("range")
+    if range_header:
+        m = re.match(r"^bytes=(\d*)-(\d*)$", range_header.strip(), re.IGNORECASE)
+        if not m:
+            return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{file_size}"})
+        start_s, end_s = m.group(1), m.group(2)
+        if not start_s and end_s:
+            suffix_len = int(end_s)
+            start = max(0, file_size - suffix_len)
+            end = file_size - 1
+        else:
+            start = int(start_s) if start_s else 0
+            end = int(end_s) if end_s else file_size - 1
+
+        if start < 0 or start >= file_size or end < start:
+            return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{file_size}"})
+
+        end = min(end, file_size - 1)
+        chunk_len = end - start + 1
+        part_headers = {
+            **headers,
+            "Content-Range": f"bytes {start}-{end}/{file_size}",
+            "Content-Length": str(chunk_len),
+        }
+        if request.method == "HEAD":
+            return Response(status_code=206, headers=part_headers)
+        return StreamingResponse(
+            _file_chunk_generator(abs_path, start, chunk_len),
+            status_code=206,
+            headers=part_headers,
+            media_type=content_type,
+        )
+
+    full_headers = {**headers, "Content-Length": str(file_size)}
+    if request.method == "HEAD":
+        return Response(status_code=200, headers=full_headers)
+    return StreamingResponse(
+        _file_chunk_generator(abs_path, 0, file_size),
+        status_code=200,
+        headers=full_headers,
+        media_type=content_type,
+    )
+
+
+# ---------- Protected Admin VPS REST API (/api/vps/*) ----------
+
+
+@app.get("/api/vps/health", dependencies=[Depends(require_vps_auth)])
+async def vps_health(request: Request) -> dict[str, Any]:
+    global cached_tools
+    if cached_tools is None:
+        cached_tools = await detect_tools()
+    return {
+        "ok": True,
+        "service": "cinevault-vps-media-fastapi",
+        "uptimeSeconds": int(time.time() - STARTED_AT),
+        "publicBaseUrl": _get_public_base(request),
+        "activeJobs": _count_running_jobs(),
+        "maxConcurrentJobs": MAX_CONCURRENT_JOBS,
+        "disk": get_disk_stats(MEDIA_DIR),
+        "tools": cached_tools,
+    }
+
+
+@app.get("/api/vps/files", dependencies=[Depends(require_vps_auth)])
+async def vps_list_files(
+    request: Request,
+    dir: str = Query(default=""),
+    q: str = Query(default=""),
+) -> dict[str, Any]:
+    ok, abs_dir, rel_dir = resolve_safe_media_path(MEDIA_DIR, dir)
+    if not ok or abs_dir is None:
+        raise HTTPException(status_code=400, detail=rel_dir)
+    if rel_dir == "tmp" or rel_dir.startswith("tmp/"):
+        raise HTTPException(status_code=403, detail="Direktori sementara tidak dapat diakses.")
+    if not abs_dir.exists() or not abs_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Folder tidak ditemukan di VPS.")
+
+    public_base = _get_public_base(request)
+    folders: list[dict[str, Any]] = []
+    videos: list[dict[str, Any]] = []
+    search_lower = q.strip().lower()
+
+    if search_lower:
+        for root_str, dirnames, filenames in os.walk(abs_dir):
+            root_path = Path(root_str)
+            rel_root = root_path.relative_to(MEDIA_DIR).as_posix()
+            if rel_root == ".":
+                rel_root = ""
+            # Skip hidden and tmp dirs
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not d.startswith(".")
+                and not (f"{rel_root}/{d}" if rel_root else d).startswith("tmp")
+            ]
+            for fname in filenames:
+                if fname.startswith("."):
+                    continue
+                ext = extract_video_extension(fname)
+                if not ext or search_lower not in fname.lower():
+                    continue
+                fpath = root_path / fname
+                try:
+                    st = fpath.stat()
+                except OSError:
+                    continue
+                if st.st_size <= 0:
+                    continue
+                entry_rel = f"{rel_root}/{fname}" if rel_root else fname
+                videos.append(
+                    {
+                        "relPath": entry_rel,
+                        "name": fname,
+                        "extension": ext,
+                        "sizeBytes": st.st_size,
+                        "modifiedTime": datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(),
+                        "streamUrl": _build_stream_url(public_base, fpath),
+                    }
+                )
+                if len(videos) >= 100:
+                    break
+            if len(videos) >= 100:
+                break
+    else:
+        for entry in abs_dir.iterdir():
+            if entry.name.startswith("."):
+                continue
+            entry_rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            if entry_rel == "tmp" or entry_rel.startswith("tmp/"):
+                continue
+            try:
+                st = entry.stat()
+            except OSError:
+                continue
+            mtime = datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat()
+            if entry.is_dir():
+                folders.append({"relPath": entry_rel, "name": entry.name, "modifiedTime": mtime})
+            elif entry.is_file():
+                ext = extract_video_extension(entry.name)
+                if not ext or st.st_size <= 0:
+                    continue
+                videos.append(
+                    {
+                        "relPath": entry_rel,
+                        "name": entry.name,
+                        "extension": ext,
+                        "sizeBytes": st.st_size,
+                        "modifiedTime": mtime,
+                        "streamUrl": _build_stream_url(public_base, entry),
+                    }
+                )
+
+    folders.sort(key=lambda x: x["name"].lower())
+    videos.sort(key=lambda x: x["modifiedTime"], reverse=True)
+    return {"ok": True, "dir": rel_dir, "folders": folders, "videos": videos}
+
+
+@app.post("/api/vps/subtitles/upload", status_code=201, dependencies=[Depends(require_vps_auth)])
+async def vps_upload_subtitle(request: Request) -> dict[str, Any]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    file_name = ""
+    raw_bytes = b""
+
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="File subtitle wajib diunggah pada field 'file'.")
+        file_name = str(getattr(upload, "filename", "") or "").strip()
+        raw_bytes = await upload.read()
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Payload JSON subtitle tidak valid.") from exc
+        file_name = str(body.get("fileName") or "").strip()
+        if isinstance(body.get("contentBase64"), str) and body["contentBase64"]:
+            try:
+                raw_bytes = base64.b64decode(body["contentBase64"], validate=True)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Encoding base64 subtitle tidak valid.") from exc
+        elif isinstance(body.get("content"), str):
+            raw_bytes = body["content"].encode("utf-8")
+        else:
+            raise HTTPException(status_code=400, detail="Konten file subtitle wajib disertakan.")
+
+    if len(raw_bytes) > MAX_SUBTITLE_BYTES:
+        raise HTTPException(status_code=413, detail="Ukuran file subtitle maksimal 5 MB.")
+
+    ok, fmt_or_err, size_bytes = validate_subtitle_content(file_name, raw_bytes)
+    if not ok:
+        raise HTTPException(status_code=400, detail=fmt_or_err)
+
+    SUBS_DIR.mkdir(parents=True, exist_ok=True)
+    sub_id = f"sub_{hex(int(time.time() * 1000))[2:]}_{secrets.token_hex(5)}"
+    safe_base = sanitize_base_filename(file_name, "subtitle")
+    abs_path = SUBS_DIR / f"{sub_id}-{safe_base}.{fmt_or_err}"
+    abs_path.write_bytes(raw_bytes)
+
+    entry = SubtitleEntry(
+        id=sub_id,
+        file_name=file_name[:180],
+        format=fmt_or_err,
+        size_bytes=size_bytes,
+        abs_path=abs_path,
+        created_at_ts=time.time(),
+    )
+    subtitle_registry[sub_id] = entry
+
+    return {
+        "ok": True,
+        "subtitle": {
+            "id": entry.id,
+            "fileName": entry.file_name,
+            "format": entry.format,
+            "sizeBytes": entry.size_bytes,
+        },
+    }
+
+
+def _spawn_background(coro: Any) -> None:
+    task = asyncio.create_task(coro)
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+
+
+@app.post("/api/vps/import/url", status_code=202, dependencies=[Depends(require_vps_auth)])
+async def vps_import_url(payload: ImportUrlRequest, request: Request) -> dict[str, Any]:
+    if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Server sedang sibuk memproses {MAX_CONCURRENT_JOBS} job aktif. Tunggu salah satu selesai.",
+        )
+
+    public_base = _get_public_base(request)
+    target_dir = LIBRARY_DIR if payload.targetDir == "library" else DOWNLOADS_DIR
+    job = _create_job("import_url", "Menyiapkan download aria2c...")
+
+    async def _run() -> None:
+        try:
+            downloaded = await download_url_with_aria2c(
+                url=payload.url.strip(),
+                target_dir=target_dir,
+                preferred_name=(payload.fileName or "").strip() or None,
+                cancel_event=job.cancel_event,
+                on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+            )
+            rel_path = downloaded["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
+            _update_job(
+                job,
+                status="completed",
+                stage="Download selesai & tervalidasi",
+                progress=100,
+                completed_at=datetime.now(UTC).isoformat(),
+                result={
+                    "relPath": rel_path,
+                    "name": downloaded["fileName"],
+                    "extension": downloaded["extension"],
+                    "sizeBytes": downloaded["sizeBytes"],
+                    "streamUrl": _build_stream_url(public_base, downloaded["absPath"]),
+                    "probe": downloaded["probe"],
+                },
+            )
+        except Exception as exc:
+            _update_job(
+                job,
+                status="cancelled" if job.cancel_event.is_set() else "failed",
+                stage="Dibatalkan" if job.cancel_event.is_set() else "Gagal mengunduh",
+                completed_at=datetime.now(UTC).isoformat(),
+                error=str(exc) or "Gagal mengunduh video dari URL.",
+            )
+
+    _spawn_background(_run())
+    return {"ok": True, "jobId": job.id, "job": job.to_dict()}
+
+
+@app.post("/api/vps/import/gdrive", status_code=202, dependencies=[Depends(require_vps_auth)])
+async def vps_import_gdrive(payload: ImportGdriveRequest, request: Request) -> dict[str, Any]:
+    if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Server sedang sibuk memproses {MAX_CONCURRENT_JOBS} job aktif. Tunggu salah satu selesai.",
+        )
+
+    public_base = _get_public_base(request)
+    job = _create_job("import_gdrive", "Menghubungkan ke Google Drive...")
+
+    async def _run() -> None:
+        try:
+            copied = await download_from_google_drive(
+                file_id=payload.fileId.strip(),
+                file_name=payload.fileName.strip(),
+                extension=payload.extension,
+                access_token=payload.accessToken.strip(),
+                target_dir=DOWNLOADS_DIR,
+                cancel_event=job.cancel_event,
+                on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+            )
+            rel_path = copied["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
+            _update_job(
+                job,
+                status="completed",
+                stage="Berhasil disalin dari Google Drive ke VPS",
+                progress=100,
+                completed_at=datetime.now(UTC).isoformat(),
+                result={
+                    "relPath": rel_path,
+                    "name": copied["fileName"],
+                    "extension": copied["extension"],
+                    "sizeBytes": copied["sizeBytes"],
+                    "streamUrl": _build_stream_url(public_base, copied["absPath"]),
+                    "probe": copied["probe"],
+                },
+            )
+        except Exception as exc:
+            _update_job(
+                job,
+                status="cancelled" if job.cancel_event.is_set() else "failed",
+                stage="Dibatalkan" if job.cancel_event.is_set() else "Gagal menyalin dari Drive",
+                completed_at=datetime.now(UTC).isoformat(),
+                error=str(exc) or "Gagal menyalin file dari Google Drive.",
+            )
+
+    _spawn_background(_run())
+    return {"ok": True, "jobId": job.id, "job": job.to_dict()}
+
+
+@app.post("/api/vps/process/encode", status_code=202, dependencies=[Depends(require_vps_auth)])
+async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) -> dict[str, Any]:
+    if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Server sedang memproses {MAX_CONCURRENT_JOBS} job aktif. Mohon tunggu hingga selesai.",
+        )
+
+    resolved_subs: list[dict[str, Any]] = []
+    for sub_req in payload.subtitles:
+        reg = subtitle_registry.get(sub_req.subtitleId.strip())
+        if not reg or not reg.abs_path.exists():
+            raise HTTPException(
+                status_code=400,
+                detail="File subtitle yang dipilih sudah kedaluwarsa atau tidak ditemukan. Silakan upload ulang subtitle.",
+            )
+        resolved_subs.append(
+            {
+                "absPath": reg.abs_path,
+                "format": reg.format,
+                "language": normalize_subtitle_lang(sub_req.language),
+                "title": (sub_req.title or "").strip()[:80] or reg.file_name,
+                "isDefault": bool(sub_req.isDefault),
+            }
+        )
+
+    if not payload.optimizeStream and not resolved_subs:
+        raise HTTPException(
+            status_code=400,
+            detail="Pilih minimal satu aksi: aktifkan Optimisasi Streaming / AAC atau tambahkan file Subtitle.",
+        )
+
+    public_base = _get_public_base(request)
+    src = payload.source
+    src_type = src.type
+    src_rel_path = (src.relPath or "").strip()
+    src_url = (src.url or "").strip()
+
+    # Auto-detect if manual URL actually points to this VPS's own /stream/ endpoint
+    if src_type == "url" and src_url:
+        local_rel = parse_vps_stream_rel_path(src_url, public_base)
+        if local_rel:
+            src_type = "vps"
+            src_rel_path = local_rel
+
+    if src_type == "vps":
+        ok, check_path, err_or_rel = resolve_safe_media_path(MEDIA_DIR, src_rel_path)
+        if not ok or check_path is None or not err_or_rel or not check_path.is_file():
+            raise HTTPException(
+                status_code=400,
+                detail=err_or_rel if not ok else "File lokal VPS tidak ditemukan.",
+            )
+    elif src_type == "gdrive":
+        if not src.fileId or not src.accessToken:
+            raise HTTPException(
+                status_code=400,
+                detail="Parameter fileId dan accessToken Google Drive tidak lengkap.",
+            )
+    elif src_type == "url":
+        if not src_url:
+            raise HTTPException(status_code=400, detail="URL sumber video wajib diisi.")
+
+    has_ass = any(s["format"] == "ass" for s in resolved_subs)
+    container = (
+        payload.outputContainer
+        if payload.outputContainer in {"mp4", "mkv"}
+        else ("mkv" if (has_ass and not payload.optimizeStream) else ("mp4" if payload.optimizeStream else "mkv"))
+    )
+    convert_aac = bool(payload.convertAudioAac and payload.optimizeStream)
+
+    job = _create_job("process_video", "Menyiapkan pemrosesan video...")
+
+    async def _run() -> None:
+        temp_work_dir: Path | None = None
+        try:
+            derived_base = (payload.outputName or "").strip()
+            input_abs: Path
+
+            if src_type == "vps":
+                _, resolved_abs, _ = resolve_safe_media_path(MEDIA_DIR, src_rel_path)
+                assert resolved_abs is not None
+                input_abs = resolved_abs
+                derived_base = derived_base or input_abs.name
+            elif src_type == "gdrive":
+                temp_work_dir = WORK_DIR / job.id
+                copied = await download_from_google_drive(
+                    file_id=(src.fileId or "").strip(),
+                    file_name=(src.fileName or "gdrive-video").strip(),
+                    extension=src.extension or "mp4",
+                    access_token=(src.accessToken or "").strip(),
+                    target_dir=temp_work_dir,
+                    cancel_event=job.cancel_event,
+                    on_progress=lambda st, pct: _update_job(
+                        job,
+                        stage=st,
+                        progress=int(pct * 0.4) if pct is not None else None,
+                    ),
+                )
+                input_abs = copied["absPath"]
+                derived_base = derived_base or (src.fileName or copied["fileName"])
+            else:
+                temp_work_dir = WORK_DIR / job.id
+                downloaded = await download_url_with_aria2c(
+                    url=src_url,
+                    target_dir=temp_work_dir,
+                    preferred_name=derived_base or None,
+                    cancel_event=job.cancel_event,
+                    on_progress=lambda st, pct: _update_job(
+                        job,
+                        stage=st,
+                        progress=int(pct * 0.4) if pct is not None else None,
+                    ),
+                )
+                input_abs = downloaded["absPath"]
+                derived_base = derived_base or downloaded["fileName"]
+
+            offset = 40 if temp_work_dir else 0
+            scale = 0.59 if temp_work_dir else 0.99
+
+            processed = await process_video_with_tools(
+                input_abs_path=input_abs,
+                output_dir=ENCODED_DIR,
+                output_base_name=derived_base,
+                optimize_stream=payload.optimizeStream,
+                reencode_video_mode=payload.reencodeVideoMode,
+                convert_audio_aac=convert_aac,
+                audio_bitrate=payload.audioBitrate,
+                output_container=container,
+                subtitles=resolved_subs,
+                cancel_event=job.cancel_event,
+                on_progress=lambda st, pct: _update_job(
+                    job,
+                    stage=st,
+                    progress=min(99, int(offset + pct * scale)) if pct is not None else None,
+                ),
+            )
+
+            rel_path = processed["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
+            _update_job(
+                job,
+                status="completed",
+                stage="Selesai diproses & siap diputar",
+                progress=100,
+                completed_at=datetime.now(UTC).isoformat(),
+                result={
+                    "relPath": rel_path,
+                    "name": processed["fileName"],
+                    "extension": processed["extension"],
+                    "sizeBytes": processed["sizeBytes"],
+                    "streamUrl": _build_stream_url(public_base, processed["absPath"]),
+                    "probe": processed["probe"],
+                },
+            )
+        except Exception as exc:
+            _update_job(
+                job,
+                status="cancelled" if job.cancel_event.is_set() else "failed",
+                stage="Dibatalkan" if job.cancel_event.is_set() else "Pemrosesan gagal",
+                completed_at=datetime.now(UTC).isoformat(),
+                error=str(exc) or "Gagal memproses video di VPS.",
+            )
+        finally:
+            if temp_work_dir:
+                shutil.rmtree(temp_work_dir, ignore_errors=True)
+
+    _spawn_background(_run())
+    return {"ok": True, "jobId": job.id, "job": job.to_dict()}
+
+
+@app.get("/api/vps/jobs", dependencies=[Depends(require_vps_auth)])
+async def vps_list_jobs() -> dict[str, Any]:
+    recent = [j.to_dict() for j in list(jobs.values())[-20:]][::-1]
+    return {"ok": True, "jobs": recent}
+
+
+@app.get("/api/vps/jobs/{job_id}", dependencies=[Depends(require_vps_auth)])
+async def vps_get_job(job_id: str) -> dict[str, Any]:
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dibersihkan.")
+    return {"ok": True, "job": job.to_dict()}
+
+
+@app.post("/api/vps/jobs/{job_id}/cancel", dependencies=[Depends(require_vps_auth)])
+async def vps_cancel_job(job_id: str) -> dict[str, Any]:
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
+    if job.status in {"queued", "running"}:
+        job.cancel_event.set()
+        _update_job(job, status="cancelled", stage="Membatalkan proses...")
+    return {"ok": True, "job": job.to_dict()}
+
+
+@app.post("/api/vps/probe", dependencies=[Depends(require_vps_auth)])
+async def vps_probe(payload: ProbeRequest) -> dict[str, Any]:
+    ok, abs_path, err_or_rel = resolve_safe_media_path(MEDIA_DIR, payload.relPath)
+    if not ok or abs_path is None or not err_or_rel or not abs_path.is_file():
+        raise HTTPException(status_code=400, detail=err_or_rel if not ok else "File video tidak ditemukan.")
+    try:
+        probe = await probe_media_file(abs_path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "probe": probe}

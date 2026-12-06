@@ -302,3 +302,109 @@ export interface GoogleDriveBrowseResponse {
   videos: GoogleDriveVideoItem[];
   nextPageToken: string | null;
 }
+
+export interface VpsToolStatus {
+  available: boolean;
+  version: string | null;
+}
+
+export interface VpsHealthInfo {
+  ok: boolean;
+  service: string;
+  uptimeSeconds: number;
+  publicBaseUrl: string;
+  activeJobs: number;
+  maxConcurrentJobs: number;
+  disk: {
+    totalBytes: number | null;
+    freeBytes: number | null;
+  };
+  tools: {
+    ffmpeg: VpsToolStatus;
+    ffprobe: VpsToolStatus;
+    mkvmerge: VpsToolStatus;
+    aria2c: VpsToolStatus;
+  };
+}
+
+export interface VpsStatusResponse {
+  configured: boolean;
+  reachable: boolean;
+  baseUrl: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string | null;
+  source: 'd1' | 'env' | 'none';
+  health: VpsHealthInfo | null;
+  error: string | null;
+  errorCode?: string;
+}
+
+export interface VpsFolderItem {
+  relPath: string;
+  name: string;
+  modifiedTime: string;
+}
+
+export interface VpsVideoItem {
+  relPath: string;
+  name: string;
+  extension: 'mp4' | 'mkv';
+  sizeBytes: number;
+  modifiedTime: string;
+  streamUrl: string;
+}
+
+export interface VpsBrowseResponse {
+  ok: boolean;
+  dir: string;
+  folders: VpsFolderItem[];
+  videos: VpsVideoItem[];
+}
+
+export interface VpsUploadedSubtitle {
+  id: string;
+  fileName: string;
+  format: 'srt' | 'vtt' | 'ass';
+  sizeBytes: number;
+}
+
+export interface VpsMediaProbe {
+  formatName: string;
+  durationSec: number | null;
+  sizeBytes: number | null;
+  video: {
+    codec: string;
+    pixFmt: string;
+    width: number | null;
+    height: number | null;
+  };
+  audio: { index: number; codec: string; channels: number | null; language: string | null }[];
+  subtitles: {
+    index: number;
+    codec: string;
+    language: string | null;
+    title: string | null;
+  }[];
+}
+
+export interface VpsJobResult {
+  relPath: string;
+  name: string;
+  extension: 'mp4' | 'mkv';
+  sizeBytes: number;
+  streamUrl: string;
+  probe?: VpsMediaProbe;
+}
+
+export interface VpsJobRecord {
+  id: string;
+  kind: 'import_url' | 'import_gdrive' | 'process_video' | string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  stage: string;
+  progress: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  error: string | null;
+  result: VpsJobResult | null;
+}

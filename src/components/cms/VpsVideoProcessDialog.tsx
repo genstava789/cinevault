@@ -1,0 +1,971 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FolderOpen,
+  HardDrive,
+  Link2,
+  Loader2,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  Square,
+  Subtitles,
+  Trash2,
+  Upload,
+  Wand2,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { GoogleDrivePickerDialog } from '@/components/cms/GoogleDrivePickerDialog';
+import { VpsMediaPickerDialog } from '@/components/cms/VpsMediaPickerDialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import {
+  cancelVpsJob,
+  fetchVpsJobStatus,
+  type StartVpsEncodeInput,
+  startVpsEncodeProcess,
+  uploadVpsSubtitleFile,
+} from '@/lib/api';
+import { showToast } from '@/lib/uiPrompt';
+import { cn } from '@/lib/utils';
+import type { GoogleDriveVideoItem, VpsJobRecord, VpsUploadedSubtitle } from '@/types/media';
+
+interface VpsVideoProcessDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialVideoUrl?: string;
+  initialTitleHint?: string;
+  targetLabel?: string;
+  vpsBaseUrl: string;
+  vpsReachable: boolean;
+  gdriveConnected: boolean;
+  gdriveAccountEmail?: string | null;
+  onCompleteSelectUrl: (result: {
+    streamUrl: string;
+    name: string;
+    extension: 'mp4' | 'mkv';
+  }) => void;
+}
+
+type SourceKind = 'url' | 'vps' | 'gdrive';
+
+interface StagedSubtitleTrack {
+  subtitle: VpsUploadedSubtitle;
+  language: string;
+  title: string;
+  isDefault: boolean;
+}
+
+const SUBTITLE_LANGUAGE_OPTIONS = [
+  { value: 'ind', label: 'Indonesia (ind)' },
+  { value: 'eng', label: 'English (eng)' },
+  { value: 'jpn', label: 'Jepang (jpn)' },
+  { value: 'kor', label: 'Korea (kor)' },
+  { value: 'zho', label: 'Mandarin (zho)' },
+  { value: 'msa', label: 'Melayu (msa)' },
+  { value: 'und', label: 'Lainnya (und)' },
+] as const;
+
+function parseInitialSource(
+  rawUrl: string | undefined,
+  vpsBaseUrl: string
+): {
+  kind: SourceKind;
+  url: string;
+  vpsRelPath: string;
+  vpsName: string;
+  driveFile: { id: string; name: string; extension: 'mp4' | 'mkv' } | null;
+} {
+  const trimmed = (rawUrl || '').trim();
+  if (trimmed) {
+    // 1. Check if it's already a VPS stream URL
+    if (vpsBaseUrl) {
+      try {
+        const parsed = new URL(trimmed);
+        const base = new URL(vpsBaseUrl);
+        if (parsed.origin === base.origin && parsed.pathname.startsWith('/stream/')) {
+          const rel = parsed.pathname
+            .slice('/stream/'.length)
+            .split('/')
+            .map((s) => decodeURIComponent(s))
+            .join('/');
+          if (rel) {
+            return {
+              kind: 'vps',
+              url: '',
+              vpsRelPath: rel,
+              vpsName: rel.split('/').pop() || rel,
+              driveFile: null,
+            };
+          }
+        }
+      } catch {
+        // Not a valid URL
+      }
+    }
+
+    // 2. Check if it's already a Worker Google Drive stream URL
+    try {
+      const parsed = new URL(trimmed);
+      const match = parsed.pathname.match(
+        /^\/api\/gdrive\/stream\/([a-zA-Z0-9_-]{10,128})\/([^/]+)$/
+      );
+      if (match) {
+        const fileName = decodeURIComponent(match[2]);
+        const ext = /\.mkv$/i.test(fileName) ? 'mkv' : 'mp4';
+        return {
+          kind: 'gdrive',
+          url: '',
+          vpsRelPath: '',
+          vpsName: '',
+          driveFile: { id: match[1], name: fileName, extension: ext },
+        };
+      }
+    } catch {
+      // Not a valid URL
+    }
+
+    return { kind: 'url', url: trimmed, vpsRelPath: '', vpsName: '', driveFile: null };
+  }
+  return { kind: 'vps', url: '', vpsRelPath: '', vpsName: '', driveFile: null };
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(2)} ${units[i]}`;
+}
+
+export function VpsVideoProcessDialog(props: VpsVideoProcessDialogProps) {
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      {props.open ? (
+        <VpsVideoProcessDialogBody
+          key={`${props.initialVideoUrl || ''}-${props.targetLabel || ''}`}
+          {...props}
+        />
+      ) : null}
+    </Dialog>
+  );
+}
+
+function VpsVideoProcessDialogBody({
+  onOpenChange,
+  initialVideoUrl,
+  initialTitleHint,
+  targetLabel = 'URL Video',
+  vpsBaseUrl,
+  vpsReachable,
+  gdriveConnected,
+  gdriveAccountEmail,
+  onCompleteSelectUrl,
+}: VpsVideoProcessDialogProps) {
+  const initial = parseInitialSource(initialVideoUrl, vpsBaseUrl);
+
+  const [sourceKind, setSourceKind] = useState<SourceKind>(initial.kind);
+  const [manualUrl, setManualUrl] = useState(initial.url);
+  const [vpsRelPath, setVpsRelPath] = useState(initial.vpsRelPath);
+  const [vpsFileName, setVpsFileName] = useState(initial.vpsName);
+  const [driveFile, setDriveFile] = useState<{
+    id: string;
+    name: string;
+    extension: 'mp4' | 'mkv';
+  } | null>(initial.driveFile);
+
+  const [vpsPickerOpen, setVpsPickerOpen] = useState(false);
+  const [drivePickerOpen, setDrivePickerOpen] = useState(false);
+
+  // Encode & Optimization Options
+  const [optimizeStream, setOptimizeStream] = useState(true);
+  const [convertAudioAac, setConvertAudioAac] = useState(true);
+  const [reencodeVideoMode, setReencodeVideoMode] = useState<'smart' | 'force'>('smart');
+  const [audioBitrate, setAudioBitrate] = useState<'128k' | '192k' | '256k'>('192k');
+  const [outputContainer, setOutputContainer] = useState<'mp4' | 'mkv'>('mp4');
+  const [outputName, setOutputName] = useState(initialTitleHint || '');
+
+  // Softsub tracks (no burn / no video re-encode)
+  const [subtitles, setSubtitles] = useState<StagedSubtitleTrack[]>([]);
+  const [uploadingSub, setUploadingSub] = useState(false);
+  const subInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Active processing job state
+  const [activeJob, setActiveJob] = useState<VpsJobRecord | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const activeJobId = activeJob?.id ?? null;
+  const isJobActive = activeJob?.status === 'queued' || activeJob?.status === 'running';
+
+  useEffect(() => {
+    if (!activeJobId || !isJobActive) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const next = await fetchVpsJobStatus(activeJobId);
+        if (!alive) return;
+        setActiveJob(next);
+        if (next.status === 'completed' && next.result) {
+          showToast(`Proses selesai: ${next.result.name}`, 'success');
+        } else if (next.status === 'failed') {
+          setError(next.error || 'Proses video di VPS gagal.');
+        }
+      } catch (err) {
+        if (!alive) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Koneksi ke Backend VPS terputus saat memantau proses.'
+        );
+      }
+    };
+
+    const timer = window.setInterval(() => void poll(), 1200);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [activeJobId, isJobActive]);
+
+  const handleSubtitleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+
+    if (!/\.(srt|vtt|ass)$/i.test(file.name)) {
+      setError('Format subtitle ditolak. Hanya file .srt, .vtt, dan .ass yang diizinkan.');
+      return;
+    }
+    if (file.size === 0) {
+      setError('File subtitle kosong.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Ukuran file subtitle maksimal 5 MB.');
+      return;
+    }
+
+    setUploadingSub(true);
+    try {
+      const uploaded = await uploadVpsSubtitleFile(file);
+      const isFirst = subtitles.length === 0;
+      const guessedLang = /\b(en|eng|english)\b/i.test(file.name) ? 'eng' : 'ind';
+      const guessedTitle = guessedLang === 'eng' ? 'English' : 'Bahasa Indonesia';
+      setSubtitles((prev) => [
+        ...prev,
+        {
+          subtitle: uploaded,
+          language: guessedLang,
+          title: guessedTitle,
+          isDefault: isFirst,
+        },
+      ]);
+      // Preserve .ass styling automatically by suggesting MKV (mkvmerge) when .ass is uploaded
+      if (uploaded.format === 'ass' && !optimizeStream) {
+        setOutputContainer('mkv');
+      }
+      showToast(`Subtitle "${uploaded.fileName}" tervalidasi (${uploaded.format.toUpperCase()})`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengunggah file subtitle.';
+      setError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setUploadingSub(false);
+    }
+  };
+
+  const handleStartProcess = async () => {
+    setError(null);
+    if (!optimizeStream && subtitles.length === 0) {
+      setError('Aktifkan Optimisasi Streaming / Audio AAC atau tambahkan minimal 1 file subtitle.');
+      return;
+    }
+
+    let sourcePayload: StartVpsEncodeInput['source'];
+    if (sourceKind === 'vps') {
+      if (!vpsRelPath.trim()) {
+        setError('Pilih file lokal dari VPS terlebih dahulu.');
+        return;
+      }
+      sourcePayload = { type: 'vps', relPath: vpsRelPath.trim() };
+    } else if (sourceKind === 'gdrive') {
+      if (!driveFile) {
+        setError('Pilih file video dari Google Drive terlebih dahulu.');
+        return;
+      }
+      sourcePayload = {
+        type: 'gdrive',
+        fileId: driveFile.id,
+        fileName: driveFile.name,
+        extension: driveFile.extension,
+      };
+    } else {
+      if (!manualUrl.trim()) {
+        setError('Masukkan URL sumber video terlebih dahulu.');
+        return;
+      }
+      sourcePayload = { type: 'url', url: manualUrl.trim() };
+    }
+
+    setStarting(true);
+    try {
+      const job = await startVpsEncodeProcess({
+        source: sourcePayload,
+        optimizeStream,
+        convertAudioAac: optimizeStream && convertAudioAac,
+        reencodeVideoMode,
+        audioBitrate,
+        outputContainer,
+        outputName: outputName.trim() || undefined,
+        subtitles: subtitles.map((s) => ({
+          subtitleId: s.subtitle.id,
+          language: s.language,
+          title: s.title.trim() || s.language.toUpperCase(),
+          isDefault: s.isDefault,
+        })),
+      });
+      setActiveJob(job);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memulai pemrosesan video di VPS.';
+      setError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!activeJobId || cancelling) return;
+    setCancelling(true);
+    try {
+      const updated = await cancelVpsJob(activeJobId);
+      if (updated) setActiveJob(updated);
+      showToast('Proses dibatalkan', 'success');
+    } catch {
+      showToast('Gagal membatalkan proses', 'error');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handleApplyResult = () => {
+    if (!activeJob?.result) return;
+    onCompleteSelectUrl({
+      streamUrl: activeJob.result.streamUrl,
+      name: activeJob.result.name,
+      extension: activeJob.result.extension,
+    });
+    onOpenChange(false);
+  };
+
+  const hasAssSub = subtitles.some((s) => s.subtitle.format === 'ass');
+
+  return (
+    <>
+      <DialogContent className="flex max-h-[90dvh] max-w-xl flex-col gap-0 overflow-hidden p-0">
+        {/* Sticky Header */}
+        <DialogHeader className="mb-0 shrink-0 border-b border-line px-5 py-3.5 pr-12">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex size-7 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-400/35">
+              <Wand2 className="size-4" />
+            </span>
+            <DialogTitle className="text-sm font-semibold sm:text-base">
+              Encode Video &amp; Tambah Subtitle (VPS)
+            </DialogTitle>
+            <Badge variant={vpsReachable ? 'emerald' : 'amber'}>
+              {vpsReachable ? 'FFmpeg + mkvmerge Ready' : 'Cek Koneksi VPS'}
+            </Badge>
+          </div>
+          <DialogDescription className="mt-1 text-xs">
+            Target: {targetLabel} — Optimisasi streaming browser + audio AAC atau gabung softsub
+            tanpa burn/re-encode video dari VPS, Google Drive, atau URL manual.
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {error ? (
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-200">
+              {error}
+            </div>
+          ) : null}
+
+          {/* Active Job Live Progress */}
+          {activeJob ? (
+            <div className="space-y-2.5 rounded-xl border border-primary/35 bg-primary/8 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-white">
+                  {activeJob.status === 'completed' ? (
+                    <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
+                  ) : activeJob.status === 'failed' || activeJob.status === 'cancelled' ? (
+                    <AlertTriangle className="size-4 shrink-0 text-rose-400" />
+                  ) : (
+                    <Loader2 className="size-4 shrink-0 animate-spin text-indigo-300" />
+                  )}
+                  <span className="truncate">{activeJob.stage}</span>
+                </div>
+                <span className="shrink-0 font-mono text-xs text-zinc-200">
+                  {activeJob.progress}%
+                </span>
+              </div>
+
+              <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-all duration-300',
+                    activeJob.status === 'completed'
+                      ? 'bg-emerald-400'
+                      : activeJob.status === 'failed'
+                        ? 'bg-rose-400'
+                        : 'bg-primary'
+                  )}
+                  style={{ width: `${Math.max(3, activeJob.progress)}%` }}
+                />
+              </div>
+
+              {activeJob.status === 'completed' && activeJob.result ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-emerald-200">
+                      {activeJob.result.name}
+                    </p>
+                    <p className="font-mono text-[10px] text-zinc-300">
+                      {formatBytes(activeJob.result.sizeBytes)} •{' '}
+                      {activeJob.result.extension.toUpperCase()}
+                      {activeJob.result.probe?.video?.codec
+                        ? ` • ${activeJob.result.probe.video.codec.toUpperCase()}`
+                        : ''}
+                      {activeJob.result.probe?.audio?.[0]?.codec
+                        ? ` / ${activeJob.result.probe.audio[0].codec.toUpperCase()}`
+                        : ''}
+                      {activeJob.result.probe?.subtitles?.length
+                        ? ` • ${activeJob.result.probe.subtitles.length} sub`
+                        : ''}
+                    </p>
+                  </div>
+                  <Button type="button" size="sm" onClick={handleApplyResult} className="h-8 text-xs">
+                    Pakai URL Hasil di Form
+                  </Button>
+                </div>
+              ) : isJobActive ? (
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={cancelling}
+                    onClick={() => void handleCancel()}
+                    className="h-7 px-2.5 text-[11px] text-rose-300"
+                  >
+                    <Square className="size-3 fill-current" />
+                    Batalkan
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* 1. Cross-Source Video Selector */}
+          <div className="space-y-2.5 rounded-xl border border-line bg-elevated/35 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                1. Sumber Video (Cross-Source)
+              </span>
+              <div className="inline-flex items-center rounded-lg border border-line bg-card p-0.5">
+                {(
+                  [
+                    { id: 'vps', label: 'VPS', icon: Server },
+                    { id: 'gdrive', label: 'Drive', icon: HardDrive },
+                    { id: 'url', label: 'URL Manual', icon: Link2 },
+                  ] as const
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = sourceKind === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isJobActive}
+                      onClick={() => setSourceKind(opt.id)}
+                      className={cn(
+                        'inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
+                        active ? 'bg-primary-strong text-white' : 'text-zinc-400 hover:text-white'
+                      )}
+                    >
+                      <Icon className="size-3" />
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {sourceKind === 'vps' ? (
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3 py-2 text-xs">
+                  {vpsRelPath ? (
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-white">{vpsFileName || vpsRelPath}</p>
+                      <p className="truncate font-mono text-[10px] text-zinc-400">{vpsRelPath}</p>
+                    </div>
+                  ) : (
+                    <span className="text-zinc-500">Belum ada file lokal VPS dipilih...</span>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  disabled={isJobActive}
+                  onClick={() => setVpsPickerOpen(true)}
+                  className="h-9 shrink-0 text-xs"
+                >
+                  <FolderOpen className="size-3.5 text-sky-300" />
+                  Pilih VPS
+                </Button>
+              </div>
+            ) : sourceKind === 'gdrive' ? (
+              !gdriveConnected ? (
+                <p className="rounded-xl border border-dashed border-line p-3 text-center text-xs text-zinc-400">
+                  Google Drive belum terhubung. Hubungkan melalui{' '}
+                  <strong className="text-zinc-200">Pengaturan → Google Drive Quick Auth</strong>.
+                </p>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3 py-2 text-xs">
+                    {driveFile ? (
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-white">{driveFile.name}</p>
+                        <p className="font-mono text-[10px] text-emerald-300">
+                          Google Drive • {driveFile.extension.toUpperCase()}
+                        </p>
+                      </div>
+                    ) : (
+                      <span className="text-zinc-500">Belum ada file Google Drive dipilih...</span>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="glass"
+                    size="sm"
+                    disabled={isJobActive}
+                    onClick={() => setDrivePickerOpen(true)}
+                    className="h-9 shrink-0 text-xs"
+                  >
+                    <HardDrive className="size-3.5 text-emerald-300" />
+                    Pilih Drive
+                  </Button>
+                </div>
+              )
+            ) : (
+              <div className="relative">
+                <Link2 className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-500" />
+                <Input
+                  type="url"
+                  value={manualUrl}
+                  onChange={(e) => setManualUrl(e.target.value)}
+                  placeholder="https://cdn.example.com/movie.mkv atau URL video direct..."
+                  className="h-9 pl-8.5 text-xs"
+                  disabled={isJobActive}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* 2. Streaming Optimization & Audio AAC Conversion */}
+          <div className="space-y-3 rounded-xl border border-line bg-elevated/35 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="size-3.5 text-indigo-400" />
+                <div>
+                  <p className="text-xs font-semibold text-white">
+                    Optimisasi Streaming Browser &amp; Audio AAC
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    Faststart MP4 + konversi audio ke AAC agar lancar di semua browser.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={optimizeStream}
+                disabled={isJobActive}
+                onClick={() => setOptimizeStream((prev) => !prev)}
+                className={cn(
+                  'flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors',
+                  optimizeStream ? 'bg-primary' : 'bg-zinc-700'
+                )}
+              >
+                <span
+                  className={cn(
+                    'size-4 rounded-full bg-white transition-transform',
+                    optimizeStream ? 'translate-x-4' : 'translate-x-0'
+                  )}
+                />
+              </button>
+            </div>
+
+            {optimizeStream ? (
+              <div className="grid grid-cols-1 gap-2.5 border-t border-line pt-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                    Mode Video
+                  </label>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-card p-0.5">
+                    <button
+                      type="button"
+                      disabled={isJobActive}
+                      onClick={() => setReencodeVideoMode('smart')}
+                      className={cn(
+                        'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
+                        reencodeVideoMode === 'smart'
+                          ? 'bg-primary-strong text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      )}
+                    >
+                      Smart Copy
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isJobActive}
+                      onClick={() => setReencodeVideoMode('force')}
+                      className={cn(
+                        'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
+                        reencodeVideoMode === 'force'
+                          ? 'bg-primary-strong text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      )}
+                    >
+                      Re-encode H.264
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 flex items-center justify-between text-[11px] font-medium text-zinc-400">
+                    <span>Audio AAC</span>
+                    <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={convertAudioAac}
+                        disabled={isJobActive}
+                        onChange={(e) => setConvertAudioAac(e.target.checked)}
+                        className="accent-primary"
+                      />
+                      Konversi AAC
+                    </label>
+                  </label>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-card p-0.5">
+                    {(['128k', '192k', '256k'] as const).map((br) => (
+                      <button
+                        key={br}
+                        type="button"
+                        disabled={isJobActive || !convertAudioAac}
+                        onClick={() => setAudioBitrate(br)}
+                        className={cn(
+                          'cursor-pointer rounded-md py-1 font-mono text-[11px] font-medium transition-colors disabled:opacity-40',
+                          audioBitrate === br && convertAudioAac
+                            ? 'bg-primary-strong text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        )}
+                      >
+                        {br}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Output Container & Optional Output Filename */}
+            <div className="grid grid-cols-1 gap-2.5 border-t border-line pt-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                  Format Output Container
+                </label>
+                <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-card p-0.5">
+                  <button
+                    type="button"
+                    disabled={isJobActive}
+                    onClick={() => setOutputContainer('mp4')}
+                    className={cn(
+                      'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
+                      outputContainer === 'mp4'
+                        ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/35'
+                        : 'text-zinc-400 hover:text-white'
+                    )}
+                  >
+                    MP4 (Faststart)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isJobActive}
+                    onClick={() => setOutputContainer('mkv')}
+                    className={cn(
+                      'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
+                      outputContainer === 'mkv'
+                        ? 'bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-400/35'
+                        : 'text-zinc-400 hover:text-white'
+                    )}
+                  >
+                    MKV (mkvmerge)
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                  Nama File Output (Opsional)
+                </label>
+                <Input
+                  value={outputName}
+                  onChange={(e) => setOutputName(e.target.value)}
+                  placeholder="Otomatis dari nama sumber"
+                  className="h-8 text-xs"
+                  disabled={isJobActive}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Add Subtitle Softsub (No Burn / No Video Re-encode) */}
+          <div className="space-y-3 rounded-xl border border-line bg-elevated/35 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Subtitles className="size-3.5 text-emerald-400" />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-semibold text-white">
+                      Tambah Subtitle (Softsub — Tanpa Burn / Re-encode)
+                    </p>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Mendukung <code className="text-zinc-200">.srt</code>,{' '}
+                    <code className="text-zinc-200">.vtt</code>,{' '}
+                    <code className="text-zinc-200">.ass</code> (maks. 5 MB, validasi aman).
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <input
+                  ref={subInputRef}
+                  type="file"
+                  accept=".srt,.vtt,.ass"
+                  onChange={(e) => void handleSubtitleFileChange(e)}
+                  className="hidden"
+                />
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  disabled={uploadingSub || isJobActive || subtitles.length >= 6}
+                  onClick={() => subInputRef.current?.click()}
+                  className="h-8 text-xs"
+                >
+                  {uploadingSub ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="size-3.5 text-emerald-300" />
+                  )}
+                  Upload Subtitle
+                </Button>
+              </div>
+            </div>
+
+            {hasAssSub && outputContainer === 'mp4' ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                <span>
+                  File <strong>.ass</strong> terdeteksi. Format <strong>MKV (mkvmerge)</strong>{' '}
+                  disarankan agar gaya &amp; posisi subtitle ASS tetap utuh.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOutputContainer('mkv')}
+                  className="shrink-0 cursor-pointer rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-1 text-[10px] font-medium text-white hover:bg-amber-500/30"
+                >
+                  Pakai MKV
+                </button>
+              </div>
+            ) : null}
+
+            {subtitles.length > 0 ? (
+              <div className="space-y-2">
+                {subtitles.map((track, idx) => (
+                  <div
+                    key={track.subtitle.id}
+                    className="space-y-2 rounded-xl border border-line bg-card p-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Badge variant="emerald">{track.subtitle.format.toUpperCase()}</Badge>
+                        <span className="truncate text-xs font-medium text-white">
+                          {track.subtitle.fileName}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                          {formatBytes(track.subtitle.sizeBytes)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isJobActive}
+                        onClick={() =>
+                          setSubtitles((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
+                        }
+                        aria-label={`Hapus subtitle ${track.subtitle.fileName}`}
+                        className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-12 items-center gap-2">
+                      <select
+                        value={track.language}
+                        disabled={isJobActive}
+                        onChange={(e) => {
+                          const nextLang = e.target.value;
+                          setSubtitles((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, language: nextLang } : item
+                            )
+                          );
+                        }}
+                        className="col-span-5 h-8 rounded-lg border border-line bg-elevated px-2 text-xs text-zinc-100 focus:border-primary/60 focus:outline-none"
+                      >
+                        {SUBTITLE_LANGUAGE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <Input
+                        value={track.title}
+                        disabled={isJobActive}
+                        onChange={(e) => {
+                          const nextTitle = e.target.value;
+                          setSubtitles((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, title: nextTitle } : item
+                            )
+                          );
+                        }}
+                        placeholder="Label track (mis. Indonesia)"
+                        className="col-span-5 h-8 text-xs"
+                      />
+
+                      <label className="col-span-2 flex cursor-pointer items-center justify-end gap-1 text-[11px] text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={track.isDefault}
+                          disabled={isJobActive}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setSubtitles((prev) =>
+                              prev.map((item, i) => ({
+                                ...item,
+                                isDefault: i === idx ? checked : checked ? false : item.isDefault,
+                              }))
+                            );
+                          }}
+                          className="accent-primary"
+                        />
+                        Default
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 rounded-lg border border-dashed border-line px-3 py-2 text-[11px] text-zinc-500">
+                <ShieldCheck className="size-3.5 shrink-0 text-emerald-500/70" />
+                <span>
+                  Belum ada file subtitle ditambahkan (opsional jika hanya ingin optimisasi AAC /
+                  streaming).
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Sticky Footer */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-card/95 px-5 py-3.5">
+          <span className="font-mono text-[10px] text-zinc-400">
+            {optimizeStream
+              ? `Output: ${outputContainer.toUpperCase()} • ${reencodeVideoMode === 'smart' ? 'Smart Copy' : 'H.264'}${convertAudioAac ? ` + AAC ${audioBitrate}` : ''}`
+              : `Mux Softsub: ${outputContainer.toUpperCase()} (No Video Re-encode)`}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+              Tutup
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={starting || isJobActive}
+              onClick={() => void handleStartProcess()}
+            >
+              {starting || isJobActive ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="size-3.5" />
+              )}
+              {isJobActive ? 'Memproses...' : 'Mulai Proses di VPS'}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+
+      {/* Nested Pickers for Cross-Source Selection */}
+      <VpsMediaPickerDialog
+        open={vpsPickerOpen}
+        onOpenChange={setVpsPickerOpen}
+        targetLabel="Sumber Encode / Subtitle"
+        vpsReachable={vpsReachable}
+        gdriveConnected={gdriveConnected}
+        onSelectVideo={(video) => {
+          if (video.relPath) {
+            setSourceKind('vps');
+            setVpsRelPath(video.relPath);
+            setVpsFileName(video.name);
+            if (!outputName) setOutputName(video.name.replace(/\.(mp4|mkv)$/i, ''));
+          } else {
+            setSourceKind('url');
+            setManualUrl(video.streamUrl);
+          }
+        }}
+      />
+
+      {gdriveConnected ? (
+        <GoogleDrivePickerDialog
+          open={drivePickerOpen}
+          onOpenChange={setDrivePickerOpen}
+          targetLabel="Sumber Encode / Subtitle (Drive)"
+          accountEmail={gdriveAccountEmail}
+          onSelectVideo={(video: GoogleDriveVideoItem) => {
+            setSourceKind('gdrive');
+            setDriveFile({ id: video.id, name: video.name, extension: video.extension });
+            if (!outputName) setOutputName(video.name.replace(/\.(mp4|mkv)$/i, ''));
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

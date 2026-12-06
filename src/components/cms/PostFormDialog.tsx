@@ -16,18 +16,22 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   Sparkles,
   Star,
   Trash2,
   Tv,
   Upload,
   Video,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GoogleDrivePickerDialog } from '@/components/cms/GoogleDrivePickerDialog';
 import { MarkdownEditor } from '@/components/cms/MarkdownEditor';
 import { TmdbGalleryDialog } from '@/components/cms/TmdbGalleryDialog';
+import { VpsMediaPickerDialog } from '@/components/cms/VpsMediaPickerDialog';
+import { VpsVideoProcessDialog } from '@/components/cms/VpsVideoProcessDialog';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -75,19 +79,29 @@ interface PostFormDialogProps {
   s3Enabled: boolean;
   gdriveConnected?: boolean;
   gdriveAccountEmail?: string | null;
+  vpsConfigured?: boolean;
+  vpsReachable?: boolean;
+  vpsBaseUrl?: string;
   onSaved: () => void;
 }
 
-type DrivePickerTarget =
-  | { kind: 'main'; label: string }
-  | { kind: 'backup'; index: number; label: string }
-  | { kind: 'episode'; seasonNumber: number; episodeNumber: number; label: string }
+type VideoFieldTarget =
+  | { kind: 'main'; label: string; currentUrl?: string }
+  | { kind: 'backup'; index: number; label: string; currentUrl?: string }
+  | {
+      kind: 'episode';
+      seasonNumber: number;
+      episodeNumber: number;
+      label: string;
+      currentUrl?: string;
+    }
   | {
       kind: 'episode-backup';
       seasonNumber: number;
       episodeNumber: number;
       index: number;
       label: string;
+      currentUrl?: string;
     };
 
 const RELEASE_TYPE_OPTIONS: readonly ReleaseType[] = ['WEB-DL', 'BluRay', 'CAM'];
@@ -104,6 +118,9 @@ export function PostFormDialog({
   s3Enabled,
   gdriveConnected = false,
   gdriveAccountEmail = null,
+  vpsConfigured = false,
+  vpsReachable = false,
+  vpsBaseUrl = '',
   onSaved,
 }: PostFormDialogProps) {
   return (
@@ -115,6 +132,9 @@ export function PostFormDialog({
           s3Enabled={s3Enabled}
           gdriveConnected={gdriveConnected}
           gdriveAccountEmail={gdriveAccountEmail}
+          vpsConfigured={vpsConfigured}
+          vpsReachable={vpsReachable}
+          vpsBaseUrl={vpsBaseUrl}
           onClose={() => onOpenChange(false)}
           onSaved={onSaved}
         />
@@ -128,6 +148,9 @@ interface PostFormDialogBodyProps {
   s3Enabled: boolean;
   gdriveConnected: boolean;
   gdriveAccountEmail: string | null;
+  vpsConfigured: boolean;
+  vpsReachable: boolean;
+  vpsBaseUrl: string;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -137,6 +160,9 @@ function PostFormDialogBody({
   s3Enabled,
   gdriveConnected,
   gdriveAccountEmail,
+  vpsConfigured,
+  vpsReachable,
+  vpsBaseUrl,
   onClose,
   onSaved,
 }: PostFormDialogBodyProps) {
@@ -195,7 +221,9 @@ function PostFormDialogBody({
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryInitialTab, setGalleryInitialTab] = useState<'posters' | 'backdrops'>('posters');
   const [galleryTarget, setGalleryTarget] = useState<'thumbnail' | 'backdrop'>('thumbnail');
-  const [drivePickerTarget, setDrivePickerTarget] = useState<DrivePickerTarget | null>(null);
+  const [drivePickerTarget, setDrivePickerTarget] = useState<VideoFieldTarget | null>(null);
+  const [vpsPickerTarget, setVpsPickerTarget] = useState<VideoFieldTarget | null>(null);
+  const [encodeTarget, setEncodeTarget] = useState<VideoFieldTarget | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -502,40 +530,72 @@ function PostFormDialogBody({
     );
   };
 
-  const handleSelectDriveVideo = (video: GoogleDriveVideoItem) => {
-    if (!drivePickerTarget) return;
-    if (drivePickerTarget.kind === 'main') {
-      setVideoUrl(video.streamUrl);
-    } else if (drivePickerTarget.kind === 'backup') {
+  const applyUrlToVideoTarget = (target: VideoFieldTarget, url: string) => {
+    if (target.kind === 'main') {
+      setVideoUrl(url);
+    } else if (target.kind === 'backup') {
       setBackupServers((prev) => {
         const next = [...prev];
-        next[drivePickerTarget.index] = video.streamUrl;
+        next[target.index] = url;
         return next;
       });
-    } else if (drivePickerTarget.kind === 'episode') {
-      handleUpdateEpisode(drivePickerTarget.seasonNumber, drivePickerTarget.episodeNumber, {
-        video_url: video.streamUrl,
+    } else if (target.kind === 'episode') {
+      handleUpdateEpisode(target.seasonNumber, target.episodeNumber, {
+        video_url: url,
       });
-    } else if (drivePickerTarget.kind === 'episode-backup') {
+    } else if (target.kind === 'episode-backup') {
       setEpisodes((prev) =>
         prev.map((ep) => {
           if (
-            ep.season_number !== drivePickerTarget.seasonNumber ||
-            ep.episode_number !== drivePickerTarget.episodeNumber
+            ep.season_number !== target.seasonNumber ||
+            ep.episode_number !== target.episodeNumber
           ) {
             return ep;
           }
           const nextServers = parseVideoServers(ep.video_servers);
-          nextServers[drivePickerTarget.index] = video.streamUrl;
+          nextServers[target.index] = url;
           return { ...ep, video_servers: nextServers };
         })
       );
     }
+  };
+
+  const handleSelectDriveVideo = (video: GoogleDriveVideoItem) => {
+    if (!drivePickerTarget) return;
+    applyUrlToVideoTarget(drivePickerTarget, video.streamUrl);
     showToast(
       `Video "${video.name}" (${video.extension.toUpperCase()}) dipilih dari Google Drive`,
       'success'
     );
     setDrivePickerTarget(null);
+  };
+
+  const handleSelectVpsVideo = (video: {
+    streamUrl: string;
+    name: string;
+    extension: 'mp4' | 'mkv';
+  }) => {
+    if (!vpsPickerTarget) return;
+    applyUrlToVideoTarget(vpsPickerTarget, video.streamUrl);
+    showToast(
+      `Video "${video.name}" (${video.extension.toUpperCase()}) dipilih dari Server VPS`,
+      'success'
+    );
+    setVpsPickerTarget(null);
+  };
+
+  const handleApplyEncodedVideo = (result: {
+    streamUrl: string;
+    name: string;
+    extension: 'mp4' | 'mkv';
+  }) => {
+    if (!encodeTarget) return;
+    applyUrlToVideoTarget(encodeTarget, result.streamUrl);
+    showToast(
+      `Hasil encode/subtitle "${result.name}" (${result.extension.toUpperCase()}) diterapkan`,
+      'success'
+    );
+    setEncodeTarget(null);
   };
 
   const handleS3Upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -977,6 +1037,37 @@ function PostFormDialogBody({
                   Upload from Drive
                 </button>
               ) : null}
+              {vpsConfigured ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVpsPickerTarget({
+                        kind: 'main',
+                        label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
+                      })
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/20 hover:text-white"
+                  >
+                    <Server className="size-3 text-sky-300" />
+                    Upload from Server (VPS)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEncodeTarget({
+                        kind: 'main',
+                        label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
+                        currentUrl: videoUrl,
+                      })
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-400/35 bg-indigo-500/14 px-2.5 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:border-indigo-400/60 hover:bg-indigo-500/24 hover:text-white"
+                  >
+                    <Wand2 className="size-3 text-indigo-300" />
+                    Encode / Subtitle
+                  </button>
+                </>
+              ) : null}
               {backupServers.length < 4 ? (
                 <button
                   type="button"
@@ -1030,6 +1121,41 @@ function PostFormDialogBody({
                     >
                       <HardDrive className="size-3.5" />
                     </button>
+                  ) : null}
+                  {vpsConfigured ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVpsPickerTarget({
+                            kind: 'backup',
+                            index: idx,
+                            label: `Server ${idx + 2}`,
+                          })
+                        }
+                        title="Upload from Server (VPS)"
+                        aria-label={`Pilih video dari VPS untuk Server ${idx + 2}`}
+                        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/12 text-sky-300 transition-colors hover:bg-sky-500/20 hover:text-white"
+                      >
+                        <Server className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEncodeTarget({
+                            kind: 'backup',
+                            index: idx,
+                            label: `Server ${idx + 2}`,
+                            currentUrl: serverUrl,
+                          })
+                        }
+                        title="Encode Video / Tambah Subtitle (VPS)"
+                        aria-label={`Encode atau tambah subtitle untuk Server ${idx + 2}`}
+                        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <Wand2 className="size-3.5" />
+                      </button>
+                    </>
                   ) : null}
                   <button
                     type="button"
@@ -1196,6 +1322,43 @@ function PostFormDialogBody({
                             >
                               <HardDrive className="size-3.5" />
                             </button>
+                          ) : null}
+                          {vpsConfigured ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVpsPickerTarget({
+                                    kind: 'episode',
+                                    seasonNumber: ep.season_number,
+                                    episodeNumber: ep.episode_number,
+                                    label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
+                                  })
+                                }
+                                title="Upload from Server (VPS)"
+                                aria-label={`Pilih video dari VPS untuk S${ep.season_number}E${ep.episode_number}`}
+                                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/12 text-sky-300 transition-colors hover:bg-sky-500/20 hover:text-white"
+                              >
+                                <Server className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEncodeTarget({
+                                    kind: 'episode',
+                                    seasonNumber: ep.season_number,
+                                    episodeNumber: ep.episode_number,
+                                    label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
+                                    currentUrl: ep.video_url,
+                                  })
+                                }
+                                title="Encode / Tambah Subtitle (VPS)"
+                                aria-label={`Encode atau tambah subtitle untuk S${ep.season_number}E${ep.episode_number}`}
+                                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
+                              >
+                                <Wand2 className="size-3.5" />
+                              </button>
+                            </>
                           ) : null}
                         </div>
                         <button
@@ -1610,6 +1773,35 @@ function PostFormDialogBody({
           accountEmail={gdriveAccountEmail}
           onSelectVideo={handleSelectDriveVideo}
         />
+      ) : null}
+
+      {vpsConfigured ? (
+        <>
+          <VpsMediaPickerDialog
+            open={Boolean(vpsPickerTarget)}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setVpsPickerTarget(null);
+            }}
+            targetLabel={vpsPickerTarget?.label}
+            vpsReachable={vpsReachable}
+            gdriveConnected={gdriveConnected}
+            onSelectVideo={handleSelectVpsVideo}
+          />
+          <VpsVideoProcessDialog
+            open={Boolean(encodeTarget)}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setEncodeTarget(null);
+            }}
+            initialVideoUrl={encodeTarget?.currentUrl}
+            initialTitleHint={title}
+            targetLabel={encodeTarget?.label}
+            vpsBaseUrl={vpsBaseUrl}
+            vpsReachable={vpsReachable}
+            gdriveConnected={gdriveConnected}
+            gdriveAccountEmail={gdriveAccountEmail}
+            onCompleteSelectUrl={handleApplyEncodedVideo}
+          />
+        </>
       ) : null}
 
       {hasValidTmdbId ? (

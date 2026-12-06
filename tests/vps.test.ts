@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import app from '../worker/index';
+import { signJwt } from '../worker/lib/crypto';
+import {
+  extractGdriveInfoFromStreamUrl,
+  extractSubtitleExt,
+  maskSecretPreview,
+  normalizeVpsBaseUrl,
+} from '../worker/lib/vps';
+import type { Env } from '../worker/types';
+
+describe('VPS Helper Validation', () => {
+  it('normalizes VPS base URLs and masks API keys safely', () => {
+    expect(normalizeVpsBaseUrl('https://media.rich-isle.nyc.boxd.sh///')).toEqual({
+      ok: true,
+      url: 'https://media.rich-isle.nyc.boxd.sh',
+      hostname: 'media.rich-isle.nyc.boxd.sh',
+    });
+    expect(normalizeVpsBaseUrl('ftp://media.example.com').ok).toBe(false);
+    expect(maskSecretPreview('supersecretkey123456')).toBe('supe••••3456');
+  });
+
+  it('validates allowed subtitle extensions (.srt, .vtt, .ass) strictly', () => {
+    expect(extractSubtitleExt('Indonesia.srt')).toBe('srt');
+    expect(extractSubtitleExt('English.VTT')).toBe('vtt');
+    expect(extractSubtitleExt('Anime.Styled.ASS')).toBe('ass');
+    expect(extractSubtitleExt('malware.exe')).toBeNull();
+    expect(extractSubtitleExt('index.html')).toBeNull();
+    expect(extractSubtitleExt('movie.srt.js')).toBeNull();
+  });
+
+  it('extracts Google Drive file metadata from internal /api/gdrive/stream URLs', () => {
+    expect(
+      extractGdriveInfoFromStreamUrl(
+        'https://cinevault.storage03.workers.dev/api/gdrive/stream/1AbCdEfGhIjKlMnOpQrStUvWxYz/Film-2025.mkv'
+      )
+    ).toEqual({
+      fileId: '1AbCdEfGhIjKlMnOpQrStUvWxYz',
+      fileName: 'Film-2025.mkv',
+      extension: 'mkv',
+    });
+    expect(extractGdriveInfoFromStreamUrl('https://cdn.example.com/movie.mp4')).toBeNull();
+  });
+});
+
+describe('Worker VPS Admin Proxy Integration', () => {
+  const baseEnv: Env = {
+    ADMIN_USERNAME: 'admin',
+    ADMIN_PASSWORD: 'demo-admin-password',
+    JWT_SECRET: 'demo-jwt-secret-32-characters-minimum',
+  };
+
+  function createMockDb() {
+    const store = new Map<string, string>();
+    return {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async first<T>() {
+            if (sql.includes('SELECT value FROM settings')) {
+              const val = store.get(String(bound[0] ?? ''));
+              return (val !== undefined ? { value: val } : null) as T | null;
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes('INSERT INTO settings')) {
+              store.set(String(bound[0] ?? ''), String(bound[1] ?? ''));
+            } else if (sql.includes('DELETE FROM settings')) {
+              store.delete(String(bound[0] ?? ''));
+            }
+            return { success: true };
+          },
+        };
+      },
+      async batch(stmts: { run: () => Promise<unknown> }[]) {
+        return Promise.all(stmts.map((s) => s.run()));
+      },
+    } as unknown as D1Database;
+  }
+
+  it('requires admin auth on all /api/admin/vps/* routes', async () => {
+    expect((await app.request('/api/admin/vps/status', {}, baseEnv)).status).toBe(401);
+    expect((await app.request('/api/admin/vps/files', {}, baseEnv)).status).toBe(401);
+    expect(
+      (await app.request('/api/admin/vps/import/url', { method: 'POST' }, baseEnv)).status
+    ).toBe(401);
+    expect(
+      (await app.request('/api/admin/vps/process/encode', { method: 'POST' }, baseEnv)).status
+    ).toBe(401);
+  });
+
+  it('handles unconfigured VPS gracefully, blocks SSRF hosts, and validates subtitle extensions', async () => {
+    const env: Env = { ...baseEnv, DB: createMockDb() };
+    const { token } = await signJwt('admin', baseEnv.JWT_SECRET!, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+
+    const statusRes = await app.request(
+      '/api/admin/vps/status',
+      { headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    expect(statusRes.status).toBe(200);
+    expect(await statusRes.json()).toMatchObject({ configured: false, reachable: false });
+
+    // Unconfigured VPS returns clean 503 with VPS_NOT_CONFIGURED code
+    const filesRes = await app.request(
+      '/api/admin/vps/files',
+      { headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    expect(filesRes.status).toBe(503);
+    expect(await filesRes.json()).toMatchObject({ ok: false, code: 'VPS_NOT_CONFIGURED' });
+
+    // Blocks SSRF host on config
+    const ssrfConfig = await app.request(
+      '/api/admin/vps/config',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          base_url: 'http://127.0.0.1:3100',
+          api_key: 'super-secret-vps-key',
+        }),
+      },
+      env
+    );
+    expect(ssrfConfig.status).toBe(403);
+
+    // Blocks SSRF host on direct URL import
+    const ssrfImport = await app.request(
+      '/api/admin/vps/import/url',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ url: 'http://169.254.169.254/latest/meta-data' }),
+      },
+      env
+    );
+    expect(ssrfImport.status).toBe(403);
+
+    // Rejects invalid subtitle extension before even reaching VPS
+    const badSub = await app.request(
+      '/api/admin/vps/subtitles/upload',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ fileName: 'evil.html', content: '<script>alert(1)</script>' }),
+      },
+      env
+    );
+    expect(badSub.status).toBe(400);
+  });
+});
