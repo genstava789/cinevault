@@ -12,6 +12,29 @@ import {
   verifyJwt,
   verifyPassword,
 } from './lib/crypto';
+import {
+  buildDriveBrowseQuery,
+  buildSafeDriveStreamFilename,
+  deleteGdriveSettings,
+  extractAllowedVideoExtension,
+  GDRIVE_OAUTH_SCOPES,
+  GDRIVE_SETTINGS_KEYS,
+  getValidGdriveAccessToken,
+  isValidDriveFileId,
+  isValidDriveId,
+  maskClientId,
+  MAX_CREDENTIALS_JSON_BYTES,
+  normalizeCredentialsRawUrl,
+  parseGoogleOAuthCredentialsJson,
+  type RawGoogleDriveFile,
+  readGdriveSettingJson,
+  readGdriveSettingText,
+  type StoredGoogleDriveTokens,
+  type StoredGoogleOAuthConfig,
+  type ValidatedDriveFolder,
+  validateDriveVideoFile,
+  writeGdriveSettings,
+} from './lib/gdrive';
 import { checkRateLimit } from './lib/rateLimit';
 import { isS3Configured, uploadImageToS3 } from './lib/s3';
 import {
@@ -2302,6 +2325,760 @@ app.put('/api/settings', async (c) => {
     return c.json({ error: 'Gagal menyimpan pengaturan ke database D1.' }, 500);
   }
 });
+
+// ---------- Google Drive Quick Auth (credentials.json Raw URL), Video Browser & Stream Proxy ----------
+
+function renderGdriveCallbackHtml(params: {
+  ok: boolean;
+  origin: string;
+  email?: string | null;
+  name?: string | null;
+  error?: string | null;
+}): Response {
+  const payload = {
+    type: 'cv-gdrive-auth',
+    ok: params.ok,
+    email: params.email ?? null,
+    name: params.name ?? null,
+    error: params.error ?? null,
+  };
+  const safePayloadJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const safeOriginJson = JSON.stringify(params.origin).replace(/</g, '\\u003c');
+  const fallbackAdminUrl = params.ok
+    ? '/admin?gdrive=connected'
+    : `/admin?gdrive_error=${encodeURIComponent(params.error || 'Otorisasi Google Drive gagal.')}`;
+  const safeFallbackUrlJson = JSON.stringify(fallbackAdminUrl).replace(/</g, '\\u003c');
+  const titleText = params.ok ? 'Google Drive Terhubung' : 'Otorisasi Google Drive Gagal';
+  const bodyText = params.ok
+    ? `Berhasil terhubung${params.email ? ` sebagai ${escapeTelegramHtml(params.email)}` : ''}. Jendela ini akan tertutup otomatis...`
+    : escapeTelegramHtml(params.error || 'Otorisasi dibatalkan atau gagal.');
+
+  const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>${titleText}</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #09090d; color: #ededf2; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+    .card { max-width: 420px; width: 100%; background: #111118; border: 1px solid #1f1f2a; border-radius: 16px; padding: 24px; text-align: center; }
+    h1 { margin: 0 0 8px; font-size: 18px; }
+    p { margin: 0; font-size: 13px; color: #a3a3b3; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${titleText}</h1>
+    <p>${bodyText}</p>
+  </div>
+  <script>
+    (function () {
+      var payload = ${safePayloadJson};
+      var origin = ${safeOriginJson};
+      var fallbackUrl = ${safeFallbackUrlJson};
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(payload, origin);
+          window.close();
+          return;
+        }
+      } catch (e) {}
+      window.location.replace(fallbackUrl);
+    })();
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: params.ok ? 200 : 400,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+    },
+  });
+}
+
+app.get('/api/admin/gdrive/status', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const reqOrigin = new URL(c.req.url).origin;
+  const redirectUri = `${reqOrigin}/api/admin/gdrive/callback`;
+
+  if (!c.env.DB) {
+    return c.json({
+      configured: false,
+      connected: false,
+      credentialsUrl: '',
+      projectId: null,
+      clientIdMasked: null,
+      redirectUri,
+      account: null,
+      connectedAt: null,
+      expiresAt: null,
+    });
+  }
+
+  const [credentialsUrl, config, tokens] = await Promise.all([
+    readGdriveSettingText(c.env.DB, GDRIVE_SETTINGS_KEYS.CREDENTIALS_URL),
+    readGdriveSettingJson<StoredGoogleOAuthConfig>(c.env.DB, GDRIVE_SETTINGS_KEYS.OAUTH_CONFIG),
+    readGdriveSettingJson<StoredGoogleDriveTokens>(c.env.DB, GDRIVE_SETTINGS_KEYS.TOKENS),
+  ]);
+
+  const connected = Boolean(
+    config &&
+      tokens?.access_token &&
+      (tokens.expires_at > Date.now() + 15_000 || Boolean(tokens.refresh_token))
+  );
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    configured: Boolean(config),
+    connected,
+    credentialsUrl: credentialsUrl || '',
+    projectId: config?.project_id ?? null,
+    clientIdMasked: config ? maskClientId(config.client_id) : null,
+    redirectUri,
+    account: connected
+      ? {
+          email: tokens?.account_email ?? null,
+          name: tokens?.account_name ?? null,
+          picture: tokens?.account_picture ?? null,
+        }
+      : null,
+    connectedAt: connected ? (tokens?.connected_at ?? null) : null,
+    expiresAt: connected ? (tokens?.expires_at ?? null) : null,
+  });
+});
+
+app.post('/api/admin/gdrive/auth-start', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const jwtSecret = getJwtSecret(c.env);
+  if (!jwtSecret) {
+    return c.json({ error: 'JWT_SECRET belum dikonfigurasi pada server.' }, 500);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const rawCredentialsUrl =
+    typeof rawBody.credentials_url === 'string' ? rawBody.credentials_url.trim() : '';
+  const rawCredentialsJson = rawBody.credentials_json;
+
+  let activeConfig: StoredGoogleOAuthConfig | null = null;
+  let savedCredentialsUrl: string | null = null;
+
+  if (rawCredentialsUrl) {
+    const normalized = normalizeCredentialsRawUrl(rawCredentialsUrl);
+    if (!normalized.ok) {
+      return c.json({ error: normalized.error }, 400);
+    }
+
+    const parsedHost = new URL(normalized.url).hostname;
+    if (isBlockedInternalHostname(parsedHost)) {
+      return c.json({ error: 'Host URL credentials.json tidak diizinkan.' }, 403);
+    }
+
+    try {
+      const remoteRes = await fetch(normalized.url, {
+        headers: { Accept: 'application/json, text/plain, */*' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!remoteRes.ok) {
+        return c.json(
+          {
+            error: `Gagal mengambil credentials.json dari URL (HTTP ${remoteRes.status}). Pastikan Gist/GitHub raw URL dapat diakses.`,
+          },
+          400
+        );
+      }
+
+      const contentLength = Number.parseInt(remoteRes.headers.get('Content-Length') || '0', 10);
+      if (Number.isFinite(contentLength) && contentLength > MAX_CREDENTIALS_JSON_BYTES) {
+        return c.json({ error: 'Ukuran file credentials.json melebihi batas aman (64 KB).' }, 400);
+      }
+
+      const rawText = await remoteRes.text();
+      const parsed = parseGoogleOAuthCredentialsJson(rawText);
+      if (!parsed.ok) {
+        return c.json({ error: parsed.error }, 400);
+      }
+
+      activeConfig = parsed.config;
+      savedCredentialsUrl = normalized.url;
+
+      await writeGdriveSettings(c.env.DB, [
+        { key: GDRIVE_SETTINGS_KEYS.CREDENTIALS_URL, value: normalized.url },
+        { key: GDRIVE_SETTINGS_KEYS.OAUTH_CONFIG, value: JSON.stringify(parsed.config) },
+      ]);
+    } catch (err) {
+      console.error('Failed to fetch Google Drive credentials.json:', err);
+      return c.json(
+        { error: 'Gagal mengunduh file credentials.json dari raw URL tersebut.' },
+        502
+      );
+    }
+  } else if (rawCredentialsJson !== undefined && rawCredentialsJson !== null && rawCredentialsJson !== '') {
+    const parsed = parseGoogleOAuthCredentialsJson(rawCredentialsJson);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error }, 400);
+    }
+    activeConfig = parsed.config;
+    savedCredentialsUrl = '';
+    await writeGdriveSettings(c.env.DB, [
+      { key: GDRIVE_SETTINGS_KEYS.CREDENTIALS_URL, value: '' },
+      { key: GDRIVE_SETTINGS_KEYS.OAUTH_CONFIG, value: JSON.stringify(parsed.config) },
+    ]);
+  } else {
+    activeConfig = await readGdriveSettingJson<StoredGoogleOAuthConfig>(
+      c.env.DB,
+      GDRIVE_SETTINGS_KEYS.OAUTH_CONFIG
+    );
+    savedCredentialsUrl = await readGdriveSettingText(
+      c.env.DB,
+      GDRIVE_SETTINGS_KEYS.CREDENTIALS_URL
+    );
+  }
+
+  if (!activeConfig) {
+    return c.json(
+      {
+        error:
+          'Masukkan Raw URL file credentials.json (Gist / GitHub Raw) atau unggah file credentials.json terlebih dahulu.',
+      },
+      400
+    );
+  }
+
+  const reqOrigin = new URL(c.req.url).origin;
+  const callbackUri = `${reqOrigin}/api/admin/gdrive/callback`;
+
+  const { token: stateToken } = await signJwt('gdrive-oauth', jwtSecret, 600, {
+    role: 'admin',
+    username: auth.session.username || 'admin',
+    email: callbackUri,
+  });
+
+  const oauthUrl = new URL(activeConfig.auth_uri);
+  oauthUrl.searchParams.set('client_id', activeConfig.client_id);
+  oauthUrl.searchParams.set('redirect_uri', callbackUri);
+  oauthUrl.searchParams.set('response_type', 'code');
+  oauthUrl.searchParams.set('scope', GDRIVE_OAUTH_SCOPES);
+  oauthUrl.searchParams.set('access_type', 'offline');
+  oauthUrl.searchParams.set('prompt', 'consent');
+  oauthUrl.searchParams.set('include_granted_scopes', 'true');
+  oauthUrl.searchParams.set('state', stateToken);
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    ok: true,
+    authUrl: oauthUrl.toString(),
+    redirectUri: callbackUri,
+    projectId: activeConfig.project_id,
+    clientIdMasked: maskClientId(activeConfig.client_id),
+    credentialsUrl: savedCredentialsUrl || '',
+  });
+});
+
+app.get('/api/admin/gdrive/callback', async (c) => {
+  const reqOrigin = new URL(c.req.url).origin;
+  const oauthError = c.req.query('error')?.trim();
+  if (oauthError) {
+    return renderGdriveCallbackHtml({
+      ok: false,
+      origin: reqOrigin,
+      error: `Otorisasi Google dibatalkan (${oauthError}).`,
+    });
+  }
+
+  const code = c.req.query('code')?.trim() || '';
+  const state = c.req.query('state')?.trim() || '';
+  if (!code || !state) {
+    return renderGdriveCallbackHtml({
+      ok: false,
+      origin: reqOrigin,
+      error: 'Parameter code atau state OAuth tidak lengkap.',
+    });
+  }
+
+  const jwtSecret = getJwtSecret(c.env);
+  if (!jwtSecret || !c.env.DB) {
+    return renderGdriveCallbackHtml({
+      ok: false,
+      origin: reqOrigin,
+      error: 'Konfigurasi server atau D1 belum siap.',
+    });
+  }
+
+  const verifiedState = await verifyJwt(state, jwtSecret);
+  if (!verifiedState || verifiedState.sub !== 'gdrive-oauth' || verifiedState.role !== 'admin') {
+    return renderGdriveCallbackHtml({
+      ok: false,
+      origin: reqOrigin,
+      error: 'Sesi state OAuth tidak valid atau sudah kedaluwarsa. Silakan ulangi Quick Auth.',
+    });
+  }
+
+  const config = await readGdriveSettingJson<StoredGoogleOAuthConfig>(
+    c.env.DB,
+    GDRIVE_SETTINGS_KEYS.OAUTH_CONFIG
+  );
+  if (!config) {
+    return renderGdriveCallbackHtml({
+      ok: false,
+      origin: reqOrigin,
+      error: 'Konfigurasi credentials.json tidak ditemukan di D1.',
+    });
+  }
+
+  const redirectUri = verifiedState.email || `${reqOrigin}/api/admin/gdrive/callback`;
+
+  try {
+    const tokenBody = new URLSearchParams({
+      code,
+      client_id: config.client_id,
+      client_secret: config.client_secret,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+    });
+
+    const tokenRes = await fetch(config.token_uri, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: tokenBody.toString(),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    const tokenJson = (await tokenRes.json().catch(() => null)) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+      error?: string;
+      error_description?: string;
+    } | null;
+
+    if (!tokenRes.ok || !tokenJson?.access_token) {
+      return renderGdriveCallbackHtml({
+        ok: false,
+        origin: reqOrigin,
+        error:
+          tokenJson?.error_description ||
+          tokenJson?.error ||
+          'Gagal menukar kode OAuth dengan token akses Google Drive.',
+      });
+    }
+
+    let accountEmail: string | null = null;
+    let accountName: string | null = null;
+    let accountPicture: string | null = null;
+
+    try {
+      const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (profileRes.ok) {
+        const profile = (await profileRes.json()) as {
+          email?: string;
+          name?: string;
+          picture?: string;
+        };
+        accountEmail = profile.email?.trim() || null;
+        accountName = profile.name?.trim() || null;
+        accountPicture =
+          profile.picture?.trim() && profile.picture.startsWith('https://')
+            ? profile.picture.trim()
+            : null;
+      }
+    } catch {
+      // Optional profile fetch; try Drive about fallback below
+    }
+
+    if (!accountEmail) {
+      try {
+        const aboutRes = await fetch(
+          'https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress,photoLink)',
+          {
+            headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+            signal: AbortSignal.timeout(6000),
+          }
+        );
+        if (aboutRes.ok) {
+          const about = (await aboutRes.json()) as {
+            user?: { displayName?: string; emailAddress?: string; photoLink?: string };
+          };
+          accountEmail = about.user?.emailAddress?.trim() || null;
+          accountName = accountName || about.user?.displayName?.trim() || null;
+          accountPicture =
+            accountPicture ||
+            (about.user?.photoLink?.startsWith('https://') ? about.user.photoLink : null);
+        }
+      } catch {
+        // Ignore non-fatal profile lookup errors
+      }
+    }
+
+    const previousTokens = await readGdriveSettingJson<StoredGoogleDriveTokens>(
+      c.env.DB,
+      GDRIVE_SETTINGS_KEYS.TOKENS
+    );
+
+    const nowIso = new Date().toISOString();
+    const storedTokens: StoredGoogleDriveTokens = {
+      access_token: tokenJson.access_token,
+      refresh_token: tokenJson.refresh_token || previousTokens?.refresh_token || null,
+      expires_at: Date.now() + Math.max(60, Number(tokenJson.expires_in ?? 3500)) * 1000,
+      scope: tokenJson.scope || GDRIVE_OAUTH_SCOPES,
+      account_email: accountEmail,
+      account_name: accountName,
+      account_picture: accountPicture,
+      connected_at: nowIso,
+    };
+
+    await writeGdriveSettings(
+      c.env.DB,
+      [{ key: GDRIVE_SETTINGS_KEYS.TOKENS, value: JSON.stringify(storedTokens) }],
+      nowIso
+    );
+
+    return renderGdriveCallbackHtml({
+      ok: true,
+      origin: reqOrigin,
+      email: accountEmail,
+      name: accountName,
+    });
+  } catch (err) {
+    console.error('GET /api/admin/gdrive/callback error:', err);
+    return renderGdriveCallbackHtml({
+      ok: false,
+      origin: reqOrigin,
+      error: 'Terjadi kesalahan saat menyelesaikan login Google Drive.',
+    });
+  }
+});
+
+app.post('/api/admin/gdrive/logout', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const clearConfig = rawBody.clear_config === true;
+
+  const existingTokens = await readGdriveSettingJson<StoredGoogleDriveTokens>(
+    c.env.DB,
+    GDRIVE_SETTINGS_KEYS.TOKENS
+  );
+
+  // Best-effort token revocation on Google OAuth
+  const tokenToRevoke = existingTokens?.refresh_token || existingTokens?.access_token;
+  if (tokenToRevoke) {
+    await fetch(
+      `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(tokenToRevoke)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: AbortSignal.timeout(5000),
+      }
+    ).catch(() => undefined);
+  }
+
+  const keysToDelete: string[] = [GDRIVE_SETTINGS_KEYS.TOKENS];
+  if (clearConfig) {
+    keysToDelete.push(GDRIVE_SETTINGS_KEYS.OAUTH_CONFIG, GDRIVE_SETTINGS_KEYS.CREDENTIALS_URL);
+  }
+  await deleteGdriveSettings(c.env.DB, keysToDelete);
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true, clearedConfig: clearConfig });
+});
+
+app.get('/api/admin/gdrive/files', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawFolderId = (c.req.query('folderId') || 'root').trim() || 'root';
+  if (!isValidDriveId(rawFolderId)) {
+    return c.json({ error: 'Parameter folderId tidak valid.' }, 400);
+  }
+
+  const source = c.req.query('source') === 'shared' ? 'shared' : 'my-drive';
+  const search = c.req.query('q')?.trim().slice(0, 100) || '';
+  const pageToken = c.req.query('pageToken')?.trim() || '';
+
+  const tokenResult = await getValidGdriveAccessToken(c.env);
+  if (!tokenResult.ok) {
+    return c.json({ error: tokenResult.error, code: tokenResult.code }, 401);
+  }
+
+  const driveUrl = new URL('https://www.googleapis.com/drive/v3/files');
+  driveUrl.searchParams.set('q', buildDriveBrowseQuery({ folderId: rawFolderId, search, source }));
+  driveUrl.searchParams.set(
+    'fields',
+    'nextPageToken,files(id,name,mimeType,size,modifiedTime,trashed,thumbnailLink,videoMediaMetadata(width,height,durationMillis))'
+  );
+  driveUrl.searchParams.set('orderBy', 'folder,name_natural');
+  driveUrl.searchParams.set('pageSize', '50');
+  driveUrl.searchParams.set('supportsAllDrives', 'true');
+  driveUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+  if (pageToken) {
+    driveUrl.searchParams.set('pageToken', pageToken);
+  }
+
+  try {
+    const driveRes = await fetch(driveUrl.toString(), {
+      headers: {
+        Authorization: `Bearer ${tokenResult.accessToken}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (driveRes.status === 401) {
+      return c.json(
+        {
+          error: 'Sesi Google Drive tidak valid atau telah dicabut. Silakan login ulang.',
+          code: 'REFRESH_FAILED',
+        },
+        401
+      );
+    }
+
+    if (!driveRes.ok) {
+      const errBody = (await driveRes.json().catch(() => null)) as {
+        error?: { message?: string };
+      } | null;
+      return c.json(
+        {
+          error:
+            errBody?.error?.message ||
+            `Google Drive API mengembalikan status ${driveRes.status}.`,
+        },
+        502
+      );
+    }
+
+    const driveJson = (await driveRes.json()) as {
+      files?: RawGoogleDriveFile[];
+      nextPageToken?: string;
+    };
+
+    const reqOrigin = new URL(c.req.url).origin;
+    const folders: ValidatedDriveFolder[] = [];
+    const videos: (ReturnType<typeof validateDriveVideoFile> & { streamUrl: string })[] = [];
+
+    for (const file of driveJson.files ?? []) {
+      if (file.trashed) continue;
+      if (file.mimeType === 'application/vnd.google-apps.folder') {
+        const folderId = typeof file.id === 'string' ? file.id.trim() : '';
+        const folderName = typeof file.name === 'string' ? file.name.trim() : '';
+        if (isValidDriveFileId(folderId) && folderName) {
+          folders.push({
+            id: folderId,
+            name: folderName.slice(0, 200),
+            modifiedTime: typeof file.modifiedTime === 'string' ? file.modifiedTime : null,
+          });
+        }
+        continue;
+      }
+
+      const validated = validateDriveVideoFile(file);
+      if (!validated) continue;
+
+      const safeFilename = buildSafeDriveStreamFilename(validated.name, validated.extension);
+      videos.push({
+        ...validated,
+        streamUrl: `${reqOrigin}/api/gdrive/stream/${validated.id}/${encodeURIComponent(safeFilename)}`,
+      });
+    }
+
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ok: true,
+      folderId: rawFolderId,
+      source,
+      folders,
+      videos,
+      nextPageToken: driveJson.nextPageToken ?? null,
+    });
+  } catch (err) {
+    console.error('GET /api/admin/gdrive/files error:', err);
+    return c.json({ error: 'Gagal memuat daftar file dari Google Drive API.' }, 502);
+  }
+});
+
+async function handleGdriveVideoStream(c: Context<{ Bindings: Env }>): Promise<Response> {
+  const fileId = c.req.param('fileId')?.trim() || '';
+  const rawFilename = c.req.param('filename')?.trim() || '';
+
+  if (!isValidDriveFileId(fileId)) {
+    return c.json({ error: 'ID file Google Drive tidak valid.' }, 400);
+  }
+
+  let decodedFilename = rawFilename;
+  try {
+    decodedFilename = decodeURIComponent(rawFilename);
+  } catch {
+    // Use raw value for extension validation
+  }
+
+  const extFromUrl = extractAllowedVideoExtension(decodedFilename);
+  if (!extFromUrl) {
+    return c.json({ error: 'Hanya format video .mp4 dan .mkv yang diizinkan.' }, 400);
+  }
+
+  const tokenResult = await getValidGdriveAccessToken(c.env);
+  if (!tokenResult.ok) {
+    return c.json({ error: 'Sumber Google Drive sedang tidak terhubung.' }, 503);
+  }
+
+  // Verify Drive file metadata is genuinely an allowed MP4/MKV video (cached at edge for 10m)
+  const cacheStorage =
+    typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }).default : undefined;
+  const metaCacheKey = new Request(`https://gdrive-meta.internal/v1/${fileId}`, { method: 'GET' });
+  let validatedMeta: ReturnType<typeof validateDriveVideoFile> = null;
+
+  if (cacheStorage) {
+    const cachedMetaRes = await cacheStorage.match(metaCacheKey).catch(() => undefined);
+    if (cachedMetaRes) {
+      validatedMeta = (await cachedMetaRes.json().catch(() => null)) as ReturnType<
+        typeof validateDriveVideoFile
+      >;
+    }
+  }
+
+  if (!validatedMeta) {
+    try {
+      const metaRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,trashed&supportsAllDrives=true`,
+        {
+          headers: {
+            Authorization: `Bearer ${tokenResult.accessToken}`,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+
+      if (metaRes.status === 404) {
+        return c.json({ error: 'File video tidak ditemukan di Google Drive.' }, 404);
+      }
+      if (!metaRes.ok) {
+        return c.json({ error: `Gagal memeriksa metadata video (HTTP ${metaRes.status}).` }, 502);
+      }
+
+      const rawMeta = (await metaRes.json()) as RawGoogleDriveFile;
+      validatedMeta = validateDriveVideoFile(rawMeta);
+      if (!validatedMeta) {
+        return c.json(
+          { error: 'File ini ditolak karena bukan format video .mp4 atau .mkv yang valid.' },
+          403
+        );
+      }
+
+      if (cacheStorage) {
+        const metaCacheRes = new Response(JSON.stringify(validatedMeta), {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'public, max-age=600',
+          },
+        });
+        const putPromise = cacheStorage.put(metaCacheKey, metaCacheRes).catch(() => undefined);
+        try {
+          c.executionCtx.waitUntil(putPromise);
+        } catch {
+          // Ignore in unit tests without ExecutionContext
+        }
+      }
+    } catch (err) {
+      console.error('GDrive stream metadata verification error:', err);
+      return c.json({ error: 'Gagal memverifikasi file Google Drive.' }, 502);
+    }
+  }
+
+  const upstreamHeaders: Record<string, string> = {
+    Authorization: `Bearer ${tokenResult.accessToken}`,
+  };
+  const rangeHeader = c.req.header('Range');
+  if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
+    upstreamHeaders.Range = rangeHeader.trim();
+  }
+
+  try {
+    const upstream = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&acknowledgeAbuse=true&supportsAllDrives=true`,
+      {
+        method: c.req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: upstreamHeaders,
+        redirect: 'follow',
+      }
+    );
+
+    if (!upstream.ok && upstream.status !== 206) {
+      return c.json({ error: `Upstream Google Drive status ${upstream.status}.` }, 502);
+    }
+
+    const safeFileName = buildSafeDriveStreamFilename(validatedMeta.name, validatedMeta.extension);
+    const headers = new Headers();
+    headers.set('Content-Type', validatedMeta.mimeType);
+    headers.set('Accept-Ranges', 'bytes');
+    headers.set('Content-Disposition', `inline; filename="${safeFileName}"`);
+    headers.set('Access-Control-Allow-Origin', '*');
+    headers.set('Access-Control-Allow-Headers', 'Range, Content-Type');
+    headers.set(
+      'Access-Control-Expose-Headers',
+      'Content-Range, Accept-Ranges, Content-Length'
+    );
+    headers.set('Cache-Control', 'private, max-age=300');
+    headers.set('X-Content-Type-Options', 'nosniff');
+
+    const contentRange = upstream.headers.get('Content-Range');
+    if (contentRange) headers.set('Content-Range', contentRange);
+    const contentLength = upstream.headers.get('Content-Length');
+    if (contentLength) {
+      headers.set('Content-Length', contentLength);
+    } else if (!rangeHeader && validatedMeta.sizeBytes) {
+      headers.set('Content-Length', String(validatedMeta.sizeBytes));
+    }
+
+    return new Response(c.req.method === 'HEAD' ? null : upstream.body, {
+      status: upstream.status === 206 ? 206 : 200,
+      headers,
+    });
+  } catch (err) {
+    console.error('GET /api/gdrive/stream error:', err);
+    return c.json({ error: 'Gagal mengalirkan video dari Google Drive.' }, 502);
+  }
+}
+
+app.get('/api/gdrive/stream/:fileId/:filename', handleGdriveVideoStream);
+app.on('HEAD', '/api/gdrive/stream/:fileId/:filename', handleGdriveVideoStream);
 
 // ---------- Optional S3-Compatible Image Upload Endpoint ----------
 

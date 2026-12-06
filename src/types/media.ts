@@ -255,3 +255,50 @@ export interface ExistingCmsPostSummary {
   release_year: string | null;
   vote_average: number | null;
 }
+
+export interface GoogleDriveAccountProfile {
+  email: string | null;
+  name: string | null;
+  picture: string | null;
+}
+
+export interface GoogleDriveStatus {
+  configured: boolean;
+  connected: boolean;
+  credentialsUrl: string;
+  projectId: string | null;
+  clientIdMasked: string | null;
+  redirectUri: string;
+  account: GoogleDriveAccountProfile | null;
+  connectedAt: string | null;
+  expiresAt: number | null;
+}
+
+export interface GoogleDriveFolderItem {
+  id: string;
+  name: string;
+  modifiedTime: string | null;
+}
+
+export interface GoogleDriveVideoItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  extension: 'mp4' | 'mkv';
+  sizeBytes: number | null;
+  width: number | null;
+  height: number | null;
+  durationMillis: number | null;
+  thumbnailLink: string | null;
+  modifiedTime: string | null;
+  streamUrl: string;
+}
+
+export interface GoogleDriveBrowseResponse {
+  ok: boolean;
+  folderId: string;
+  source: 'my-drive' | 'shared';
+  folders: GoogleDriveFolderItem[];
+  videos: GoogleDriveVideoItem[];
+  nextPageToken: string | null;
+}

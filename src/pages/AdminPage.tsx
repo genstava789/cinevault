@@ -27,6 +27,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { AuthForm, type AuthModalMode } from '@/components/AuthModal';
+import { GoogleDriveAuthCard } from '@/components/cms/GoogleDriveAuthCard';
 import { PostFormDialog } from '@/components/cms/PostFormDialog';
 import { getReleaseTypeStyle } from '@/components/MovieCard';
 import { PosterImage } from '@/components/PosterImage';
@@ -46,6 +47,7 @@ import {
   fetchAdminPosts,
   fetchAuthSession,
   fetchCapabilities,
+  fetchGoogleDriveStatus,
   fetchPublicConfig,
   logoutAccount,
   saveAppSettings,
@@ -163,6 +165,13 @@ export function AdminPage() {
       }),
     enabled: isAdmin,
     placeholderData: keepPreviousData,
+  });
+
+  const gdriveStatusQuery = useQuery({
+    queryKey: ['admin-gdrive-status'],
+    queryFn: fetchGoogleDriveStatus,
+    enabled: isAdmin,
+    staleTime: 30_000,
   });
 
   const posts = postsQuery.data?.items ?? [];
@@ -318,6 +327,8 @@ export function AdminPage() {
   }
 
   const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled);
+  const gdriveConnected = Boolean(gdriveStatusQuery.data?.connected);
+  const gdriveAccountEmail = gdriveStatusQuery.data?.account?.email ?? null;
   const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
   const rangeStart = totalItems === 0 ? 0 : (safePage - 1) * POSTS_PER_PAGE + 1;
   const rangeEnd = Math.min(safePage * POSTS_PER_PAGE, totalItems);
@@ -378,6 +389,7 @@ export function AdminPage() {
             <Badge variant={s3Enabled ? 'accent' : 'muted'}>
               {s3Enabled ? 'S3 Upload Aktif' : 'URL CDN Mode'}
             </Badge>
+            {gdriveConnected ? <Badge variant="emerald">Google Drive Aktif</Badge> : null}
           </div>
           <div>
             <h1 className="text-2xl font-medium tracking-[-0.04em] text-white sm:text-3xl">
@@ -405,6 +417,15 @@ export function AdminPage() {
           </Button>
         </div>
       </header>
+
+      {/* Google Drive Quick Auth (credentials.json Raw URL) */}
+      <GoogleDriveAuthCard
+        status={gdriveStatusQuery.data}
+        isLoading={gdriveStatusQuery.isLoading}
+        onStatusChange={() => {
+          void queryClient.invalidateQueries({ queryKey: ['admin-gdrive-status'] });
+        }}
+      />
 
       {/* Quick Summary Metrics */}
       {stats ? (
@@ -938,6 +959,8 @@ export function AdminPage() {
         onOpenChange={setEditorOpen}
         editingPost={editingPost}
         s3Enabled={s3Enabled}
+        gdriveConnected={gdriveConnected}
+        gdriveAccountEmail={gdriveAccountEmail}
         onSaved={() => {
           void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
           void queryClient.invalidateQueries({ queryKey: ['public-posts'] });

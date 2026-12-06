@@ -8,6 +8,7 @@ import {
   Film,
   Flame,
   Globe,
+  HardDrive,
   Image as ImageIcon,
   Images,
   Loader2,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { GoogleDrivePickerDialog } from '@/components/cms/GoogleDrivePickerDialog';
 import { MarkdownEditor } from '@/components/cms/MarkdownEditor';
 import { TmdbGalleryDialog } from '@/components/cms/TmdbGalleryDialog';
 import { PosterImage } from '@/components/PosterImage';
@@ -57,6 +59,7 @@ import { showToast } from '@/lib/uiPrompt';
 import { cn, toLocalDateTimeInputValue } from '@/lib/utils';
 import type {
   EpisodeRecord,
+  GoogleDriveVideoItem,
   MediaCardItem,
   MediaType,
   PostRecord,
@@ -70,8 +73,22 @@ interface PostFormDialogProps {
   onOpenChange: (open: boolean) => void;
   editingPost: PostRecord | null;
   s3Enabled: boolean;
+  gdriveConnected?: boolean;
+  gdriveAccountEmail?: string | null;
   onSaved: () => void;
 }
+
+type DrivePickerTarget =
+  | { kind: 'main'; label: string }
+  | { kind: 'backup'; index: number; label: string }
+  | { kind: 'episode'; seasonNumber: number; episodeNumber: number; label: string }
+  | {
+      kind: 'episode-backup';
+      seasonNumber: number;
+      episodeNumber: number;
+      index: number;
+      label: string;
+    };
 
 const RELEASE_TYPE_OPTIONS: readonly ReleaseType[] = ['WEB-DL', 'BluRay', 'CAM'];
 
@@ -85,6 +102,8 @@ export function PostFormDialog({
   onOpenChange,
   editingPost,
   s3Enabled,
+  gdriveConnected = false,
+  gdriveAccountEmail = null,
   onSaved,
 }: PostFormDialogProps) {
   return (
@@ -94,6 +113,8 @@ export function PostFormDialog({
           key={editingPost?.id ?? 'new'}
           editingPost={editingPost}
           s3Enabled={s3Enabled}
+          gdriveConnected={gdriveConnected}
+          gdriveAccountEmail={gdriveAccountEmail}
           onClose={() => onOpenChange(false)}
           onSaved={onSaved}
         />
@@ -105,11 +126,20 @@ export function PostFormDialog({
 interface PostFormDialogBodyProps {
   editingPost: PostRecord | null;
   s3Enabled: boolean;
+  gdriveConnected: boolean;
+  gdriveAccountEmail: string | null;
   onClose: () => void;
   onSaved: () => void;
 }
 
-function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFormDialogBodyProps) {
+function PostFormDialogBody({
+  editingPost,
+  s3Enabled,
+  gdriveConnected,
+  gdriveAccountEmail,
+  onClose,
+  onSaved,
+}: PostFormDialogBodyProps) {
   const searchWrapperRef = useRef<HTMLDivElement | null>(null);
 
   // Unified single-input TMDB search state (Title, TMDB ID, or TMDB URL)
@@ -165,6 +195,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryInitialTab, setGalleryInitialTab] = useState<'posters' | 'backdrops'>('posters');
   const [galleryTarget, setGalleryTarget] = useState<'thumbnail' | 'backdrop'>('thumbnail');
+  const [drivePickerTarget, setDrivePickerTarget] = useState<DrivePickerTarget | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -469,6 +500,42 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
     setEpisodes((prev) =>
       prev.filter((ep) => !(ep.season_number === seasonNum && ep.episode_number === epNum))
     );
+  };
+
+  const handleSelectDriveVideo = (video: GoogleDriveVideoItem) => {
+    if (!drivePickerTarget) return;
+    if (drivePickerTarget.kind === 'main') {
+      setVideoUrl(video.streamUrl);
+    } else if (drivePickerTarget.kind === 'backup') {
+      setBackupServers((prev) => {
+        const next = [...prev];
+        next[drivePickerTarget.index] = video.streamUrl;
+        return next;
+      });
+    } else if (drivePickerTarget.kind === 'episode') {
+      handleUpdateEpisode(drivePickerTarget.seasonNumber, drivePickerTarget.episodeNumber, {
+        video_url: video.streamUrl,
+      });
+    } else if (drivePickerTarget.kind === 'episode-backup') {
+      setEpisodes((prev) =>
+        prev.map((ep) => {
+          if (
+            ep.season_number !== drivePickerTarget.seasonNumber ||
+            ep.episode_number !== drivePickerTarget.episodeNumber
+          ) {
+            return ep;
+          }
+          const nextServers = parseVideoServers(ep.video_servers);
+          nextServers[drivePickerTarget.index] = video.streamUrl;
+          return { ...ep, video_servers: nextServers };
+        })
+      );
+    }
+    showToast(
+      `Video "${video.name}" (${video.extension.toUpperCase()}) dipilih dari Google Drive`,
+      'success'
+    );
+    setDrivePickerTarget(null);
   };
 
   const handleS3Upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -894,16 +961,33 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                 {mediaType === 'tv' ? 'Opsional jika Episode diisi' : 'Wajib'}
               </Badge>
             </label>
-            {backupServers.length < 4 ? (
-              <button
-                type="button"
-                onClick={() => setBackupServers((prev) => [...prev, ''].slice(0, 4))}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
-              >
-                <Plus className="size-3 text-indigo-400" />
-                Server Cadangan ({backupServers.length}/4)
-              </button>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {gdriveConnected ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDrivePickerTarget({
+                      kind: 'main',
+                      label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
+                    })
+                  }
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-white"
+                >
+                  <HardDrive className="size-3 text-emerald-300" />
+                  Upload from Drive
+                </button>
+              ) : null}
+              {backupServers.length < 4 ? (
+                <button
+                  type="button"
+                  onClick={() => setBackupServers((prev) => [...prev, ''].slice(0, 4))}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
+                >
+                  <Plus className="size-3 text-indigo-400" />
+                  Server Cadangan ({backupServers.length}/4)
+                </button>
+              ) : null}
+            </div>
           </div>
 
           <Input
@@ -930,6 +1014,23 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                     placeholder={`URL Server ${idx + 2} (.mp4 / .m3u8)`}
                     className="h-8 text-xs"
                   />
+                  {gdriveConnected ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDrivePickerTarget({
+                          kind: 'backup',
+                          index: idx,
+                          label: `Server ${idx + 2}`,
+                        })
+                      }
+                      title="Upload from Drive"
+                      aria-label={`Pilih video dari Google Drive untuk Server ${idx + 2}`}
+                      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
+                    >
+                      <HardDrive className="size-3.5" />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() =>
@@ -1067,16 +1168,36 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                           placeholder={`Episode ${ep.episode_number}`}
                           className="col-span-4 h-8 px-2 text-xs"
                         />
-                        <Input
-                          value={ep.video_url}
-                          onChange={(e) =>
-                            handleUpdateEpisode(ep.season_number, ep.episode_number, {
-                              video_url: e.target.value,
-                            })
-                          }
-                          placeholder="URL Server 1 (.mp4 / .m3u8)..."
-                          className="col-span-5 h-8 px-2 text-xs"
-                        />
+                        <div className="col-span-5 flex items-center gap-1">
+                          <Input
+                            value={ep.video_url}
+                            onChange={(e) =>
+                              handleUpdateEpisode(ep.season_number, ep.episode_number, {
+                                video_url: e.target.value,
+                              })
+                            }
+                            placeholder="URL Server 1 (.mp4 / .m3u8)..."
+                            className="h-8 px-2 text-xs"
+                          />
+                          {gdriveConnected ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDrivePickerTarget({
+                                  kind: 'episode',
+                                  seasonNumber: ep.season_number,
+                                  episodeNumber: ep.episode_number,
+                                  label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
+                                })
+                              }
+                              title="Upload from Drive"
+                              aria-label={`Pilih video dari Google Drive untuk S${ep.season_number}E${ep.episode_number}`}
+                              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
+                            >
+                              <HardDrive className="size-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
                         <button
                           type="button"
                           onClick={() => handleRemoveEpisode(ep.season_number, ep.episode_number)}
@@ -1106,6 +1227,25 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
                                 placeholder={`URL Server ${srvIdx + 2} (opsional)`}
                                 className="h-7 px-2 text-xs"
                               />
+                              {gdriveConnected ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDrivePickerTarget({
+                                      kind: 'episode-backup',
+                                      seasonNumber: ep.season_number,
+                                      episodeNumber: ep.episode_number,
+                                      index: srvIdx,
+                                      label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
+                                    })
+                                  }
+                                  title="Upload from Drive"
+                                  aria-label={`Pilih video Drive untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
+                                  className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
+                                >
+                                  <HardDrive className="size-3" />
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1459,6 +1599,18 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
           {editingPost ? 'Simpan Perubahan' : 'Publikasikan'}
         </Button>
       </div>
+
+      {gdriveConnected ? (
+        <GoogleDrivePickerDialog
+          open={Boolean(drivePickerTarget)}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setDrivePickerTarget(null);
+          }}
+          targetLabel={drivePickerTarget?.label}
+          accountEmail={gdriveAccountEmail}
+          onSelectVideo={handleSelectDriveVideo}
+        />
+      ) : null}
 
       {hasValidTmdbId ? (
         <TmdbGalleryDialog

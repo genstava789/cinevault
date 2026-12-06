@@ -8,6 +8,8 @@ import type {
   CommunityRequestItem,
   EpisodeRecord,
   ExistingCmsPostSummary,
+  GoogleDriveBrowseResponse,
+  GoogleDriveStatus,
   LibraryMediaInput,
   MediaCardItem,
   MediaType,
@@ -917,4 +919,118 @@ export async function deleteContentRequest(requestId: number): Promise<boolean> 
     headers: getAuthHeaders(),
   });
   return res.ok;
+}
+
+// ---------- Admin Google Drive Quick Auth & Video Browser API ----------
+
+export async function fetchGoogleDriveStatus(): Promise<GoogleDriveStatus> {
+  const fallbackRedirect =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/admin/gdrive/callback` : '';
+  try {
+    const res = await fetch(buildUrl('/api/admin/gdrive/status'), {
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`HTTP_${res.status}`);
+    return (await res.json()) as GoogleDriveStatus;
+  } catch {
+    return {
+      configured: false,
+      connected: false,
+      credentialsUrl: '',
+      projectId: null,
+      clientIdMasked: null,
+      redirectUri: fallbackRedirect,
+      account: null,
+      connectedAt: null,
+      expiresAt: null,
+    };
+  }
+}
+
+export async function startGoogleDriveAuth(input?: {
+  credentials_url?: string;
+  credentials_json?: string;
+}): Promise<{
+  authUrl: string;
+  redirectUri: string;
+  projectId: string | null;
+  clientIdMasked: string | null;
+  credentialsUrl: string;
+}> {
+  const res = await fetch(buildUrl('/api/admin/gdrive/auth-start'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input ?? {}),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    authUrl?: string;
+    redirectUri?: string;
+    projectId?: string | null;
+    clientIdMasked?: string | null;
+    credentialsUrl?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.authUrl) {
+    throw new Error(data.error || 'Gagal memulai Quick Auth Google Drive.');
+  }
+  return {
+    authUrl: data.authUrl,
+    redirectUri: data.redirectUri || '',
+    projectId: data.projectId ?? null,
+    clientIdMasked: data.clientIdMasked ?? null,
+    credentialsUrl: data.credentialsUrl || '',
+  };
+}
+
+export async function logoutGoogleDrive(options?: { clearConfig?: boolean }): Promise<void> {
+  const res = await fetch(buildUrl('/api/admin/gdrive/logout'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({ clear_config: Boolean(options?.clearConfig) }),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Gagal memutuskan sesi Google Drive.');
+  }
+}
+
+export async function browseGoogleDriveFiles(params?: {
+  folderId?: string;
+  q?: string;
+  pageToken?: string;
+  source?: 'my-drive' | 'shared';
+}): Promise<GoogleDriveBrowseResponse> {
+  const url = new URL(
+    buildUrl('/api/admin/gdrive/files'),
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
+  );
+  if (params?.folderId) url.searchParams.set('folderId', params.folderId);
+  if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
+  if (params?.pageToken) url.searchParams.set('pageToken', params.pageToken);
+  if (params?.source) url.searchParams.set('source', params.source);
+
+  const res = await fetch(url.pathname + url.search, {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<GoogleDriveBrowseResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal memuat file video dari Google Drive.');
+  }
+  return {
+    ok: true,
+    folderId: data.folderId || params?.folderId || 'root',
+    source: data.source === 'shared' ? 'shared' : 'my-drive',
+    folders: Array.isArray(data.folders) ? data.folders : [],
+    videos: Array.isArray(data.videos) ? data.videos : [],
+    nextPageToken: data.nextPageToken ?? null,
+  };
 }
