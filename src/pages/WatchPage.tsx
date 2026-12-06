@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Bookmark,
   Calendar,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -11,6 +13,7 @@ import {
   List,
   Play,
   RefreshCw,
+  Server,
   Sparkles,
   Star,
   Tv,
@@ -186,6 +189,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
   const timeParam = Number.parseInt(searchParams.get('t') || '', 10);
 
   const [selectedServerIndex, setSelectedServerIndex] = useState<number>(0);
+  const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [activeEpisodeKey, setActiveEpisodeKey] = useState<string | null>(null);
   const [episodeViewMode, setEpisodeViewMode] = useState<'list' | 'grid'>('list');
@@ -196,7 +200,32 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
   const [bookmarkPending, setBookmarkPending] = useState(false);
 
   const episodeSectionRef = useRef<HTMLElement | null>(null);
+  const serverMenuRef = useRef<HTMLDivElement | null>(null);
   const pendingEpisodeScrollRef = useRef(false);
+
+  useEffect(() => {
+    if (!serverMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        serverMenuRef.current &&
+        event.target instanceof Node &&
+        !serverMenuRef.current.contains(event.target)
+      ) {
+        setServerMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setServerMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [serverMenuOpen]);
 
   const authQuery = useQuery({
     queryKey: ['auth'],
@@ -756,30 +785,79 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
           </div>
 
           {serverList.length === 1 ? (
-            <button
-              type="button"
-              onClick={() => setSelectedServerIndex(0)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm"
-            >
-              {serverList[0].label}
-            </button>
+            <div className="inline-flex h-8 items-center gap-1.5 rounded-full border border-indigo-400/35 bg-indigo-500/20 px-3 text-xs font-semibold text-indigo-100">
+              <Server className="size-3.5 text-indigo-300" />
+              <span>{serverList[0].label}</span>
+            </div>
           ) : serverList.length >= 2 ? (
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-line bg-card p-1">
-              {serverList.map((srv, idx) => (
-                <button
-                  key={srv.label}
-                  type="button"
-                  onClick={() => setSelectedServerIndex(idx)}
+            <div ref={serverMenuRef} className="relative">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={serverMenuOpen}
+                aria-label="Pilih server video"
+                onClick={() => setServerMenuOpen((prev) => !prev)}
+                className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border border-line bg-card/90 px-3 text-xs font-medium text-zinc-100 shadow-sm backdrop-blur-md transition-colors hover:border-indigo-400/50 hover:bg-elevated"
+              >
+                <Server className="size-3.5 text-indigo-400" />
+                <span>{serverList[safeServerIndex]?.label ?? 'Server 1'}</span>
+                <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] leading-none text-indigo-200">
+                  {serverList.length}
+                </span>
+                <ChevronDown
                   className={cn(
-                    'cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors',
-                    safeServerIndex === idx
-                      ? 'bg-indigo-500 text-white'
-                      : 'text-zinc-300 hover:text-white'
+                    'size-3.5 text-zinc-400 transition-transform duration-150',
+                    serverMenuOpen && 'rotate-180'
                   )}
+                />
+              </button>
+
+              {serverMenuOpen ? (
+                <div
+                  role="listbox"
+                  aria-label="Daftar server video"
+                  className="absolute right-0 z-30 mt-1.5 min-w-[176px] overflow-hidden rounded-xl border border-white/15 bg-card/95 p-1 shadow-2xl backdrop-blur-xl"
                 >
-                  {srv.label}
-                </button>
-              ))}
+                  <p className="px-2.5 py-1 font-mono text-[10px] tracking-wider text-zinc-500 uppercase">
+                    Pilih Server
+                  </p>
+                  {serverList.map((srv, idx) => {
+                    const isSelected = safeServerIndex === idx;
+                    return (
+                      <button
+                        key={srv.label}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setSelectedServerIndex(idx);
+                          setServerMenuOpen(false);
+                        }}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                          isSelected
+                            ? 'bg-indigo-500/20 font-semibold text-white'
+                            : 'text-zinc-300 hover:bg-white/8 hover:text-white'
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Server
+                            className={cn(
+                              'size-3.5',
+                              isSelected ? 'text-indigo-300' : 'text-zinc-500'
+                            )}
+                          />
+                          <span>{srv.label}</span>
+                          {idx === 0 ? (
+                            <span className="font-mono text-[10px] text-zinc-400">Utama</span>
+                          ) : null}
+                        </span>
+                        {isSelected ? <Check className="size-3.5 text-indigo-300" /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>

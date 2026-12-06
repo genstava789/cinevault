@@ -29,6 +29,11 @@ from .media_tools import (
     probe_media_file,
     process_video_with_tools,
 )
+from .subsource import (
+    SubsourceDownloadError,
+    download_subsource_archive,
+    extract_subtitle_from_subsource_payload,
+)
 from .validators import (
     MAX_SUBTITLE_BYTES,
     encode_rel_path_for_stream,
@@ -292,6 +297,16 @@ class ProcessEncodeRequest(BaseModel):
 
 class ProbeRequest(BaseModel):
     relPath: str = Field(..., min_length=1, max_length=512)
+
+
+class ImportSubsourceSubtitleRequest(BaseModel):
+    subtitleId: int = Field(..., ge=1)
+    apiKey: str = Field(..., min_length=8, max_length=256)
+    language: Literal["indonesian", "english"]
+    releaseName: str | None = Field(default=None, max_length=180)
+    preferredEntry: str | None = Field(default=None, max_length=260)
+    seasonNumber: int | None = Field(default=None, ge=0, le=100)
+    episodeNumber: int | None = Field(default=None, ge=1, le=2000)
 
 
 # ---------- Public Liveness & HTTP Range Video Streaming ----------
@@ -568,6 +583,90 @@ async def vps_upload_subtitle(request: Request) -> dict[str, Any]:
             "sizeBytes": entry.size_bytes,
         },
     }
+
+
+@app.post(
+    "/api/vps/subtitles/import-subsource",
+    dependencies=[Depends(require_vps_auth)],
+)
+async def vps_import_subsource_subtitle(
+    payload: ImportSubsourceSubtitleRequest,
+) -> JSONResponse:
+    try:
+        raw_archive, content_disposition = await download_subsource_archive(
+            payload.subtitleId, payload.apiKey
+        )
+    except SubsourceDownloadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    try:
+        extracted = extract_subtitle_from_subsource_payload(
+            raw_archive,
+            content_disposition=content_disposition,
+            release_name=payload.releaseName,
+            preferred_entry=payload.preferredEntry,
+            season_number=payload.seasonNumber,
+            episode_number=payload.episodeNumber,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    iso_lang = "ind" if payload.language == "indonesian" else "eng"
+    lang_label = "Indonesia" if payload.language == "indonesian" else "English"
+
+    if extracted.get("requiresSelection"):
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "requiresSelection": True,
+                "subtitleId": payload.subtitleId,
+                "language": payload.language,
+                "isoLang": iso_lang,
+                "languageLabel": lang_label,
+                "entries": extracted["entries"],
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    SUBS_DIR.mkdir(parents=True, exist_ok=True)
+    sub_id = f"sub_{hex(int(time.time() * 1000))[2:]}_{secrets.token_hex(5)}"
+    file_name = str(extracted["fileName"])[:180]
+    sub_fmt = str(extracted["format"])
+    content_bytes = bytes(extracted["contentBytes"])
+    size_bytes = int(extracted["sizeBytes"])
+
+    safe_base = sanitize_base_filename(file_name, "subsource")
+    abs_path = SUBS_DIR / f"{sub_id}-{safe_base}.{sub_fmt}"
+    abs_path.write_bytes(content_bytes)
+
+    entry = SubtitleEntry(
+        id=sub_id,
+        file_name=file_name,
+        format=sub_fmt,
+        size_bytes=size_bytes,
+        abs_path=abs_path,
+        created_at_ts=time.time(),
+    )
+    subtitle_registry[sub_id] = entry
+
+    return JSONResponse(
+        status_code=201,
+        content={
+            "ok": True,
+            "requiresSelection": False,
+            "language": payload.language,
+            "isoLang": iso_lang,
+            "languageLabel": lang_label,
+            "subtitle": {
+                "id": entry.id,
+                "fileName": entry.file_name,
+                "format": entry.format,
+                "sizeBytes": entry.size_bytes,
+            },
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def _spawn_background(coro: Any) -> None:

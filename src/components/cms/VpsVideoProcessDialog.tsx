@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FolderOpen,
+  Globe,
   HardDrive,
   Link2,
   Loader2,
@@ -16,6 +17,10 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GoogleDrivePickerDialog } from '@/components/cms/GoogleDrivePickerDialog';
+import {
+  SubSourceSubtitlePicker,
+  type SubsourceTmdbContext,
+} from '@/components/cms/SubSourceSubtitlePicker';
 import { VpsMediaPickerDialog } from '@/components/cms/VpsMediaPickerDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -48,6 +53,8 @@ interface VpsVideoProcessDialogProps {
   vpsReachable: boolean;
   gdriveConnected: boolean;
   gdriveAccountEmail?: string | null;
+  subsourceConfigured?: boolean;
+  tmdbContext?: SubsourceTmdbContext;
   onCompleteSelectUrl: (result: {
     streamUrl: string;
     name: string;
@@ -172,6 +179,8 @@ function VpsVideoProcessDialogBody({
   vpsReachable,
   gdriveConnected,
   gdriveAccountEmail,
+  subsourceConfigured = false,
+  tmdbContext,
   onCompleteSelectUrl,
 }: VpsVideoProcessDialogProps) {
   const initial = parseInitialSource(initialVideoUrl, vpsBaseUrl);
@@ -200,6 +209,7 @@ function VpsVideoProcessDialogBody({
   // Softsub tracks (no burn / no video re-encode)
   const [subtitles, setSubtitles] = useState<StagedSubtitleTrack[]>([]);
   const [uploadingSub, setUploadingSub] = useState(false);
+  const [subsourceOpen, setSubsourceOpen] = useState(false);
   const subInputRef = useRef<HTMLInputElement | null>(null);
 
   // Active processing job state
@@ -763,7 +773,7 @@ function VpsVideoProcessDialogBody({
                 </div>
               </div>
 
-              <div>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <input
                   ref={subInputRef}
                   type="file"
@@ -771,6 +781,17 @@ function VpsVideoProcessDialogBody({
                   onChange={(e) => void handleSubtitleFileChange(e)}
                   className="hidden"
                 />
+                <Button
+                  type="button"
+                  variant={subsourceOpen ? 'default' : 'glass'}
+                  size="sm"
+                  disabled={isJobActive}
+                  onClick={() => setSubsourceOpen((prev) => !prev)}
+                  className="h-8 text-xs"
+                >
+                  <Globe className="size-3.5" />
+                  {subsourceOpen ? 'Tutup SubSource' : 'Cari Online (SubSource)'}
+                </Button>
                 <Button
                   type="button"
                   variant="glass"
@@ -784,10 +805,45 @@ function VpsVideoProcessDialogBody({
                   ) : (
                     <Upload className="size-3.5 text-emerald-300" />
                   )}
-                  Upload Subtitle
+                  Upload File
                 </Button>
               </div>
             </div>
+
+            {subsourceOpen ? (
+              subsourceConfigured ? (
+                <SubSourceSubtitlePicker
+                  tmdbContext={tmdbContext}
+                  disabled={isJobActive}
+                  maxReached={subtitles.length >= 6}
+                  onAddStagedSubtitle={({ subtitle, isoLang, languageLabel }) => {
+                    setSubtitles((prev) => {
+                      if (prev.length >= 6) return prev;
+                      const alreadyHasDefault = prev.some((t) => t.isDefault);
+                      return [
+                        ...prev,
+                        {
+                          subtitle,
+                          language: isoLang,
+                          title: languageLabel,
+                          isDefault: !alreadyHasDefault && isoLang === 'ind',
+                        },
+                      ];
+                    });
+                  }}
+                />
+              ) : (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-[11px] text-amber-200">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    <strong>SubSource API Key belum diatur.</strong> Buka{' '}
+                    <strong>Pengaturan Global CMS (D1)</strong> di halaman{' '}
+                    <code className="text-white">/admin</code> dan simpan API Key SubSource untuk
+                    mencari &amp; mengunduh subtitle Indonesia/English secara online.
+                  </span>
+                </div>
+              )
+            ) : null}
 
             {hasAssSub && outputContainer === 'mp4' ? (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">

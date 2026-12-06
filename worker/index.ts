@@ -46,6 +46,20 @@ import {
   type SitemapPostEntry,
 } from './lib/seo';
 import {
+  buildSubsourceLanguageParam,
+  callSubsourceJson,
+  deleteSubsourceApiKey,
+  getResolvedSubsourceConfig,
+  lookupTmdbExternalIds,
+  maskSubsourceApiKey,
+  normalizeAllowedSubsourceLanguage,
+  normalizeAndFilterSubsourceSubtitles,
+  normalizeSubsourceMovie,
+  rankSubsourceMovies,
+  saveSubsourceApiKey,
+  type SubsourceMovieItem,
+} from './lib/subsource';
+import {
   isSafeHttpUrl,
   type ValidatedEpisodeInput,
   validateBookmarkPayload,
@@ -3495,6 +3509,395 @@ app.post('/api/admin/vps/jobs/:jobId/cancel', async (c) => {
     return c.json({ ok: false, code: res.code, error: res.error }, res.status);
   }
   return c.json(res.data);
+});
+
+// ---------- SubSource Online Subtitle API (Indonesian & English Only) ----------
+
+app.get('/api/admin/subsource/status', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedSubsourceConfig(c.env);
+  const configured = Boolean(config.apiKey);
+  const shouldTest = c.req.query('test') === '1';
+
+  let verified: boolean | null = null;
+  let error: string | null = null;
+
+  if (configured && shouldTest) {
+    const probe = await callSubsourceJson(
+      config.apiKey,
+      '/movies/search?searchType=text&q=Matrix&limit=1',
+      8000
+    );
+    verified = probe.ok;
+    error = probe.ok ? null : probe.error;
+  }
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    configured,
+    hasApiKey: configured,
+    apiKeyMasked: configured ? maskSubsourceApiKey(config.apiKey) : null,
+    source: config.source,
+    verified,
+    error,
+  });
+});
+
+app.put('/api/admin/subsource/config', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const apiKey = typeof rawBody.api_key === 'string' ? rawBody.api_key.trim() : '';
+
+  if (!apiKey || apiKey.length < 12 || apiKey.length > 256) {
+    return c.json({ error: 'SubSource API Key wajib diisi (minimal 12 karakter).' }, 400);
+  }
+
+  // Verify live key against SubSource API before saving
+  const probe = await callSubsourceJson(
+    apiKey,
+    '/movies/search?searchType=text&q=Matrix&limit=1',
+    8000
+  );
+  if (!probe.ok && probe.code === 'SUBSOURCE_AUTH_FAILED') {
+    return c.json({ error: probe.error, code: probe.code }, 401);
+  }
+
+  await saveSubsourceApiKey(c.env.DB, apiKey);
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    ok: true,
+    configured: true,
+    hasApiKey: true,
+    apiKeyMasked: maskSubsourceApiKey(apiKey),
+    source: 'd1',
+    verified: probe.ok,
+    error: probe.ok ? null : probe.error,
+  });
+});
+
+app.delete('/api/admin/subsource/config', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database D1 belum terhubung.' }, 503);
+  }
+
+  await deleteSubsourceApiKey(c.env.DB);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true });
+});
+
+app.get('/api/admin/subsource/movies', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedSubsourceConfig(c.env);
+  if (!config.apiKey) {
+    return c.json(
+      {
+        ok: false,
+        code: 'SUBSOURCE_NOT_CONFIGURED',
+        error:
+          'SubSource API Key belum dikonfigurasi. Atur API Key di Pengaturan Global CMS (D1) terlebih dahulu.',
+      },
+      503
+    );
+  }
+
+  const manualQuery = (c.req.query('q') || '').trim().slice(0, 140);
+  const rawTmdbId = Number.parseInt(c.req.query('tmdbId') || '', 10);
+  const tmdbId = Number.isInteger(rawTmdbId) && rawTmdbId > 0 ? rawTmdbId : null;
+  const rawMediaType = c.req.query('mediaType');
+  const mediaType: MediaType | null =
+    rawMediaType === 'tv' ? 'tv' : rawMediaType === 'movie' ? 'movie' : null;
+  const titleHint = (c.req.query('title') || '').trim().slice(0, 140);
+  const rawYear = Number.parseInt(c.req.query('year') || '', 10);
+  const year = Number.isInteger(rawYear) && rawYear > 1800 && rawYear < 2200 ? rawYear : null;
+  const rawSeason = Number.parseInt(c.req.query('season') || '', 10);
+  const season = Number.isInteger(rawSeason) && rawSeason >= 0 && rawSeason <= 100 ? rawSeason : null;
+  let imdbId = /^tt\d+$/i.test((c.req.query('imdbId') || '').trim())
+    ? (c.req.query('imdbId') || '').trim()
+    : null;
+
+  if (!manualQuery && !tmdbId && !titleHint && !imdbId) {
+    return c.json(
+      { ok: false, error: 'Masukkan kata kunci judul atau pilih konten TMDB terlebih dahulu.' },
+      400
+    );
+  }
+
+  let matchMethod: 'imdb' | 'text' = 'text';
+  let movies: SubsourceMovieItem[] = [];
+
+  // Automatic TMDB -> IMDb lookup when searching without an explicit manual query override
+  if (!manualQuery && tmdbId && !imdbId) {
+    const tmdbKey = await getResolvedTmdbApiKey(c.env);
+    if (tmdbKey) {
+      const ext = await lookupTmdbExternalIds(tmdbKey, mediaType || 'movie', tmdbId);
+      imdbId = ext.imdbId;
+    }
+  }
+
+  if (!manualQuery && imdbId) {
+    const imdbRes = await callSubsourceJson<{ data?: unknown[] }>(
+      config.apiKey,
+      `/movies/search?searchType=imdb&imdb=${encodeURIComponent(imdbId)}`
+    );
+    if (!imdbRes.ok) {
+      return c.json({ ok: false, code: imdbRes.code, error: imdbRes.error }, imdbRes.status);
+    }
+    const parsed = Array.isArray(imdbRes.data?.data)
+      ? imdbRes.data.data
+          .map((item) => normalizeSubsourceMovie(item))
+          .filter((item): item is SubsourceMovieItem => item !== null)
+      : [];
+    if (parsed.length > 0) {
+      movies = parsed;
+      matchMethod = 'imdb';
+    }
+  }
+
+  // Fallback to text search (or direct manual query)
+  const effectiveTextQuery = manualQuery || titleHint;
+  if (movies.length === 0 && effectiveTextQuery) {
+    const qs = new URLSearchParams({
+      searchType: 'text',
+      q: effectiveTextQuery,
+    });
+    if (!manualQuery && mediaType) {
+      qs.set('type', mediaType === 'tv' ? 'tvseries' : 'movie');
+    }
+    if (!manualQuery && year) {
+      qs.set('year', String(year));
+    }
+
+    let textRes = await callSubsourceJson<{ data?: unknown[] }>(
+      config.apiKey,
+      `/movies/search?${qs.toString()}`
+    );
+    if (!textRes.ok) {
+      return c.json({ ok: false, code: textRes.code, error: textRes.error }, textRes.status);
+    }
+
+    let parsed = Array.isArray(textRes.data?.data)
+      ? textRes.data.data
+          .map((item) => normalizeSubsourceMovie(item))
+          .filter((item): item is SubsourceMovieItem => item !== null)
+      : [];
+
+    // Retry without year/type filter if strict auto-search found nothing
+    if (parsed.length === 0 && !manualQuery && (year || mediaType)) {
+      const relaxedQs = new URLSearchParams({
+        searchType: 'text',
+        q: effectiveTextQuery,
+      });
+      textRes = await callSubsourceJson<{ data?: unknown[] }>(
+        config.apiKey,
+        `/movies/search?${relaxedQs.toString()}`
+      );
+      if (textRes.ok && Array.isArray(textRes.data?.data)) {
+        parsed = textRes.data.data
+          .map((item) => normalizeSubsourceMovie(item))
+          .filter((item): item is SubsourceMovieItem => item !== null);
+      }
+    }
+
+    movies = parsed;
+    matchMethod = 'text';
+  }
+
+  const ranked = rankSubsourceMovies(movies, {
+    mediaType,
+    year,
+    season,
+    imdbId,
+    title: manualQuery || titleHint,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    ok: true,
+    matchMethod,
+    imdbId,
+    movies: ranked.slice(0, 20),
+  });
+});
+
+app.get('/api/admin/subsource/subtitles', async (c) => {
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const config = await getResolvedSubsourceConfig(c.env);
+  if (!config.apiKey) {
+    return c.json(
+      {
+        ok: false,
+        code: 'SUBSOURCE_NOT_CONFIGURED',
+        error: 'SubSource API Key belum dikonfigurasi.',
+      },
+      503
+    );
+  }
+
+  const movieId = Number.parseInt(c.req.query('movieId') || '', 10);
+  if (!Number.isInteger(movieId) || movieId <= 0) {
+    return c.json({ ok: false, error: 'movieId SubSource tidak valid.' }, 400);
+  }
+
+  const rawLang = (c.req.query('lang') || 'all').trim().toLowerCase();
+  const singleLang = rawLang === 'all' ? null : normalizeAllowedSubsourceLanguage(rawLang);
+  if (rawLang !== 'all' && !singleLang) {
+    return c.json(
+      {
+        ok: false,
+        error: 'Filter bahasa hanya mendukung Indonesia (indonesian) dan English (english).',
+      },
+      400
+    );
+  }
+
+  const releaseQuery = (c.req.query('q') || '').trim().slice(0, 120);
+  const rawPage = Number.parseInt(c.req.query('page') || '1', 10);
+  const page = Number.isInteger(rawPage) && rawPage >= 1 && rawPage <= 50 ? rawPage : 1;
+  const rawLimit = Number.parseInt(c.req.query('limit') || '40', 10);
+  const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 60 ? rawLimit : 40;
+
+  const langParam = buildSubsourceLanguageParam(singleLang);
+  const qs = new URLSearchParams({
+    movieId: String(movieId),
+    language: langParam,
+    page: String(page),
+    limit: String(limit),
+  });
+
+  const res = await callSubsourceJson<{
+    data?: unknown[];
+    pagination?: { page?: number; limit?: number; total?: number; pages?: number };
+  }>(config.apiKey, `/subtitles?${qs.toString()}`);
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+
+  const subtitles = normalizeAndFilterSubsourceSubtitles(res.data?.data, singleLang, releaseQuery);
+  return c.json({
+    ok: true,
+    movieId,
+    allowedLanguages: ['indonesian', 'english'],
+    subtitles,
+    pagination: res.data?.pagination ?? {
+      page,
+      limit,
+      total: subtitles.length,
+      pages: 1,
+    },
+  });
+});
+
+app.post('/api/admin/vps/subtitles/subsource', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+
+  const subtitleId = Number(rawBody.subtitleId);
+  if (!Number.isInteger(subtitleId) || subtitleId <= 0) {
+    return c.json({ error: 'subtitleId SubSource tidak valid.' }, 400);
+  }
+
+  const language = normalizeAllowedSubsourceLanguage(rawBody.language);
+  if (!language) {
+    return c.json(
+      { error: 'Hanya subtitle bahasa Indonesia dan English yang diizinkan.' },
+      400
+    );
+  }
+
+  const subsourceCfg = await getResolvedSubsourceConfig(c.env);
+  if (!subsourceCfg.apiKey) {
+    return c.json(
+      {
+        ok: false,
+        code: 'SUBSOURCE_NOT_CONFIGURED',
+        error: 'SubSource API Key belum dikonfigurasi di Pengaturan Global CMS (D1).',
+      },
+      503
+    );
+  }
+
+  const vpsConfig = await getResolvedVpsConfig(c.env);
+  const seasonNum =
+    typeof rawBody.seasonNumber === 'number' && Number.isInteger(rawBody.seasonNumber)
+      ? rawBody.seasonNumber
+      : undefined;
+  const episodeNum =
+    typeof rawBody.episodeNumber === 'number' && Number.isInteger(rawBody.episodeNumber)
+      ? rawBody.episodeNumber
+      : undefined;
+
+  const vpsRes = await callVpsApi<{ requiresSelection?: boolean }>(
+    vpsConfig,
+    '/api/vps/subtitles/import-subsource',
+    {
+      method: 'POST',
+      body: {
+        subtitleId,
+        apiKey: subsourceCfg.apiKey,
+        language,
+        releaseName:
+          typeof rawBody.releaseName === 'string' ? rawBody.releaseName.trim().slice(0, 180) : undefined,
+        preferredEntry:
+          typeof rawBody.preferredEntry === 'string'
+            ? rawBody.preferredEntry.trim().slice(0, 260)
+            : undefined,
+        seasonNumber: seasonNum,
+        episodeNumber: episodeNum,
+      },
+      timeoutMs: 25_000,
+    }
+  );
+
+  c.header('Cache-Control', 'no-store');
+  if (!vpsRes.ok) {
+    return c.json({ ok: false, code: vpsRes.code, error: vpsRes.error }, vpsRes.status);
+  }
+
+  const statusCode = vpsRes.data?.requiresSelection ? 200 : 201;
+  return c.json(vpsRes.data, statusCode);
 });
 
 // ---------- Optional S3-Compatible Image Upload Endpoint ----------

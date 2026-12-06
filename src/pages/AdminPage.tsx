@@ -29,6 +29,7 @@ import { Link } from 'react-router';
 import { AuthForm, type AuthModalMode } from '@/components/AuthModal';
 import { GoogleDriveAuthCard } from '@/components/cms/GoogleDriveAuthCard';
 import { PostFormDialog } from '@/components/cms/PostFormDialog';
+import { SubSourceSettingsCard } from '@/components/cms/SubSourceSettingsCard';
 import { VpsBackendSettingsCard } from '@/components/cms/VpsBackendSettingsCard';
 import { getReleaseTypeStyle } from '@/components/MovieCard';
 import { PosterImage } from '@/components/PosterImage';
@@ -50,6 +51,7 @@ import {
   fetchCapabilities,
   fetchGoogleDriveStatus,
   fetchPublicConfig,
+  fetchSubsourceStatus,
   fetchVpsStatus,
   logoutAccount,
   saveAppSettings,
@@ -179,6 +181,13 @@ export function AdminPage() {
   const vpsStatusQuery = useQuery({
     queryKey: ['admin-vps-status'],
     queryFn: fetchVpsStatus,
+    enabled: isAdmin,
+    staleTime: 30_000,
+  });
+
+  const subsourceStatusQuery = useQuery({
+    queryKey: ['admin-subsource-status'],
+    queryFn: () => fetchSubsourceStatus(false),
     enabled: isAdmin,
     staleTime: 30_000,
   });
@@ -390,6 +399,7 @@ export function AdminPage() {
   const vpsConfigured = Boolean(vpsStatusQuery.data?.configured);
   const vpsReachable = Boolean(vpsStatusQuery.data?.reachable);
   const vpsBaseUrl = vpsStatusQuery.data?.baseUrl ?? '';
+  const subsourceConfigured = Boolean(subsourceStatusQuery.data?.configured);
   const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
   const rangeStart = totalItems === 0 ? 0 : (safePage - 1) * POSTS_PER_PAGE + 1;
   const rangeEnd = Math.min(safePage * POSTS_PER_PAGE, totalItems);
@@ -456,6 +466,7 @@ export function AdminPage() {
                 {vpsReachable ? 'VPS Online' : 'VPS Offline'}
               </Badge>
             ) : null}
+            {subsourceConfigured ? <Badge variant="emerald">SubSource Aktif</Badge> : null}
           </div>
           <div>
             <h1 className="text-2xl font-medium tracking-[-0.04em] text-white sm:text-3xl">
@@ -1021,6 +1032,7 @@ export function AdminPage() {
         vpsConfigured={vpsConfigured}
         vpsReachable={vpsReachable}
         vpsBaseUrl={vpsBaseUrl}
+        subsourceConfigured={subsourceConfigured}
         onSaved={() => {
           void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
           void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
@@ -1115,6 +1127,15 @@ export function AdminPage() {
               isLoading={vpsStatusQuery.isLoading}
               onStatusChange={() => {
                 void queryClient.invalidateQueries({ queryKey: ['admin-vps-status'] });
+              }}
+            />
+
+            {/* Compact SubSource Online Subtitle API Settings inside Settings Modal */}
+            <SubSourceSettingsCard
+              status={subsourceStatusQuery.data}
+              isLoading={subsourceStatusQuery.isLoading}
+              onStatusChange={() => {
+                void queryClient.invalidateQueries({ queryKey: ['admin-subsource-status'] });
               }}
             />
 

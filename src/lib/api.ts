@@ -17,6 +17,11 @@ import type {
   PostStatus,
   ReleaseType,
   SeriesStatus,
+  SubsourceAllowedLanguage,
+  SubsourceMovieSearchResponse,
+  SubsourceStageResponse,
+  SubsourceStatusResponse,
+  SubsourceSubtitleListResponse,
   VideoResolution,
   VpsBrowseResponse,
   VpsJobRecord,
@@ -1251,4 +1256,149 @@ export async function cancelVpsJob(jobId: string): Promise<VpsJobRecord | null> 
   });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; job?: VpsJobRecord };
   return data.job ?? null;
+}
+
+// ---------- Admin SubSource Online Subtitle API (Indonesian & English Only) ----------
+
+export async function fetchSubsourceStatus(test = false): Promise<SubsourceStatusResponse> {
+  try {
+    const res = await fetch(buildUrl(`/api/admin/subsource/status${test ? '?test=1' : ''}`), {
+      credentials: 'include',
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`HTTP_${res.status}`);
+    return (await res.json()) as SubsourceStatusResponse;
+  } catch {
+    return {
+      configured: false,
+      hasApiKey: false,
+      apiKeyMasked: null,
+      source: 'none',
+      verified: null,
+      error: null,
+    };
+  }
+}
+
+export async function saveSubsourceSettings(apiKey: string): Promise<SubsourceStatusResponse> {
+  const res = await fetch(buildUrl('/api/admin/subsource/config'), {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({ api_key: apiKey }),
+  });
+  const data = (await res.json().catch(() => ({}))) as SubsourceStatusResponse & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal menyimpan SubSource API Key.');
+  }
+  return data;
+}
+
+export async function clearSubsourceSettings(): Promise<void> {
+  const res = await fetch(buildUrl('/api/admin/subsource/config'), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal menghapus SubSource API Key.');
+  }
+}
+
+export async function searchSubsourceMovies(params: {
+  q?: string;
+  tmdbId?: number | null;
+  mediaType?: MediaType;
+  title?: string;
+  year?: string | number | null;
+  season?: number | null;
+}): Promise<SubsourceMovieSearchResponse> {
+  const qs = new URLSearchParams();
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  if (params.tmdbId && params.tmdbId > 0) qs.set('tmdbId', String(params.tmdbId));
+  if (params.mediaType) qs.set('mediaType', params.mediaType);
+  if (params.title?.trim()) qs.set('title', params.title.trim());
+  if (params.year !== undefined && params.year !== null && String(params.year).trim()) {
+    qs.set('year', String(params.year).trim());
+  }
+  if (params.season !== undefined && params.season !== null) {
+    qs.set('season', String(params.season));
+  }
+
+  const res = await fetch(buildUrl(`/api/admin/subsource/movies?${qs.toString()}`), {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as SubsourceMovieSearchResponse & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal mencari judul di SubSource API.');
+  }
+  return data;
+}
+
+export async function fetchSubsourceSubtitles(params: {
+  movieId: number;
+  lang?: 'all' | SubsourceAllowedLanguage;
+  q?: string;
+  page?: number;
+  limit?: number;
+}): Promise<SubsourceSubtitleListResponse> {
+  const qs = new URLSearchParams({
+    movieId: String(params.movieId),
+    lang: params.lang ?? 'all',
+    page: String(params.page ?? 1),
+    limit: String(params.limit ?? 40),
+  });
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+
+  const res = await fetch(buildUrl(`/api/admin/subsource/subtitles?${qs.toString()}`), {
+    credentials: 'include',
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as SubsourceSubtitleListResponse & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal memuat daftar subtitle dari SubSource.');
+  }
+  return data;
+}
+
+export async function stageSubsourceSubtitleToVps(input: {
+  subtitleId: number;
+  language: SubsourceAllowedLanguage;
+  releaseName?: string;
+  preferredEntry?: string;
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+}): Promise<SubsourceStageResponse> {
+  const res = await fetch(buildUrl('/api/admin/vps/subtitles/subsource'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({
+      subtitleId: input.subtitleId,
+      language: input.language,
+      ...(input.releaseName ? { releaseName: input.releaseName } : {}),
+      ...(input.preferredEntry ? { preferredEntry: input.preferredEntry } : {}),
+      ...(typeof input.seasonNumber === 'number' ? { seasonNumber: input.seasonNumber } : {}),
+      ...(typeof input.episodeNumber === 'number' ? { episodeNumber: input.episodeNumber } : {}),
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as SubsourceStageResponse & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal mengunduh subtitle SubSource ke server VPS.');
+  }
+  return data;
 }

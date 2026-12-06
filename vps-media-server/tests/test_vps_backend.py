@@ -1,7 +1,10 @@
+import io
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
+from app.subsource import decode_subtitle_to_utf8, extract_subtitle_from_subsource_payload
 from app.validators import (
     encode_rel_path_for_stream,
     extract_video_extension,
@@ -78,6 +81,74 @@ class TestVpsValidators(unittest.TestCase):
             "https://media.rich-isle.nyc.boxd.sh",
         )
         self.assertEqual(parsed, "encoded/Film Baru (2025).mp4")
+
+
+class TestSubsourceExtractor(unittest.TestCase):
+    def _make_zip(self, files: dict[str, bytes]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, content in files.items():
+                zf.writestr(name, content)
+        return buf.getvalue()
+
+    def test_extracts_single_srt_from_zip_and_ignores_macosx_junk(self) -> None:
+        srt_bytes = "1\n00:00:01,000 --> 00:00:03,000\nHalo dunia — mantap!\n".encode("cp1252")
+        archive = self._make_zip(
+            {
+                "__MACOSX/._movie.srt": b"junk",
+                "README.txt": b"subsource",
+                "Avengers.Endgame.2019.ID.srt": srt_bytes,
+            }
+        )
+        res = extract_subtitle_from_subsource_payload(archive)
+        self.assertFalse(res["requiresSelection"])
+        self.assertEqual(res["format"], "srt")
+        self.assertEqual(res["fileName"], "Avengers.Endgame.2019.ID.srt")
+        self.assertIn("Halo dunia", res["contentBytes"].decode("utf-8"))
+
+    def test_multi_file_pack_auto_matches_episode_or_requests_selection(self) -> None:
+        ep1 = b"1\n00:00:01,000 --> 00:00:03,000\nEpisode 1\n"
+        ep2 = b"1\n00:00:01,000 --> 00:00:03,000\nEpisode 2\n"
+        archive = self._make_zip(
+            {
+                "Breaking.Bad.S01E01.srt": ep1,
+                "Breaking.Bad.S01E02.srt": ep2,
+            }
+        )
+
+        # Without episode hint -> asks user to pick
+        need_pick = extract_subtitle_from_subsource_payload(archive)
+        self.assertTrue(need_pick["requiresSelection"])
+        self.assertEqual(len(need_pick["entries"]), 2)
+
+        # With episode hint -> auto picks S01E02
+        auto_ep2 = extract_subtitle_from_subsource_payload(
+            archive, season_number=1, episode_number=2
+        )
+        self.assertFalse(auto_ep2["requiresSelection"])
+        self.assertEqual(auto_ep2["fileName"], "Breaking.Bad.S01E02.srt")
+
+        # With explicit preferred_entry -> extracts exact match
+        explicit = extract_subtitle_from_subsource_payload(
+            archive, preferred_entry="Breaking.Bad.S01E01.srt"
+        )
+        self.assertFalse(explicit["requiresSelection"])
+        self.assertEqual(explicit["fileName"], "Breaking.Bad.S01E01.srt")
+
+    def test_rejects_zip_slip_and_unsafe_archive(self) -> None:
+        bad_zip = self._make_zip(
+            {
+                "../../etc/evil.srt": b"1\n00:00:01,000 --> 00:00:02,000\nHi\n",
+                "notes.txt": b"only text",
+            }
+        )
+        with self.assertRaises(ValueError):
+            extract_subtitle_from_subsource_payload(bad_zip)
+
+    def test_decodes_utf16_and_cp1252_to_utf8(self) -> None:
+        utf16 = "1\n00:00:01,000 --> 00:00:02,000\nCafé\n".encode("utf-16")
+        decoded = decode_subtitle_to_utf8(utf16).decode("utf-8")
+        self.assertIn("Café", decoded)
 
 
 if __name__ == "__main__":

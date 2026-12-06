@@ -82,6 +82,7 @@ interface PostFormDialogProps {
   vpsConfigured?: boolean;
   vpsReachable?: boolean;
   vpsBaseUrl?: string;
+  subsourceConfigured?: boolean;
   onSaved: () => void;
 }
 
@@ -121,6 +122,7 @@ export function PostFormDialog({
   vpsConfigured = false,
   vpsReachable = false,
   vpsBaseUrl = '',
+  subsourceConfigured = false,
   onSaved,
 }: PostFormDialogProps) {
   return (
@@ -135,6 +137,7 @@ export function PostFormDialog({
           vpsConfigured={vpsConfigured}
           vpsReachable={vpsReachable}
           vpsBaseUrl={vpsBaseUrl}
+          subsourceConfigured={subsourceConfigured}
           onClose={() => onOpenChange(false)}
           onSaved={onSaved}
         />
@@ -151,6 +154,7 @@ interface PostFormDialogBodyProps {
   vpsConfigured: boolean;
   vpsReachable: boolean;
   vpsBaseUrl: string;
+  subsourceConfigured: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -163,6 +167,7 @@ function PostFormDialogBody({
   vpsConfigured,
   vpsReachable,
   vpsBaseUrl,
+  subsourceConfigured,
   onClose,
   onSaved,
 }: PostFormDialogBodyProps) {
@@ -175,8 +180,18 @@ function PostFormDialogBody({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [applyingDetail, setApplyingDetail] = useState(false);
 
-  // Content identity & locked metadata state
+  // Content identity & locked metadata state (only Type & Release Year stay locked on TMDB switch)
   const [isContentLocked, setIsContentLocked] = useState(() => Boolean(editingPost));
+  const [previousSelection, setPreviousSelection] = useState<{
+    tmdbId: string;
+    mediaType: MediaType;
+    title: string;
+    releaseYear: string;
+    originalLanguage: string;
+    voteAverage: string;
+    thumbnailUrl: string;
+    backdropUrl: string;
+  } | null>(null);
   const [tmdbId, setTmdbId] = useState(() => (editingPost ? String(editingPost.tmdb_id) : ''));
   const [mediaType, setMediaType] = useState<MediaType>(editingPost?.media_type ?? 'movie');
   const [title, setTitle] = useState(editingPost?.title ?? '');
@@ -415,6 +430,7 @@ function PostFormDialogBody({
       }
 
       setIsContentLocked(true);
+      setPreviousSelection(null);
     } catch {
       if (!previewCard) {
         setError('Gagal menarik detail metadata dari TMDB.');
@@ -425,23 +441,53 @@ function PostFormDialogBody({
   };
 
   const handleResetSelectedContent = () => {
-    if (editingPost) return;
+    if (isContentLocked && tmdbId) {
+      setPreviousSelection({
+        tmdbId,
+        mediaType,
+        title,
+        releaseYear,
+        originalLanguage,
+        voteAverage,
+        thumbnailUrl,
+        backdropUrl,
+      });
+    }
     setIsContentLocked(false);
-    setTmdbId('');
-    setTitle('');
-    setMediaType('movie');
-    setReleaseYear('');
-    setOriginalLanguage('');
-    setVoteAverage('');
-    setThumbnailUrl('');
-    setBackdropUrl('');
-    setEpisodes([]);
-    setAvailableSeasons([1]);
-    setActiveSeason(1);
+    if (!editingPost) {
+      setTmdbId('');
+      setTitle('');
+      setMediaType('movie');
+      setReleaseYear('');
+      setOriginalLanguage('');
+      setVoteAverage('');
+      setThumbnailUrl('');
+      setBackdropUrl('');
+      setEpisodes([]);
+      setAvailableSeasons([1]);
+      setActiveSeason(1);
+    }
     setSearchInput('');
     setDebouncedInput('');
     setHighlightedIndex(0);
     setError(null);
+  };
+
+  const handleCancelSwitchContent = () => {
+    if (!previousSelection) return;
+    setTmdbId(previousSelection.tmdbId);
+    setMediaType(previousSelection.mediaType);
+    setTitle(previousSelection.title);
+    setReleaseYear(previousSelection.releaseYear);
+    setOriginalLanguage(previousSelection.originalLanguage);
+    setVoteAverage(previousSelection.voteAverage);
+    setThumbnailUrl(previousSelection.thumbnailUrl);
+    setBackdropUrl(previousSelection.backdropUrl);
+    setIsContentLocked(true);
+    setPreviousSelection(null);
+    setSearchInput('');
+    setDebouncedInput('');
+    setDropdownOpen(false);
   };
 
   const handleFetchSeasonEpisodesFromTmdb = async () => {
@@ -654,11 +700,12 @@ function PostFormDialogBody({
       .filter((s) => s.length > 0)
       .slice(0, 4);
 
+    const tmdbChangedOnEdit = Boolean(editingPost && parsedTmdbId !== editingPost.tmdb_id);
     const payload: SavePostInput = {
       tmdb_id: parsedTmdbId,
       media_type: mediaType,
       title: title.trim() || `TMDB #${parsedTmdbId}`,
-      slug: slug.trim() || undefined,
+      slug: tmdbChangedOnEdit ? undefined : slug.trim() || undefined,
       video_url: effectiveVideoUrl,
       video_servers: cleanedBackupServers,
       thumbnail_url: thumbnailUrl.trim(),
@@ -709,8 +756,8 @@ function PostFormDialogBody({
         </DialogTitle>
         <DialogDescription className="text-xs sm:text-sm">
           {editingPost
-            ? 'Perbarui tautan stream, episode, gambar, atau status publikasi.'
-            : 'Ketik judul atau TMDB ID untuk mengisi dan mengunci metadata secara otomatis.'}
+            ? 'Ganti data TMDB kapan saja atau perbarui tautan stream, episode, dan status publikasi. Hanya tipe konten & tahun rilis yang terkunci otomatis.'
+            : 'Ketik judul atau TMDB ID untuk mengisi metadata secara otomatis (tipe & tahun terkunci).'}
         </DialogDescription>
       </DialogHeader>
 
@@ -739,8 +786,17 @@ function PostFormDialogBody({
               {isContentLocked ? (
                 <span className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-300">
                   <Lock className="size-2.5" />
-                  Metadata Terkunci
+                  Tipe &amp; Tahun Terkunci
                 </span>
+              ) : previousSelection ? (
+                <button
+                  type="button"
+                  onClick={handleCancelSwitchContent}
+                  className="inline-flex cursor-pointer items-center gap-1 font-mono text-[10px] text-indigo-300 hover:text-indigo-200"
+                >
+                  <X className="size-2.5" />
+                  Batal Ganti
+                </button>
               ) : null}
             </div>
 
@@ -774,22 +830,15 @@ function PostFormDialogBody({
                   </div>
                 </div>
 
-                {!editingPost ? (
-                  <button
-                    type="button"
-                    onClick={handleResetSelectedContent}
-                    aria-label="Ganti pilihan konten"
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
-                  >
-                    <RefreshCw className="size-3" />
-                    Ganti
-                  </button>
-                ) : (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-card/80 px-2.5 py-1 font-mono text-[10px] text-zinc-400">
-                    <Lock className="size-2.5" />
-                    Terkunci
-                  </span>
-                )}
+                <button
+                  type="button"
+                  onClick={handleResetSelectedContent}
+                  aria-label="Ganti pilihan konten TMDB"
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <RefreshCw className="size-3" />
+                  Ganti TMDB
+                </button>
               </div>
             ) : (
               <div className="relative">
@@ -951,6 +1000,25 @@ function PostFormDialogBody({
               </div>
             ) : null}
           </div>
+
+          {/* Editable Display Title once TMDB item is chosen */}
+          {isContentLocked ? (
+            <div>
+              <label
+                htmlFor="cms-post-title"
+                className="mb-1 block text-[11px] font-medium text-zinc-400"
+              >
+                Judul Konten (Dapat Diedit)
+              </label>
+              <Input
+                id="cms-post-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Judul film atau serial..."
+                className="h-9 text-xs sm:text-sm"
+              />
+            </div>
+          ) : null}
 
           {/* Locked Critical Fields: Media Type (Movie / TV) & Release Year */}
           <div className="grid grid-cols-2 gap-3">
@@ -1799,6 +1867,21 @@ function PostFormDialogBody({
             vpsReachable={vpsReachable}
             gdriveConnected={gdriveConnected}
             gdriveAccountEmail={gdriveAccountEmail}
+            subsourceConfigured={subsourceConfigured}
+            tmdbContext={{
+              tmdbId: hasValidTmdbId ? parsedTmdbIdNum : null,
+              mediaType,
+              title,
+              releaseYear: releaseYear || null,
+              seasonNumber:
+                encodeTarget?.kind === 'episode' || encodeTarget?.kind === 'episode-backup'
+                  ? encodeTarget.seasonNumber
+                  : null,
+              episodeNumber:
+                encodeTarget?.kind === 'episode' || encodeTarget?.kind === 'episode-backup'
+                  ? encodeTarget.episodeNumber
+                  : null,
+            }}
             onCompleteSelectUrl={handleApplyEncodedVideo}
           />
         </>

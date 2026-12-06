@@ -408,3 +408,86 @@ export interface VpsJobRecord {
   error: string | null;
   result: VpsJobResult | null;
 }
+
+export type SubsourceAllowedLanguage = 'indonesian' | 'english';
+
+export interface SubsourceStatusResponse {
+  configured: boolean;
+  hasApiKey: boolean;
+  apiKeyMasked: string | null;
+  source: 'd1' | 'env' | 'none';
+  verified: boolean | null;
+  error: string | null;
+}
+
+export interface SubsourceMovieItem {
+  movieId: number;
+  title: string;
+  alternateTitle: string | null;
+  type: 'movie' | 'tvseries';
+  releaseYear: number | null;
+  imdbId: string | null;
+  season: number | null;
+  subtitleCount: number;
+  posterUrl: string | null;
+  subsourceLink: string | null;
+}
+
+export interface SubsourceMovieSearchResponse {
+  ok: boolean;
+  matchMethod: 'imdb' | 'text';
+  imdbId: string | null;
+  movies: SubsourceMovieItem[];
+}
+
+export interface SubsourceSubtitleItem {
+  subtitleId: number;
+  movieId: number;
+  language: SubsourceAllowedLanguage;
+  isoLang: 'ind' | 'eng';
+  languageLabel: 'Indonesia' | 'English';
+  releaseInfo: string[];
+  primaryRelease: string;
+  commentary: string | null;
+  files: number;
+  size: number | null;
+  downloads: number;
+  hearingImpaired: boolean;
+  foreignParts: boolean;
+  productionType: string | null;
+  releaseType: string | null;
+  preview: string | null;
+  uploader: string | null;
+  createdAt: string | null;
+}
+
+export interface SubsourceSubtitleListResponse {
+  ok: boolean;
+  movieId: number;
+  allowedLanguages: SubsourceAllowedLanguage[];
+  subtitles: SubsourceSubtitleItem[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+}
+
+export interface SubsourceArchiveEntry {
+  entryName: string;
+  fileName: string;
+  format: 'srt' | 'vtt' | 'ass';
+  sizeBytes: number;
+}
+
+export interface SubsourceStageResponse {
+  ok: boolean;
+  requiresSelection?: boolean;
+  subtitleId?: number;
+  language: SubsourceAllowedLanguage;
+  isoLang: 'ind' | 'eng';
+  languageLabel: 'Indonesia' | 'English';
+  subtitle?: VpsUploadedSubtitle;
+  entries?: SubsourceArchiveEntry[];
+}
