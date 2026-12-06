@@ -189,60 +189,62 @@ export function S3BucketSettingsCard({
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-elevated/45 p-3.5">
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-card text-amber-300">
-            <Cloud className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="text-xs font-semibold text-white sm:text-sm">
-                S3 Bucket Storage ({status?.provider || 'Ceph / S3'})
-              </h3>
-              {isLoading ? (
-                <Badge variant="muted">Memeriksa...</Badge>
-              ) : configured && reachable ? (
-                <Badge variant="emerald">
-                  <CheckCircle2 className="size-2.5" />
-                  Terhubung
-                </Badge>
-              ) : configured ? (
-                <Badge variant="amber">
-                  <AlertTriangle className="size-2.5" />
-                  Periksa Koneksi
-                </Badge>
-              ) : (
-                <Badge variant="muted">Belum Diatur</Badge>
-              )}
-              {configured && status?.source === 'env' ? (
-                <Badge variant="glass">Env Secret</Badge>
-              ) : null}
-            </div>
-            <p className="mt-0.5 text-[11px] text-zinc-400">
-              {configured && reachable
-                ? 'Browsing video bucket S3 & tujuan upload hasil Encode/Subtitle aktif di form konten.'
-                : 'Hubungkan S3-compatible bucket (Hugging Face Ceph, AWS S3, R2, MinIO) untuk browsing & upload video.'}
-            </p>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-card text-amber-300">
+              <Cloud className="size-3.5" />
+            </span>
+            <h3 className="text-xs font-semibold text-white sm:text-sm">
+              S3 Bucket Storage ({status?.provider || 'Ceph / S3'})
+            </h3>
+            {isLoading ? (
+              <Badge variant="muted">Memeriksa...</Badge>
+            ) : configured && reachable ? (
+              <Badge variant="emerald">
+                <CheckCircle2 className="size-2.5" />
+                Terhubung
+              </Badge>
+            ) : configured ? (
+              <Badge variant="amber">
+                <AlertTriangle className="size-2.5" />
+                Periksa Koneksi
+              </Badge>
+            ) : (
+              <Badge variant="muted">Belum Diatur</Badge>
+            )}
+            {configured && status?.source === 'env' ? (
+              <Badge variant="glass">Env Secret</Badge>
+            ) : null}
           </div>
+
+          <button
+            type="button"
+            onClick={onStatusChange}
+            disabled={isLoading}
+            title="Periksa ulang status S3 Bucket"
+            aria-label="Periksa ulang status S3 Bucket"
+            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-400 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+          >
+            <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onStatusChange}
-          disabled={isLoading}
-          title="Periksa ulang status S3 Bucket"
-          aria-label="Periksa ulang status S3 Bucket"
-          className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-400 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
-        >
-          <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
-        </button>
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          {configured && reachable
+            ? 'Browsing video bucket S3 & tujuan upload hasil Encode/Subtitle aktif di form konten.'
+            : 'Hubungkan S3-compatible bucket (Hugging Face Ceph, AWS S3, R2, MinIO) untuk browsing & upload video.'}
+        </p>
       </div>
 
       {/* Online Status Summary */}
       {configured && reachable ? (
-        <div className="space-y-2 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <code className="truncate font-mono text-[11px] text-amber-100">
+        <div className="space-y-2 rounded-xl border border-amber-500/25 bg-amber-500/8 p-3">
+          <div className="flex items-center justify-between gap-2.5">
+            <code
+              className="min-w-0 flex-1 truncate font-mono text-[11px] text-amber-100"
+              title={status?.endpoint}
+            >
               {status?.endpoint}
             </code>
             <Button
@@ -253,7 +255,7 @@ export function S3BucketSettingsCard({
                 setMode('manual');
                 setEditing((prev) => !prev);
               }}
-              className="h-7 px-2.5 text-[11px]"
+              className="h-7 shrink-0 px-2.5 text-[11px]"
             >
               {editing ? 'Tutup' : 'Ubah'}
             </Button>

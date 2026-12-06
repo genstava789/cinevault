@@ -7,30 +7,83 @@ export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
+export interface DialogContentProps extends React.ComponentPropsWithoutRef<
+  typeof DialogPrimitive.Content
+> {
+  mobileSheet?: boolean;
+}
+
 export const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
-  <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm transition-opacity" />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        'fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[94vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl p-6 text-foreground glass-panel focus:outline-none',
-        className
-      )}
-      {...props}
-    >
-      {children}
-      <DialogPrimitive.Close
-        aria-label="Tutup"
-        className="absolute top-4 right-4 rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+  DialogContentProps
+>(({ className, children, mobileSheet = false, style, ...props }, ref) => {
+  const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  const dragStartYRef = React.useRef<number | null>(null);
+  const [dragOffsetY, setDragOffsetY] = React.useState(0);
+
+  return (
+    <DialogPrimitive.Portal>
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm transition-opacity" />
+      <DialogPrimitive.Content
+        ref={ref}
+        style={
+          mobileSheet && dragOffsetY > 0
+            ? { transform: `translateY(${dragOffsetY}px)`, ...style }
+            : style
+        }
+        className={cn(
+          mobileSheet
+            ? 'fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-white/12 bg-card text-foreground shadow-2xl focus:outline-none sm:top-1/2 sm:right-auto sm:bottom-auto sm:left-1/2 sm:max-h-[90dvh] sm:w-[94vw] sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:border-line'
+            : 'fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[94vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl p-6 text-foreground glass-panel focus:outline-none',
+          className
+        )}
+        {...props}
       >
-        <X className="size-4" />
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </DialogPrimitive.Portal>
-));
+        {mobileSheet ? (
+          <div
+            onTouchStart={(e) => {
+              dragStartYRef.current = e.touches[0]?.clientY ?? null;
+              setDragOffsetY(0);
+            }}
+            onTouchMove={(e) => {
+              if (dragStartYRef.current === null) return;
+              const delta = (e.touches[0]?.clientY ?? 0) - dragStartYRef.current;
+              if (delta > 0) {
+                setDragOffsetY(delta);
+              }
+            }}
+            onTouchEnd={() => {
+              if (dragOffsetY > 72) {
+                closeRef.current?.click();
+              }
+              dragStartYRef.current = null;
+              setDragOffsetY(0);
+            }}
+            onTouchCancel={() => {
+              dragStartYRef.current = null;
+              setDragOffsetY(0);
+            }}
+            aria-hidden="true"
+            className="flex shrink-0 cursor-grab touch-none justify-center pt-2.5 pb-1 active:cursor-grabbing sm:hidden"
+          >
+            <span className="h-1.5 w-10 rounded-full bg-white/20" />
+          </div>
+        ) : null}
+        {children}
+        <DialogPrimitive.Close
+          ref={closeRef}
+          aria-label="Tutup"
+          className={cn(
+            'absolute z-20 rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white',
+            mobileSheet ? 'top-3.5 right-3.5 sm:top-4 sm:right-4' : 'top-4 right-4'
+          )}
+        >
+          <X className="size-4" />
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </DialogPrimitive.Portal>
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  HardDrive,
   KeyRound,
   Link2,
   Loader2,
@@ -23,8 +24,12 @@ interface VpsBackendSettingsCardProps {
   onStatusChange: () => void;
 }
 
-function formatGigabytes(bytes: number | null | undefined): string | null {
-  if (!bytes || bytes <= 0) return null;
+function formatStorageBytes(bytes: number | null | undefined): string | null {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return null;
+  const tb = bytes / (1024 * 1024 * 1024 * 1024);
+  if (tb >= 1) {
+    return `${tb >= 10 ? tb.toFixed(1) : tb.toFixed(2)} TB`;
+  }
   const gb = bytes / (1024 * 1024 * 1024);
   return `${gb >= 10 ? gb.toFixed(1) : gb.toFixed(2)} GB`;
 }
@@ -44,7 +49,23 @@ export function VpsBackendSettingsCard({
   const configured = Boolean(status?.configured);
   const reachable = Boolean(status?.reachable);
   const health = status?.health;
-  const freeDisk = formatGigabytes(health?.disk?.freeBytes);
+  const freeBytes = health?.disk?.freeBytes ?? null;
+  const totalBytes = health?.disk?.totalBytes ?? null;
+  const freeDisk = formatStorageBytes(freeBytes);
+  const totalDisk = formatStorageBytes(totalBytes);
+  const usedBytes =
+    typeof totalBytes === 'number' &&
+    totalBytes > 0 &&
+    typeof freeBytes === 'number' &&
+    freeBytes >= 0
+      ? Math.max(0, totalBytes - freeBytes)
+      : null;
+  const usedDisk =
+    usedBytes !== null ? (usedBytes === 0 ? '0 GB' : formatStorageBytes(usedBytes)) : null;
+  const usedPercent =
+    typeof totalBytes === 'number' && totalBytes > 0 && usedBytes !== null
+      ? Math.min(100, Math.max(0, Math.round((usedBytes / totalBytes) * 100)))
+      : null;
 
   const showForm = !configured || !reachable || editing;
 
@@ -105,70 +126,68 @@ export function VpsBackendSettingsCard({
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-elevated/45 p-3.5">
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-card text-sky-300">
-            <Server className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="text-xs font-semibold text-white sm:text-sm">
-                Backend VPS (FastAPI)
-              </h3>
-              {isLoading ? (
-                <Badge variant="muted">Memeriksa...</Badge>
-              ) : configured && reachable ? (
-                <Badge variant="emerald">
-                  <CheckCircle2 className="size-2.5" />
-                  Online
-                </Badge>
-              ) : configured ? (
-                <Badge variant="amber">
-                  <AlertTriangle className="size-2.5" />
-                  Offline / Tidak Terjangkau
-                </Badge>
-              ) : (
-                <Badge variant="muted">Belum Diatur</Badge>
-              )}
-            </div>
-            <p className="mt-0.5 text-[11px] text-zinc-400">
-              {configured && reachable
-                ? 'Upload from Server (VPS), aria2c, Encode AAC & Softsub aktif di form konten.'
-                : 'Hubungkan server FastAPI VPS untuk browsing lokal, download aria2c, encode FFmpeg & mkvmerge.'}
-            </p>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-card text-sky-300">
+              <Server className="size-3.5" />
+            </span>
+            <h3 className="text-xs font-semibold text-white sm:text-sm">Backend VPS (FastAPI)</h3>
+            {isLoading ? (
+              <Badge variant="muted">Memeriksa...</Badge>
+            ) : configured && reachable ? (
+              <Badge variant="emerald">
+                <CheckCircle2 className="size-2.5" />
+                Online
+              </Badge>
+            ) : configured ? (
+              <Badge variant="amber">
+                <AlertTriangle className="size-2.5" />
+                Offline / Tidak Terjangkau
+              </Badge>
+            ) : (
+              <Badge variant="muted">Belum Diatur</Badge>
+            )}
           </div>
+
+          <button
+            type="button"
+            onClick={onStatusChange}
+            disabled={isLoading}
+            title="Periksa ulang status VPS"
+            aria-label="Periksa ulang status VPS"
+            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-400 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+          >
+            <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onStatusChange}
-          disabled={isLoading}
-          title="Periksa ulang status VPS"
-          aria-label="Periksa ulang status VPS"
-          className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-400 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
-        >
-          <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
-        </button>
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          {configured && reachable
+            ? 'Upload from Server (VPS), aria2c, Encode AAC & Softsub aktif di form konten.'
+            : 'Hubungkan server FastAPI VPS untuk browsing lokal, download aria2c, encode FFmpeg & mkvmerge.'}
+        </p>
       </div>
 
-      {/* Online Status Summary & Binary Readiness */}
+      {/* Online Status Summary, Binary Readiness & Disk Storage Bar */}
       {configured && reachable && health ? (
-        <div className="space-y-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <code className="truncate font-mono text-[11px] text-emerald-100">
+        <div className="space-y-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 p-3">
+          <div className="flex items-center justify-between gap-2.5">
+            <code
+              className="min-w-0 flex-1 truncate font-mono text-[11px] text-emerald-100"
+              title={status?.baseUrl}
+            >
               {status?.baseUrl}
             </code>
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="glass"
-                size="sm"
-                onClick={() => setEditing((prev) => !prev)}
-                className="h-7 px-2.5 text-[11px]"
-              >
-                {editing ? 'Tutup' : 'Ubah'}
-              </Button>
-            </div>
+            <Button
+              type="button"
+              variant="glass"
+              size="sm"
+              onClick={() => setEditing((prev) => !prev)}
+              className="h-7 shrink-0 px-2.5 text-[11px]"
+            >
+              {editing ? 'Tutup' : 'Ubah'}
+            </Button>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
@@ -181,8 +200,47 @@ export function VpsBackendSettingsCard({
             <Badge variant={health.tools?.aria2c?.available ? 'emerald' : 'amber'}>
               aria2c {health.tools?.aria2c?.available ? '✓' : '✗'}
             </Badge>
-            {freeDisk ? <Badge variant="glass">Disk bebas: {freeDisk}</Badge> : null}
           </div>
+
+          {freeDisk ? (
+            <div className="rounded-lg border border-white/10 bg-black/35 px-2.5 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10px]">
+                <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                  <HardDrive className="size-3 shrink-0 text-emerald-300" />
+                  <span>
+                    Disk bebas: <strong className="font-semibold text-white">{freeDisk}</strong>
+                  </span>
+                </span>
+                {usedPercent !== null && usedDisk && totalDisk ? (
+                  <span className="text-zinc-400">
+                    {usedPercent}% terpakai ({usedDisk} / {totalDisk})
+                  </span>
+                ) : null}
+              </div>
+              {usedPercent !== null ? (
+                <div
+                  role="progressbar"
+                  aria-label="Kapasitas penyimpanan VPS terpakai"
+                  aria-valuenow={usedPercent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10"
+                >
+                  <div
+                    className={cn(
+                      'h-full rounded-full transition-all duration-300',
+                      usedPercent >= 90
+                        ? 'bg-rose-400'
+                        : usedPercent >= 75
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-400'
+                    )}
+                    style={{ width: `${Math.max(3, usedPercent)}%` }}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 

@@ -1,10 +1,13 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
 import { dismissToast, subscribeToasts, type ToastItem } from '@/lib/uiPrompt';
 import { cn } from '@/lib/utils';
 
 export function ToastViewport() {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const location = useLocation();
+  const isAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
 
   useEffect(() => subscribeToasts(setItems), []);
 
@@ -14,7 +17,10 @@ export function ToastViewport() {
     <div
       aria-live="polite"
       aria-atomic="true"
-      className="pointer-events-none fixed inset-x-4 bottom-20 z-[100] flex flex-col items-center gap-2 md:inset-x-auto md:right-8 md:bottom-8 md:items-end"
+      className={cn(
+        'pointer-events-none fixed inset-x-4 z-[100] flex flex-col items-center gap-2 md:inset-x-auto md:right-8 md:bottom-8 md:items-end',
+        isAdminRoute ? 'bottom-6' : 'bottom-20'
+      )}
     >
       {items.map((item) => (
         <div

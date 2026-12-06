@@ -3,6 +3,7 @@ import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
+  ArrowUpRight,
   Bookmark,
   ChevronRight,
   Film,
@@ -109,6 +110,7 @@ export function Navbar() {
   const sessionUser = authQuery.data?.authenticated ? authQuery.data.user : null;
   const isAuthenticated = Boolean(sessionUser);
   const isAdmin = sessionUser?.role === 'admin';
+  const isAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
 
   const openAuthModal = (mode: AuthModalMode) => {
     setAuthMounted(true);
@@ -272,7 +274,7 @@ export function Navbar() {
               className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-rose-400 transition-colors hover:bg-rose-500/10 focus:bg-rose-500/10 focus:outline-none"
             >
               <LogOut className="size-4 shrink-0" />
-              <span>Logout</span>
+              <span>Keluar</span>
             </DropdownMenuPrimitive.Item>
           ) : (
             <DropdownMenuPrimitive.Item asChild>
@@ -342,6 +344,16 @@ export function Navbar() {
           </Link>
 
           <div className="flex items-center gap-1 sm:gap-1.5">
+            {isAdminRoute ? (
+              <Link
+                to="/"
+                className="mr-0.5 inline-flex h-7 items-center gap-1 rounded-full border border-line bg-elevated/80 px-2.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white active:scale-95"
+              >
+                <span>Lihat Web</span>
+                <ArrowUpRight className="size-3 text-indigo-300" />
+              </Link>
+            ) : null}
+
             {isAdmin ? (
               <Suspense fallback={null}>
                 <AdminNotificationBell variant="mobile" />
@@ -353,7 +365,7 @@ export function Navbar() {
                 <button
                   type="button"
                   aria-label="Menu akun"
-                  className="relative grid size-10 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white focus:outline-none active:scale-95"
+                  className="relative grid size-9 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white focus:outline-none active:scale-95 sm:size-10"
                 >
                   <User className="h-5 w-5" strokeWidth={1.75} />
                 </button>
@@ -363,7 +375,7 @@ export function Navbar() {
 
             <button
               type="button"
-              className="grid size-10 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white active:scale-95"
+              className="grid size-9 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white active:scale-95 sm:size-10"
               onClick={() => setDrawerOpen(true)}
               aria-label="Buka menu navigasi"
             >
@@ -680,46 +692,50 @@ export function Navbar() {
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <nav
-        aria-label="Navigasi Mobile"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-neutral-950/88 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
-      >
-        <div className="mx-auto grid h-16 max-w-md grid-cols-5 items-center px-1.5">
-          {mobileBottomNavItems.map((item) => {
-            const Icon = item.icon;
-            const active = isNavActive(item.to);
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={cn(
-                  'relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
-                  active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
-                )}
-              >
-                {active ? (
-                  <span className="absolute top-0 h-0.5 w-7 rounded-full bg-indigo-400" />
-                ) : null}
-                <Icon className={cn('size-4.5', active ? 'text-indigo-400' : 'text-zinc-400')} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+      {/* Mobile Bottom Navigation Bar (hidden on /admin CMS Studio) */}
+      {!isAdminRoute ? (
+        <nav
+          aria-label="Navigasi Mobile"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-neutral-950/88 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+        >
+          <div className="mx-auto grid h-16 max-w-md grid-cols-5 items-center px-1.5">
+            {mobileBottomNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = isNavActive(item.to);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={cn(
+                    'relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
+                    active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                  )}
+                >
+                  {active ? (
+                    <span className="absolute top-0 h-0.5 w-7 rounded-full bg-indigo-400" />
+                  ) : null}
+                  <Icon className={cn('size-4.5', active ? 'text-indigo-400' : 'text-zinc-400')} />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
 
-          <button
-            type="button"
-            onClick={() => openSearch(true)}
-            className={cn(
-              'relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
-              searchOpen ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
-            )}
-          >
-            <Search className={cn('size-4.5', searchOpen ? 'text-indigo-400' : 'text-zinc-400')} />
-            <span>Cari</span>
-          </button>
-        </div>
-      </nav>
+            <button
+              type="button"
+              onClick={() => openSearch(true)}
+              className={cn(
+                'relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
+                searchOpen ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              <Search
+                className={cn('size-4.5', searchOpen ? 'text-indigo-400' : 'text-zinc-400')}
+              />
+              <span>Cari</span>
+            </button>
+          </div>
+        </nav>
+      ) : null}
     </>
   );
 }

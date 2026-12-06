@@ -1,8 +1,12 @@
+import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  ArrowUpRight,
   CalendarClock,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Edit3,
   ExternalLink,
   Film,
@@ -430,18 +434,98 @@ export function AdminPage() {
   const vpsBaseUrl = vpsStatusQuery.data?.baseUrl ?? '';
   const subsourceConfigured = Boolean(subsourceStatusQuery.data?.configured);
   const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
+  const dbActive = capabilitiesQuery.data?.dbConfigured !== false;
+  const s3Healthy = s3Configured ? s3Reachable : s3Enabled;
+  const s3Warning = s3Configured && !s3Reachable;
+  const gdriveWarning = Boolean(gdriveStatusQuery.data?.configured && !gdriveConnected);
+  const vpsHealthy = vpsConfigured && vpsReachable;
+  const vpsWarning = vpsConfigured && !vpsReachable;
+
+  const systemStatuses: {
+    id: string;
+    name: string;
+    state: 'ok' | 'warn' | 'idle';
+    detail: string;
+  }[] = [
+    {
+      id: 'd1',
+      name: 'D1 Serverless',
+      state: dbActive ? 'ok' : 'warn',
+      detail: dbActive ? 'Aktif' : 'Belum Diatur',
+    },
+    {
+      id: 's3',
+      name: 'S3 Bucket',
+      state: s3Warning ? 'warn' : s3Healthy ? 'ok' : 'idle',
+      detail: s3Configured
+        ? s3Reachable
+          ? s3DefaultBucket || 'Terhubung'
+          : 'Perlu Cek'
+        : s3Enabled
+          ? 'Upload Aktif'
+          : 'URL CDN Mode',
+    },
+    {
+      id: 'gdrive',
+      name: 'Google Drive',
+      state: gdriveConnected ? 'ok' : gdriveWarning ? 'warn' : 'idle',
+      detail: gdriveConnected
+        ? gdriveAccountEmail || 'Terhubung'
+        : gdriveWarning
+          ? 'JSON Siap'
+          : 'Belum Diatur',
+    },
+    {
+      id: 'vps',
+      name: 'Backend VPS',
+      state: vpsWarning ? 'warn' : vpsHealthy ? 'ok' : 'idle',
+      detail: vpsConfigured ? (vpsReachable ? 'Online' : 'Offline') : 'Belum Diatur',
+    },
+    {
+      id: 'subsource',
+      name: 'SubSource API',
+      state: subsourceConfigured ? 'ok' : 'idle',
+      detail: subsourceConfigured ? 'Aktif' : 'Belum Diatur',
+    },
+  ];
+
+  const activeSystemsCount = systemStatuses.filter((s) => s.state === 'ok').length;
+  const hasSystemWarning = systemStatuses.some((s) => s.state === 'warn');
   const rangeStart = totalItems === 0 ? 0 : (safePage - 1) * POSTS_PER_PAGE + 1;
   const rangeEnd = Math.min(safePage * POSTS_PER_PAGE, totalItems);
 
   const categoryTabs: {
     value: CategoryTab;
     label: string;
+    shortLabel?: string;
     icon: typeof Layers;
     count?: number;
   }[] = [
-    { value: 'all', label: 'Semua Konten', icon: Layers, count: stats?.totalAll },
+    {
+      value: 'all',
+      label: 'Semua Konten',
+      shortLabel: 'Semua',
+      icon: Layers,
+      count: stats?.totalAll,
+    },
     { value: 'movie', label: 'Movie', icon: Film, count: stats?.totalMovies },
     { value: 'tv', label: 'TV Series', icon: Tv, count: stats?.totalTv },
+  ];
+
+  const statusOptions: {
+    value: PostStatus | 'all';
+    label: string;
+    dotClass: string;
+    count?: number;
+  }[] = [
+    { value: 'all', label: 'Semua Status', dotClass: 'bg-indigo-400', count: stats?.totalAll },
+    {
+      value: 'published',
+      label: 'Published',
+      dotClass: 'bg-emerald-400',
+      count: stats?.totalPublished,
+    },
+    { value: 'draft', label: 'Draft', dotClass: 'bg-amber-400', count: stats?.totalDraft },
   ];
 
   const openCreateModal = () => {
@@ -455,7 +539,7 @@ export function AdminPage() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-24 sm:px-6 md:px-10 md:pt-28 md:pb-16 lg:px-14">
+    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-18 pb-10 sm:px-6 md:px-10 md:pt-28 md:pb-16 lg:px-14">
       {/* Pending New-Post Draft Ready Banner (auto-filled from completed VPS/Drive upload) */}
       {pendingDraft?.appliedStreamUrl ? (
         <div className="mb-5 flex flex-col items-start justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:flex-row sm:items-center">
@@ -481,12 +565,7 @@ export function AdminPage() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => clearPendingPostDraft()}
-            >
+            <Button type="button" variant="ghost" size="sm" onClick={() => clearPendingPostDraft()}>
               Buang
             </Button>
             <Button
@@ -528,102 +607,190 @@ export function AdminPage() {
       ) : null}
 
       {/* Studio Header */}
-      <header className="mb-6 flex flex-col justify-between gap-4 border-b border-line pb-6 lg:flex-row lg:items-end">
-        <div className="space-y-2">
+      <header className="mb-4 flex flex-col justify-between gap-3.5 border-b border-line pb-4 sm:mb-5 sm:pb-5 lg:flex-row lg:items-end">
+        <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="eyebrow">Dashboard Admin</span>
-            <Badge variant="emerald">D1 Serverless</Badge>
-            <Badge variant={s3Configured ? (s3Reachable ? 'amber' : 'muted') : s3Enabled ? 'accent' : 'muted'}>
-              {s3Configured
-                ? s3Reachable
-                  ? `S3 Bucket (${s3DefaultBucket || 'Aktif'})`
-                  : 'S3 Perlu Cek'
-                : s3Enabled
-                  ? 'S3 Upload Aktif'
-                  : 'URL CDN Mode'}
-            </Badge>
-            {gdriveConnected ? <Badge variant="emerald">Google Drive Aktif</Badge> : null}
-            {vpsConfigured ? (
-              <Badge variant={vpsReachable ? 'sky' : 'amber'}>
-                {vpsReachable ? 'VPS Online' : 'VPS Offline'}
-              </Badge>
-            ) : null}
-            {subsourceConfigured ? <Badge variant="emerald">SubSource Aktif</Badge> : null}
+            <DropdownMenuPrimitive.Root>
+              <DropdownMenuPrimitive.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Lihat detail status layanan sistem"
+                  className={cn(
+                    'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] leading-none font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
+                    hasSystemWarning
+                      ? 'border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                      : 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full',
+                      hasSystemWarning ? 'bg-amber-400' : 'bg-emerald-400'
+                    )}
+                  />
+                  <span>
+                    {hasSystemWarning
+                      ? `Perlu Cek Sistem (${activeSystemsCount}/${systemStatuses.length})`
+                      : activeSystemsCount === systemStatuses.length
+                        ? `Semua Sistem Normal (${activeSystemsCount}/${systemStatuses.length})`
+                        : `Sistem Aktif (${activeSystemsCount}/${systemStatuses.length})`}
+                  </span>
+                  <ChevronDown className="size-3 opacity-70" />
+                </button>
+              </DropdownMenuPrimitive.Trigger>
+              <DropdownMenuPrimitive.Portal>
+                <DropdownMenuPrimitive.Content
+                  side="bottom"
+                  align="start"
+                  sideOffset={6}
+                  collisionPadding={12}
+                  className="z-50 w-[min(17.5rem,calc(100vw-2rem))] rounded-2xl border border-line bg-card/98 p-2.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
+                >
+                  <p className="px-2 pb-1.5 eyebrow">Status Integrasi Sistem</p>
+                  <div className="space-y-1">
+                    {systemStatuses.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-elevated/60 px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
+                          <span
+                            className={cn(
+                              'size-2 shrink-0 rounded-full',
+                              item.state === 'ok'
+                                ? 'bg-emerald-400'
+                                : item.state === 'warn'
+                                  ? 'bg-amber-400'
+                                  : 'bg-zinc-500'
+                            )}
+                          />
+                          <span>{item.name}</span>
+                        </span>
+                        <span
+                          className={cn(
+                            'max-w-[7.5rem] truncate font-mono text-[10px]',
+                            item.state === 'ok'
+                              ? 'text-emerald-300'
+                              : item.state === 'warn'
+                                ? 'text-amber-300'
+                                : 'text-zinc-400'
+                          )}
+                          title={item.detail}
+                        >
+                          {item.detail}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="my-2 h-px bg-line" />
+                  <DropdownMenuPrimitive.Item
+                    onSelect={() => openSettingsModal()}
+                    className="flex cursor-pointer items-center justify-between rounded-xl bg-primary/15 px-2.5 py-2 text-xs font-medium text-indigo-200 transition-colors hover:bg-primary/25 hover:text-white focus:bg-primary/25 focus:outline-none"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Settings2 className="size-3.5 text-indigo-300" />
+                      <span>Pengaturan Global CMS</span>
+                    </span>
+                    <ArrowUpRight className="size-3.5" />
+                  </DropdownMenuPrimitive.Item>
+                </DropdownMenuPrimitive.Content>
+              </DropdownMenuPrimitive.Portal>
+            </DropdownMenuPrimitive.Root>
           </div>
           <div>
             <h1 className="text-2xl font-medium tracking-[-0.04em] text-white sm:text-3xl">
               CMS Studio
             </h1>
-            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+            <p className="mt-1 hidden text-xs text-zinc-400 sm:block sm:text-sm">
               Kelola katalog film &amp; serial TV dengan integrasi metadata TMDB, multi-server, dan
               jadwal rilis.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="glass" size="sm" onClick={openSettingsModal}>
-            <Settings2 className="size-3.5 text-indigo-300" />
-            Pengaturan
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <Button asChild variant="outline" size="sm" className="hidden h-9 px-3.5 md:inline-flex">
+            <Link to="/">
+              <span>Lihat Web</span>
+              <ArrowUpRight className="size-3.5 text-indigo-300" />
+            </Link>
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => void handleLogout()}>
-            <LogOut className="size-3.5" />
-            Keluar
-          </Button>
-          <Button type="button" size="sm" onClick={openCreateModal} className="h-9 px-4">
+          <Button
+            type="button"
+            size="sm"
+            onClick={openCreateModal}
+            className="h-10 flex-1 px-4 text-xs sm:h-9 sm:flex-initial"
+          >
             <Plus className="size-4" />
             Tambah Konten
+          </Button>
+          <Button
+            type="button"
+            variant="glass"
+            size="sm"
+            onClick={openSettingsModal}
+            aria-label="Pengaturan Global CMS"
+            title="Pengaturan Global CMS"
+            className="h-10 w-10 shrink-0 px-0 sm:h-9 sm:w-auto sm:px-3.5"
+          >
+            <Settings2 className="size-4 text-indigo-300 sm:size-3.5" />
+            <span className="hidden sm:inline">Pengaturan</span>
           </Button>
         </div>
       </header>
 
-      {/* Quick Summary Metrics */}
+      {/* Quick Summary Metrics (compact ~30% reduced height) */}
       {stats ? (
         <section
           aria-label="Ringkasan katalog"
-          className="mb-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3"
+          className="mb-3.5 grid grid-cols-2 gap-2 sm:mb-4 sm:grid-cols-4 sm:gap-2.5"
         >
-          <div className="rounded-2xl border border-line bg-card px-4 py-3">
-            <p className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+          <div className="rounded-xl border border-line bg-card px-3 py-2">
+            <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
               Total Konten
             </p>
-            <p className="mt-1 font-mono text-xl font-semibold text-white">{stats.totalAll}</p>
+            <p className="mt-1 font-mono text-base leading-none font-semibold text-white sm:text-lg">
+              {stats.totalAll}
+            </p>
           </div>
-          <div className="rounded-2xl border border-line bg-card px-4 py-3">
-            <p className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+          <div className="rounded-xl border border-line bg-card px-3 py-2">
+            <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
               Movie / Film
             </p>
-            <p className="mt-1 font-mono text-xl font-semibold text-indigo-300">
+            <p className="mt-1 font-mono text-base leading-none font-semibold text-indigo-300 sm:text-lg">
               {stats.totalMovies}
             </p>
           </div>
-          <div className="rounded-2xl border border-line bg-card px-4 py-3">
-            <p className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+          <div className="rounded-xl border border-line bg-card px-3 py-2">
+            <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
               TV Series
             </p>
-            <p className="mt-1 font-mono text-xl font-semibold text-sky-300">{stats.totalTv}</p>
+            <p className="mt-1 font-mono text-base leading-none font-semibold text-sky-300 sm:text-lg">
+              {stats.totalTv}
+            </p>
           </div>
-          <div className="rounded-2xl border border-line bg-card px-4 py-3">
-            <p className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+          <div className="rounded-xl border border-line bg-card px-3 py-2">
+            <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
               Published / Draft
             </p>
-            <p className="mt-1 font-mono text-xl font-semibold text-emerald-300">
+            <p className="mt-1 font-mono text-base leading-none font-semibold text-emerald-300 sm:text-lg">
               {stats.totalPublished}
-              <span className="mx-1 text-sm text-zinc-600">/</span>
-              <span className="text-sm text-amber-300">{stats.totalDraft}</span>
+              <span className="mx-1 text-xs text-zinc-600 sm:text-sm">/</span>
+              <span className="text-xs text-amber-300 sm:text-sm">{stats.totalDraft}</span>
             </p>
           </div>
         </section>
       ) : null}
 
-      {/* Category Tabs (All / Movie / TV) + Filters + Search + List/Grid Switcher */}
-      <section className="mb-5 space-y-3">
-        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+      {/* Category Tabs (All / Movie / TV) + Search + Status Dropdown + List/Grid Switcher */}
+      <section className="mb-4 space-y-2.5 sm:mb-5">
+        <div className="flex flex-col justify-between gap-2.5 lg:flex-row lg:items-center">
           {/* Category Tabs: Semua, Movie, TV Series */}
           <div
             role="tablist"
             aria-label="Kategori konten"
-            className="scrollbar-none inline-flex w-full items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-card p-1 sm:w-fit"
+            className="scrollbar-none flex w-full items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-card p-1 pr-2.5 sm:inline-flex sm:w-fit sm:pr-1"
           >
             {categoryTabs.map((tab) => {
               const Icon = tab.icon;
@@ -639,14 +806,21 @@ export function AdminPage() {
                     setPage(1);
                   }}
                   className={cn(
-                    'inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-all sm:flex-initial',
+                    'inline-flex flex-1 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all last:mr-1 sm:flex-initial sm:gap-2 sm:px-3.5 sm:py-2 sm:last:mr-0',
                     active
                       ? 'bg-primary-strong text-white shadow-sm shadow-primary/25'
                       : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
                   )}
                 >
                   <Icon className="size-3.5 shrink-0" />
-                  <span>{tab.label}</span>
+                  {tab.shortLabel ? (
+                    <>
+                      <span className="sm:hidden">{tab.shortLabel}</span>
+                      <span className="hidden sm:inline">{tab.label}</span>
+                    </>
+                  ) : (
+                    <span>{tab.label}</span>
+                  )}
                   {typeof tab.count === 'number' ? (
                     <span
                       className={cn(
@@ -662,99 +836,134 @@ export function AdminPage() {
             })}
           </div>
 
-          {/* Right Controls: Status Filter + Search Input + List/Grid Mode Toggle */}
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            {/* Status Filter */}
-            <div
-              role="group"
-              aria-label="Filter status publikasi"
-              className="inline-flex w-fit items-center gap-0.5 rounded-xl border border-line bg-card p-1"
-            >
-              {(
-                [
-                  { value: 'all', label: 'Semua' },
-                  { value: 'published', label: 'Published' },
-                  { value: 'draft', label: 'Draft' },
-                ] as const
-              ).map((s) => (
+          {/* Single-row Toolbar: Search Input + Status Dropdown + List/Grid Mode Toggle */}
+          <div className="flex items-center gap-2">
+            {/* Search Input */}
+            <div className="relative min-w-0 flex-1 sm:w-60 lg:w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari judul / TMDB ID..."
+                className="h-9 pr-8 pl-9 text-xs sm:text-sm"
+              />
+              {searchQuery ? (
                 <button
-                  key={s.value}
                   type="button"
-                  onClick={() => {
-                    setStatusFilter(s.value);
-                    setPage(1);
-                  }}
-                  className={cn(
-                    'cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
-                    statusFilter === s.value
-                      ? 'bg-white/14 text-white'
-                      : 'text-zinc-400 hover:text-white'
-                  )}
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Bersihkan filter pencarian"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-zinc-400 hover:text-white"
                 >
-                  {s.label}
+                  <X className="size-3.5" />
                 </button>
-              ))}
+              ) : null}
             </div>
 
-            <div className="flex items-center gap-2">
-              {/* Search Input */}
-              <div className="relative flex-1 sm:w-64">
-                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari judul atau TMDB ID..."
-                  className="h-9 pr-8 pl-9 text-xs sm:text-sm"
-                />
-                {searchQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Bersihkan filter pencarian"
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-zinc-400 hover:text-white"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                ) : null}
-              </div>
+            {/* Compact Status Filter Dropdown */}
+            <DropdownMenuPrimitive.Root>
+              <DropdownMenuPrimitive.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Filter status publikasi"
+                  className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-card px-2.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none"
+                >
+                  <span
+                    className={cn(
+                      'size-2 shrink-0 rounded-full',
+                      statusFilter === 'published'
+                        ? 'bg-emerald-400'
+                        : statusFilter === 'draft'
+                          ? 'bg-amber-400'
+                          : 'bg-indigo-400'
+                    )}
+                  />
+                  <span>
+                    {statusFilter === 'published'
+                      ? 'Published'
+                      : statusFilter === 'draft'
+                        ? 'Draft'
+                        : 'Semua'}
+                  </span>
+                  <ChevronDown className="size-3.5 text-zinc-400" />
+                </button>
+              </DropdownMenuPrimitive.Trigger>
+              <DropdownMenuPrimitive.Portal>
+                <DropdownMenuPrimitive.Content
+                  side="bottom"
+                  align="end"
+                  sideOffset={6}
+                  collisionPadding={12}
+                  className="z-50 w-44 rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
+                >
+                  {statusOptions.map((opt) => {
+                    const selected = statusFilter === opt.value;
+                    return (
+                      <DropdownMenuPrimitive.Item
+                        key={opt.value}
+                        onSelect={() => {
+                          setStatusFilter(opt.value);
+                          setPage(1);
+                        }}
+                        className={cn(
+                          'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
+                          selected
+                            ? 'bg-primary/18 text-white'
+                            : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <span className={cn('size-2 shrink-0 rounded-full', opt.dotClass)} />
+                          <span>{opt.label}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          {typeof opt.count === 'number' ? (
+                            <span className="font-mono text-[10px] text-zinc-400">{opt.count}</span>
+                          ) : null}
+                          {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
+                        </span>
+                      </DropdownMenuPrimitive.Item>
+                    );
+                  })}
+                </DropdownMenuPrimitive.Content>
+              </DropdownMenuPrimitive.Portal>
+            </DropdownMenuPrimitive.Root>
 
-              {/* List / Grid View Mode Switcher */}
-              <div
-                role="group"
-                aria-label="Mode tampilan daftar konten"
-                className="inline-flex h-9 shrink-0 items-center rounded-xl border border-line bg-card p-1"
+            {/* List / Grid View Mode Switcher */}
+            <div
+              role="group"
+              aria-label="Mode tampilan daftar konten"
+              className="inline-flex h-9 shrink-0 items-center rounded-xl border border-line bg-card p-1"
+            >
+              <button
+                type="button"
+                onClick={() => handleViewModeChange('list')}
+                aria-label="Mode List"
+                aria-pressed={viewMode === 'list'}
+                className={cn(
+                  'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors sm:px-2.5',
+                  viewMode === 'list'
+                    ? 'bg-primary-strong text-white'
+                    : 'text-zinc-400 hover:text-white'
+                )}
               >
-                <button
-                  type="button"
-                  onClick={() => handleViewModeChange('list')}
-                  aria-label="Mode List"
-                  aria-pressed={viewMode === 'list'}
-                  className={cn(
-                    'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors',
-                    viewMode === 'list'
-                      ? 'bg-primary-strong text-white'
-                      : 'text-zinc-400 hover:text-white'
-                  )}
-                >
-                  <LayoutList className="size-3.5" />
-                  <span className="hidden sm:inline">List</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleViewModeChange('grid')}
-                  aria-label="Mode Grid"
-                  aria-pressed={viewMode === 'grid'}
-                  className={cn(
-                    'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors',
-                    viewMode === 'grid'
-                      ? 'bg-primary-strong text-white'
-                      : 'text-zinc-400 hover:text-white'
-                  )}
-                >
-                  <LayoutGrid className="size-3.5" />
-                  <span className="hidden sm:inline">Grid</span>
-                </button>
-              </div>
+                <LayoutList className="size-3.5" />
+                <span className="hidden sm:inline">List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleViewModeChange('grid')}
+                aria-label="Mode Grid"
+                aria-pressed={viewMode === 'grid'}
+                className={cn(
+                  'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors sm:px-2.5',
+                  viewMode === 'grid'
+                    ? 'bg-primary-strong text-white'
+                    : 'text-zinc-400 hover:text-white'
+                )}
+              >
+                <LayoutGrid className="size-3.5" />
+                <span className="hidden sm:inline">Grid</span>
+              </button>
             </div>
           </div>
         </div>
@@ -1190,18 +1399,18 @@ export function AdminPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Global D1 Settings Modal (includes compact Google Drive Quick Auth) */}
+      {/* Global D1 Settings Modal (Bottom Sheet on mobile, Centered Modal on desktop) */}
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent className="flex max-h-[90dvh] max-w-lg flex-col gap-0 overflow-hidden p-0">
-          <DialogHeader className="mb-0 shrink-0 border-b border-line px-5 py-4 pr-12">
-            <DialogTitle>Pengaturan Global CMS (D1)</DialogTitle>
-            <DialogDescription>
+        <DialogContent mobileSheet className="gap-0 p-0 sm:max-w-lg">
+          <DialogHeader className="mb-0 shrink-0 border-b border-line px-4 pt-2 pr-12 pb-3.5 sm:px-5 sm:py-4 sm:pr-12">
+            <DialogTitle className="text-base sm:text-lg">Pengaturan Global CMS (D1)</DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm">
               Konfigurasi ini disimpan terpusat di database Cloudflare D1 agar langsung aktif di
               semua perangkat dan browser pengunjung.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          <div className="flex-1 space-y-4 overflow-y-auto px-4 pt-4 pb-8 sm:space-y-5 sm:px-5 sm:pt-4 sm:pb-8">
             {/* Compact Google Drive Quick Auth inside Settings Modal */}
             <GoogleDriveAuthCard
               status={gdriveStatusQuery.data}
@@ -1297,13 +1506,18 @@ export function AdminPage() {
             </form>
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-card/95 px-5 py-3.5">
+          <div className="relative z-10 flex shrink-0 items-center justify-end gap-2.5 border-t border-white/10 bg-card/88 px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:px-5 sm:py-3.5">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-linear-to-t from-card via-card/70 to-transparent"
+            />
             <Button
               type="button"
               variant="ghost"
               size="sm"
               disabled={savingTmdbKey}
               onClick={() => setSettingsOpen(false)}
+              className="h-9 px-4"
             >
               Batal
             </Button>
@@ -1312,6 +1526,7 @@ export function AdminPage() {
               form="cms-global-settings-form"
               size="sm"
               disabled={savingTmdbKey}
+              className="h-9 px-5"
             >
               {savingTmdbKey ? 'Menyimpan...' : 'Simpan'}
             </Button>

@@ -200,53 +200,49 @@ export function GoogleDriveAuthCard({
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-elevated/45 p-3.5">
-      {/* Header Row with Status & ? Guide Button */}
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-card text-indigo-300">
-            <HardDrive className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="text-xs font-semibold text-white sm:text-sm">
-                Google Drive Quick Auth
-              </h3>
-              <button
-                type="button"
-                onClick={() => setGuideOpen(true)}
-                title="Panduan setup credentials.json"
-                aria-label="Panduan setup credentials.json"
-                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-400 transition-colors hover:border-indigo-400/50 hover:bg-indigo-500/15 hover:text-indigo-200 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none"
-              >
-                <HelpCircle className="size-3.5" />
-              </button>
-              {isLoading ? (
-                <Badge variant="muted">Memeriksa...</Badge>
-              ) : connected ? (
-                <Badge variant="emerald">
-                  <CheckCircle2 className="size-2.5" />
-                  Terhubung
-                </Badge>
-              ) : configured ? (
-                <Badge variant="amber">JSON Siap</Badge>
-              ) : (
-                <Badge variant="muted">Belum Terhubung</Badge>
-              )}
-            </div>
-            <p className="mt-0.5 text-[11px] text-zinc-400">
-              {connected
-                ? 'Opsi "Upload from Drive" (MP4/MKV) aktif di form konten.'
-                : 'Sisipkan Raw URL credentials.json (Gist / GitHub Raw) untuk login cepat.'}
-            </p>
+      {/* Header Row: Icon aligned with Title only; Description uses full card width */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-card text-indigo-300">
+              <HardDrive className="size-3.5" />
+            </span>
+            <h3 className="text-xs font-semibold text-white sm:text-sm">Google Drive Quick Auth</h3>
+            <button
+              type="button"
+              onClick={() => setGuideOpen(true)}
+              title="Panduan setup credentials.json"
+              aria-label="Panduan setup credentials.json"
+              className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-400 transition-colors hover:border-indigo-400/50 hover:bg-indigo-500/15 hover:text-indigo-200 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none"
+            >
+              <HelpCircle className="size-3.5" />
+            </button>
+            {isLoading ? (
+              <Badge variant="muted">Memeriksa...</Badge>
+            ) : connected ? (
+              <Badge variant="emerald">
+                <CheckCircle2 className="size-2.5" />
+                Terhubung
+              </Badge>
+            ) : configured ? (
+              <Badge variant="amber">JSON Siap</Badge>
+            ) : (
+              <Badge variant="muted">Belum Terhubung</Badge>
+            )}
           </div>
         </div>
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          {connected
+            ? 'Opsi "Upload from Drive" (MP4/MKV) aktif di form konten.'
+            : 'Sisipkan Raw URL credentials.json (Gist / GitHub Raw) untuk login cepat.'}
+        </p>
       </div>
 
       {/* Connected Account Summary */}
       {connected && account ? (
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               {account.picture ? (
                 <img
                   src={account.picture}
@@ -255,12 +251,17 @@ export function GoogleDriveAuthCard({
                   referrerPolicy="no-referrer"
                 />
               ) : null}
-              <div className="min-w-0">
-                <p className="truncate text-xs font-medium text-white">
+              <div className="min-w-0 flex-1">
+                <p
+                  className="truncate text-xs font-medium text-white"
+                  title={account.name || account.email || 'Akun Google'}
+                >
                   {account.name || account.email || 'Akun Google'}
                 </p>
                 {account.email && account.name ? (
-                  <p className="truncate font-mono text-[10px] text-zinc-400">{account.email}</p>
+                  <p className="truncate font-mono text-[10px] text-zinc-400" title={account.email}>
+                    {account.email}
+                  </p>
                 ) : null}
               </div>
             </div>
@@ -406,10 +407,10 @@ export function GoogleDriveAuthCard({
 
           {/* Compact Redirect URI copy helper */}
           <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-card/80 px-2.5 py-1.5 text-[10px]">
-            <div className="min-w-0 flex-1">
-              <span className="font-mono text-zinc-400">Redirect URI: </span>
-              <code className="font-mono break-all text-indigo-200">{redirectUri}</code>
-            </div>
+            <p className="min-w-0 flex-1 truncate font-mono" title={redirectUri}>
+              <span className="text-zinc-400">Redirect URI: </span>
+              <code className="text-indigo-200">{redirectUri}</code>
+            </p>
             <button
               type="button"
               onClick={() => void handleCopyRedirectUri()}
@@ -433,8 +434,8 @@ export function GoogleDriveAuthCard({
 
       {/* Credentials.json Setup Guide Popup Modal */}
       <Dialog open={guideOpen} onOpenChange={setGuideOpen}>
-        <DialogContent className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0">
-          <DialogHeader className="mb-0 shrink-0 border-b border-line px-5 py-4 pr-12">
+        <DialogContent mobileSheet className="gap-0 p-0 sm:max-w-lg">
+          <DialogHeader className="mb-0 shrink-0 border-b border-line px-4 pt-2 pr-12 pb-3.5 sm:px-5 sm:py-4 sm:pr-12">
             <div className="flex items-center gap-2">
               <span className="flex size-7 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-400/35">
                 <FileJson className="size-4" />
@@ -568,9 +569,9 @@ export function GoogleDriveAuthCard({
               <ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-400" />
               <span>
                 Sesi menggunakan izin baca saja (<code className="text-white">drive.readonly</code>)
-                dan hanya memvalidasi format video <strong className="text-white">.mp4</strong> &amp;{' '}
-                <strong className="text-white">.mkv</strong>. Secret &amp; token disimpan aman di
-                server D1 tanpa diekspos ke browser.
+                dan hanya memvalidasi format video <strong className="text-white">.mp4</strong>{' '}
+                &amp; <strong className="text-white">.mkv</strong>. Secret &amp; token disimpan aman
+                di server D1 tanpa diekspos ke browser.
               </span>
             </div>
           </div>
