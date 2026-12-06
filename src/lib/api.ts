@@ -184,6 +184,7 @@ export interface HomeFeedResponse {
   latestMovies: PostRecord[];
   latestSeries: PostRecord[];
   trending: PostRecord[];
+  indonesianMovies: PostRecord[];
   offlineFallback?: boolean;
 }
 
@@ -195,11 +196,16 @@ export async function fetchHomeFeed(): Promise<HomeFeedResponse> {
     });
     if (!res.ok) throw new Error(`HTTP_${res.status}`);
     const data = (await res.json()) as Partial<HomeFeedResponse>;
+    const latestMovies = Array.isArray(data.latestMovies) ? data.latestMovies : [];
+    const indonesianMovies = Array.isArray(data.indonesianMovies)
+      ? data.indonesianMovies
+      : latestMovies.filter((p) => p.original_language?.trim().toLowerCase() === 'id');
     return {
       featured: Array.isArray(data.featured) ? data.featured : [],
-      latestMovies: Array.isArray(data.latestMovies) ? data.latestMovies : [],
+      latestMovies,
       latestSeries: Array.isArray(data.latestSeries) ? data.latestSeries : [],
       trending: Array.isArray(data.trending) ? data.trending : [],
+      indonesianMovies,
     };
   } catch {
     return {
@@ -207,6 +213,9 @@ export async function fetchHomeFeed(): Promise<HomeFeedResponse> {
       latestMovies: FALLBACK_SAMPLE_POSTS.filter((p) => p.media_type === 'movie'),
       latestSeries: FALLBACK_SAMPLE_POSTS.filter((p) => p.media_type === 'tv'),
       trending: FALLBACK_SAMPLE_POSTS.filter((p) => Boolean(p.is_trending)),
+      indonesianMovies: FALLBACK_SAMPLE_POSTS.filter(
+        (p) => p.media_type === 'movie' && p.original_language?.trim().toLowerCase() === 'id'
+      ),
       offlineFallback: true,
     };
   }

@@ -10,8 +10,8 @@ import {
   sortExtractedSubtitleTracks,
   srtToWebVtt,
 } from '../src/lib/subtitles';
-import { getFallbackDetail } from '../src/lib/fallbackData';
-import { selectCleanHeroAssets } from '../src/lib/tmdb';
+import { FALLBACK_INDONESIAN_MOVIES, getFallbackDetail } from '../src/lib/fallbackData';
+import { mergeIndonesianMovies, selectCleanHeroAssets } from '../src/lib/tmdb';
 import {
   formatDisplayUsername,
   formatWatchMinuteLabel,
@@ -1946,5 +1946,177 @@ describe('Performance & Resilience Guards (/api/tmdb, /api/home, getFallbackDeta
     expect(moviePageJson.items.length).toBe(1);
     expect(moviePageJson.total).toBe(2);
     expect(moviePageJson.totalPages).toBe(2);
+  });
+
+  it('returns indonesianMovies in GET /api/home and supports lang filter on GET /api/posts', async () => {
+    const samplePosts = [
+      {
+        id: 10,
+        tmdb_id: 1229742,
+        media_type: 'movie',
+        title: 'Agak Laen',
+        slug: 'agak-laen',
+        original_language: 'id',
+        is_featured: 1,
+        is_trending: 1,
+        status: 'published',
+        published_at: '2026-05-01T00:00:00.000Z',
+      },
+      {
+        id: 11,
+        tmdb_id: 157336,
+        media_type: 'movie',
+        title: 'Interstellar',
+        slug: 'interstellar',
+        original_language: 'en',
+        is_featured: 0,
+        is_trending: 0,
+        status: 'published',
+        published_at: '2026-04-01T00:00:00.000Z',
+      },
+      {
+        id: 12,
+        tmdb_id: 94605,
+        media_type: 'tv',
+        title: 'Gadis Kretek',
+        slug: 'gadis-kretek',
+        original_language: 'id',
+        is_featured: 0,
+        is_trending: 0,
+        status: 'published',
+        published_at: '2026-03-01T00:00:00.000Z',
+      },
+    ];
+
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async all<T>() {
+            let filtered = [...samplePosts];
+            if (sql.includes('is_featured = 1')) {
+              filtered = filtered.filter((p) => p.is_featured === 1);
+            }
+            if (sql.includes('is_trending = 1')) {
+              filtered = filtered.filter((p) => p.is_trending === 1);
+            }
+            if (sql.includes("media_type = 'movie'")) {
+              filtered = filtered.filter((p) => p.media_type === 'movie');
+            } else if (sql.includes("media_type = 'tv'")) {
+              filtered = filtered.filter((p) => p.media_type === 'tv');
+            } else if (sql.includes('media_type = ?')) {
+              const mt = bound.find((arg) => arg === 'movie' || arg === 'tv');
+              filtered = filtered.filter((p) => p.media_type === mt);
+            }
+            if (sql.includes("LOWER(COALESCE(original_language, '')) = 'id'")) {
+              filtered = filtered.filter((p) => p.original_language === 'id');
+            } else if (sql.includes("LOWER(COALESCE(original_language, '')) = ?")) {
+              const lang = bound.find((arg) => arg === 'id' || arg === 'en');
+              filtered = filtered.filter((p) => p.original_language === lang);
+            }
+            return { results: filtered as T[] };
+          },
+          async first<T>() {
+            let filtered = [...samplePosts];
+            if (sql.includes("LOWER(COALESCE(original_language, '')) = ?")) {
+              const lang = bound.find((arg) => arg === 'id' || arg === 'en');
+              filtered = filtered.filter((p) => p.original_language === lang);
+            }
+            return { total: filtered.length } as T;
+          },
+        };
+      },
+      async batch(stmts: { all: () => Promise<{ results: unknown[] }> }[]) {
+        return Promise.all(stmts.map((s) => s.all()));
+      },
+    } as unknown as D1Database;
+
+    const homeRes = await app.request('/api/home', {}, { ...baseEnv, DB: mockDb });
+    expect(homeRes.status).toBe(200);
+    const homeJson = (await homeRes.json()) as {
+      indonesianMovies: { title: string; media_type: string; original_language: string }[];
+    };
+    expect(homeJson.indonesianMovies).toHaveLength(1);
+    expect(homeJson.indonesianMovies[0].title).toBe('Agak Laen');
+
+    const postsRes = await app.request(
+      '/api/posts?media_type=movie&lang=id',
+      {},
+      { ...baseEnv, DB: mockDb }
+    );
+    expect(postsRes.status).toBe(200);
+    const postsJson = (await postsRes.json()) as { items: { title: string }[] };
+    expect(postsJson.items.map((p) => p.title)).toEqual(['Agak Laen']);
+  });
+});
+
+describe('Film Indonesia CMS + API Fallback Merging', () => {
+  const makeMovie = (
+    tmdbId: number,
+    opts?: {
+      hasCmsPost?: boolean;
+      mediaType?: 'movie' | 'tv';
+      originalLanguage?: string | null;
+      title?: string;
+    }
+  ) => ({
+    id: `${opts?.hasCmsPost ? 'cms' : 'tmdb'}-${tmdbId}`,
+    tmdbId,
+    mediaType: opts?.mediaType ?? 'movie',
+    title: opts?.title ?? `Film ${tmdbId}`,
+    posterUrl: `https://image.tmdb.org/t/p/w342/${tmdbId}.jpg`,
+    backdropUrl: null,
+    rating: 7.5,
+    releaseYear: '2024',
+    originalLanguage: opts?.originalLanguage === undefined ? 'id' : opts.originalLanguage,
+    hasCmsPost: opts?.hasCmsPost,
+  });
+
+  it('pads CMS Indonesian movies with deduplicated API items up to 20', () => {
+    const cms = [
+      makeMovie(101, { hasCmsPost: true, title: 'CMS Film 1' }),
+      makeMovie(102, { hasCmsPost: true, title: 'CMS Film 2' }),
+      makeMovie(999, { hasCmsPost: true, originalLanguage: 'en', title: 'English Film' }),
+      makeMovie(888, { hasCmsPost: true, mediaType: 'tv', title: 'Indonesian Series' }),
+    ];
+    const api = Array.from({ length: 25 }, (_, i) =>
+      makeMovie(101 + i, { hasCmsPost: false, title: `API Film ${101 + i}` })
+    );
+
+    const merged = mergeIndonesianMovies(cms, api, 20);
+    expect(merged).toHaveLength(20);
+    // CMS entries win first without being duplicated by matching API tmdbIds
+    expect(merged[0]).toMatchObject({ tmdbId: 101, hasCmsPost: true, title: 'CMS Film 1' });
+    expect(merged[1]).toMatchObject({ tmdbId: 102, hasCmsPost: true, title: 'CMS Film 2' });
+    expect(merged[2]).toMatchObject({ tmdbId: 103, hasCmsPost: false });
+    expect(new Set(merged.map((m) => m.tmdbId)).size).toBe(20);
+    expect(merged.every((m) => m.mediaType === 'movie' && m.originalLanguage === 'id')).toBe(true);
+  });
+
+  it('uses only CMS items when 20 or more Indonesian movies exist in CMS', () => {
+    const cms = Array.from({ length: 22 }, (_, i) =>
+      makeMovie(200 + i, { hasCmsPost: true, title: `CMS ${i + 1}` })
+    );
+    const api = Array.from({ length: 20 }, (_, i) =>
+      makeMovie(500 + i, { hasCmsPost: false, title: `API ${i + 1}` })
+    );
+
+    const merged = mergeIndonesianMovies(cms, api, 20);
+    expect(merged).toHaveLength(20);
+    expect(merged.every((m) => m.hasCmsPost)).toBe(true);
+  });
+
+  it('provides 20 unique Indonesian fallback movies when offline', () => {
+    expect(FALLBACK_INDONESIAN_MOVIES).toHaveLength(20);
+    expect(
+      FALLBACK_INDONESIAN_MOVIES.every(
+        (m) => m.mediaType === 'movie' && m.originalLanguage === 'id'
+      )
+    ).toBe(true);
+    expect(new Set(FALLBACK_INDONESIAN_MOVIES.map((m) => m.tmdbId)).size).toBe(20);
   });
 });

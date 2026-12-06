@@ -1167,20 +1167,24 @@ app.get('/api/home', async (c) => {
   const orderLimit = 'ORDER BY published_at DESC, id DESC LIMIT ?';
 
   try {
-    const [featuredRes, moviesRes, seriesRes, trendingRes] = await c.env.DB.batch<PostRecord>([
-      c.env.DB.prepare(
-        `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_featured = 1 ${orderLimit}`
-      ).bind(nowIso, 10),
-      c.env.DB.prepare(
-        `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'movie' ${orderLimit}`
-      ).bind(nowIso, 20),
-      c.env.DB.prepare(
-        `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'tv' ${orderLimit}`
-      ).bind(nowIso, 20),
-      c.env.DB.prepare(
-        `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_trending = 1 ${orderLimit}`
-      ).bind(nowIso, 20),
-    ]);
+    const [featuredRes, moviesRes, seriesRes, trendingRes, indonesianMoviesRes] =
+      await c.env.DB.batch<PostRecord>([
+        c.env.DB.prepare(
+          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_featured = 1 ${orderLimit}`
+        ).bind(nowIso, 10),
+        c.env.DB.prepare(
+          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'movie' ${orderLimit}`
+        ).bind(nowIso, 20),
+        c.env.DB.prepare(
+          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'tv' ${orderLimit}`
+        ).bind(nowIso, 20),
+        c.env.DB.prepare(
+          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_trending = 1 ${orderLimit}`
+        ).bind(nowIso, 20),
+        c.env.DB.prepare(
+          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'movie' AND LOWER(COALESCE(original_language, '')) = 'id' ${orderLimit}`
+        ).bind(nowIso, 20),
+      ]);
 
     c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     return c.json({
@@ -1188,6 +1192,7 @@ app.get('/api/home', async (c) => {
       latestMovies: moviesRes.results ?? [],
       latestSeries: seriesRes.results ?? [],
       trending: trendingRes.results ?? [],
+      indonesianMovies: indonesianMoviesRes.results ?? [],
     });
   } catch (err) {
     console.error('GET /api/home error:', err);
@@ -1206,6 +1211,7 @@ app.get('/api/posts', async (c) => {
   const mediaType = c.req.query('media_type');
   const featuredOnly = c.req.query('featured') === '1';
   const trendingOnly = c.req.query('trending') === '1';
+  const language = (c.req.query('lang') || c.req.query('original_language'))?.trim().toLowerCase();
   const search = c.req.query('q')?.trim();
   const nowIso = new Date().toISOString();
 
@@ -1223,6 +1229,11 @@ app.get('/api/posts', async (c) => {
 
   if (trendingOnly) {
     conditions.push('is_trending = 1');
+  }
+
+  if (language && /^[a-z]{2,5}$/.test(language)) {
+    conditions.push("LOWER(COALESCE(original_language, '')) = ?");
+    params.push(language);
   }
 
   if (search) {

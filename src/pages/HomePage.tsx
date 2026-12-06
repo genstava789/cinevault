@@ -5,10 +5,12 @@ import { HeroBanner } from '@/components/HeroBanner';
 import { MediaCarousel } from '@/components/MediaCarousel';
 import { fetchHomeFeed, postRecordToCard } from '@/lib/api';
 import { DEFAULT_SITE_DESCRIPTION, SITE_NAME, usePageSeo } from '@/lib/seo';
-import { fetchTopRatedMerged, fetchTrendingAllDay } from '@/lib/tmdb';
+import { fetchIndonesianMovies, fetchTrendingAllDay, mergeIndonesianMovies } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 
 type TrendingFilter = 'all' | 'movie' | 'tv';
+
+const INDONESIAN_MOVIES_LIMIT = 20;
 
 export function HomePage() {
   const [trendingFilter, setTrendingFilter] = useState<TrendingFilter>('all');
@@ -23,12 +25,6 @@ export function HomePage() {
     queryKey: ['tmdb', 'trending-day'],
     queryFn: fetchTrendingAllDay,
     staleTime: 15 * 60_000,
-  });
-
-  const topRatedQuery = useQuery({
-    queryKey: ['tmdb', 'top-rated-merged'],
-    queryFn: fetchTopRatedMerged,
-    staleTime: 30 * 60_000,
   });
 
   const featuredCards = useMemo(
@@ -50,6 +46,28 @@ export function HomePage() {
     () => (homeFeedQuery.data?.trending ?? []).map(postRecordToCard).slice(0, 20),
     [homeFeedQuery.data?.trending]
   );
+
+  const cmsIndonesianMovieCards = useMemo(
+    () =>
+      (homeFeedQuery.data?.indonesianMovies ?? [])
+        .map(postRecordToCard)
+        .filter(
+          (item) =>
+            item.mediaType === 'movie' && item.originalLanguage?.trim().toLowerCase() === 'id'
+        )
+        .slice(0, INDONESIAN_MOVIES_LIMIT),
+    [homeFeedQuery.data?.indonesianMovies]
+  );
+
+  const needsIndonesianApiFallback =
+    !homeFeedQuery.isLoading && cmsIndonesianMovieCards.length < INDONESIAN_MOVIES_LIMIT;
+
+  const indonesianMoviesApiQuery = useQuery({
+    queryKey: ['tmdb', 'indonesian-movies'],
+    queryFn: () => fetchIndonesianMovies(INDONESIAN_MOVIES_LIMIT),
+    enabled: needsIndonesianApiFallback,
+    staleTime: 30 * 60_000,
+  });
 
   const tmdbTrendingItems = useMemo(
     () => (tmdbTrendingQuery.data?.items ?? []).slice(0, 20),
@@ -80,9 +98,14 @@ export function HomePage() {
     return trendingSourceItems.filter((item) => item.mediaType === effectiveFilter);
   }, [trendingSourceItems, effectiveFilter]);
 
-  const topRatedItems = useMemo(
-    () => (topRatedQuery.data?.items ?? []).slice(0, 20),
-    [topRatedQuery.data]
+  const indonesianMovieItems = useMemo(
+    () =>
+      mergeIndonesianMovies(
+        cmsIndonesianMovieCards,
+        indonesianMoviesApiQuery.data?.items ?? [],
+        INDONESIAN_MOVIES_LIMIT
+      ),
+    [cmsIndonesianMovieCards, indonesianMoviesApiQuery.data]
   );
 
   // Render unified full-page HomeSkeleton on cold refresh (matching WatchDetailSkeleton behavior)
@@ -183,8 +206,16 @@ export function HomePage() {
           />
         ) : null}
 
-        {/* 5. Top Rating */}
-        <MediaCarousel title="Top Rating" items={topRatedItems} loading={topRatedQuery.isLoading} />
+        {/* 5. Film Indonesia (CMS /admin + fallback API TMDB hingga 20 item) */}
+        <MediaCarousel
+          title="Film Indonesia"
+          items={indonesianMovieItems}
+          viewAllTo="/movies?lang=id"
+          loading={
+            cmsIndonesianMovieCards.length === 0 &&
+            (homeFeedQuery.isLoading || indonesianMoviesApiQuery.isLoading)
+          }
+        />
       </div>
     </main>
   );

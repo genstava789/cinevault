@@ -265,7 +265,7 @@ function PostFormDialogBody({ editingPost, s3Enabled, onClose, onSaved }: PostFo
       });
     }
 
-    if (!editingPost.release_year || editingPost.media_type === 'tv') {
+    if (!editingPost.release_year || !editingPost.original_language || editingPost.media_type === 'tv') {
       void fetchMediaDetails(editingPost.media_type, editingPost.tmdb_id).then(
         ({ detail, isFallback }) => {
           if (!active || isFallback) return;

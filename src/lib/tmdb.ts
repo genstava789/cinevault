@@ -1,5 +1,10 @@
 import { fetchPublicConfig } from '@/lib/api';
-import { FALLBACK_TOP_RATED, FALLBACK_TRENDING, getFallbackDetail } from '@/lib/fallbackData';
+import {
+  FALLBACK_INDONESIAN_MOVIES,
+  FALLBACK_TOP_RATED,
+  FALLBACK_TRENDING,
+  getFallbackDetail,
+} from '@/lib/fallbackData';
 import type {
   CastMember,
   MediaCardItem,
@@ -629,6 +634,100 @@ export async function fetchTopRatedMerged(): Promise<{
   return { items: FALLBACK_TOP_RATED, isFallback: true };
 }
 
+export function mergeIndonesianMovies(
+  cmsItems: MediaCardItem[],
+  apiItems: MediaCardItem[],
+  limit = 20
+): MediaCardItem[] {
+  const safeLimit = Math.max(0, Math.floor(limit));
+  if (safeLimit === 0) return [];
+
+  const merged: MediaCardItem[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushIfUnique = (item: MediaCardItem, allowMissingLang: boolean): boolean => {
+    if (merged.length >= safeLimit) return false;
+    if (item.mediaType !== 'movie') return false;
+    const lang = item.originalLanguage?.trim().toLowerCase() || '';
+    if (lang !== 'id' && !(allowMissingLang && !lang)) return false;
+
+    const dedupeKey = item.tmdbId > 0 ? `tmdb:${item.tmdbId}` : `id:${item.id}`;
+    if (seenKeys.has(dedupeKey)) return false;
+    seenKeys.add(dedupeKey);
+    merged.push(item);
+    return true;
+  };
+
+  for (const cmsItem of cmsItems) {
+    pushIfUnique(cmsItem, false);
+    if (merged.length >= safeLimit) return merged;
+  }
+
+  for (const apiItem of apiItems) {
+    pushIfUnique(apiItem, true);
+    if (merged.length >= safeLimit) return merged;
+  }
+
+  return merged;
+}
+
+export async function fetchIndonesianMovies(limit = 20): Promise<{
+  items: MediaCardItem[];
+  isFallback: boolean;
+}> {
+  const targetPoolSize = Math.max(limit, 30);
+  try {
+    // Fetch 2 pages in parallel so deduplicating against CMS posts still yields 20+ unique movies
+    const [page1Res, page2Res] = await Promise.allSettled([
+      tmdbFetch<RawTmdbListResponse>(
+        '/discover/movie',
+        {
+          page: 1,
+          sort_by: 'popularity.desc',
+          with_original_language: 'id',
+          include_adult: 'false',
+        },
+        30 * 60 * 1000
+      ),
+      tmdbFetch<RawTmdbListResponse>(
+        '/discover/movie',
+        {
+          page: 2,
+          sort_by: 'popularity.desc',
+          with_original_language: 'id',
+          include_adult: 'false',
+        },
+        30 * 60 * 1000
+      ),
+    ]);
+
+    const rawResults: RawTmdbListItem[] = [
+      ...(page1Res.status === 'fulfilled' ? page1Res.value.results : []),
+      ...(page2Res.status === 'fulfilled' ? page2Res.value.results : []),
+    ];
+
+    const seen = new Set<number>();
+    const items: MediaCardItem[] = [];
+    for (const raw of rawResults) {
+      const mapped = mapTmdbItem(raw, 'movie');
+      if (!mapped) continue;
+      if (mapped.originalLanguage && mapped.originalLanguage.toLowerCase() !== 'id') continue;
+      if (seen.has(mapped.tmdbId)) continue;
+      seen.add(mapped.tmdbId);
+      items.push({ ...mapped, originalLanguage: 'id' });
+      if (items.length >= targetPoolSize) break;
+    }
+
+    if (items.length > 0) {
+      return { items, isFallback: false };
+    }
+  } catch {
+    // Graceful static fallback
+  }
+
+  return { items: FALLBACK_INDONESIAN_MOVIES.slice(0, targetPoolSize), isFallback: true };
+}
+
 export async function fetchCatalogByType(
   mediaType: MediaType,
   category: 'popular' | 'top_rated' = 'popular',
@@ -738,7 +837,10 @@ export async function fetchDiscoverByType(
     // Graceful fallback
   }
 
-  let fallback = FALLBACK_TRENDING.filter((item) => item.mediaType === mediaType);
+  let fallback =
+    mediaType === 'movie' && language === 'id'
+      ? [...FALLBACK_INDONESIAN_MOVIES]
+      : FALLBACK_TRENDING.filter((item) => item.mediaType === mediaType);
   if (language && language !== 'all') {
     fallback = fallback.filter((item) => item.originalLanguage === language);
   }
