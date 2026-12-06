@@ -99,6 +99,7 @@ import {
   maskSecretPreview,
   MAX_SUBTITLE_BYTES,
   normalizeVpsBaseUrl,
+  sanitizeVpsDeleteRelPath,
   saveVpsConfig,
   signVpsCallbackToken,
   verifyVpsCallbackToken,
@@ -119,6 +120,8 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 const POST_COLUMNS =
   'id, tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url, backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average, markdown_content, is_featured, is_trending, status, published_at, updated_at';
+
+const ADMIN_POST_COLUMNS = `${POST_COLUMNS}, edited_at`;
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -231,6 +234,20 @@ async function ensureUsersTable(db: D1Database): Promise<void> {
 
 function isMissingUsersTableError(err: unknown): boolean {
   return err instanceof Error && /no such table:\s*users/i.test(err.message);
+}
+
+function isMissingEditedAtColumnError(err: unknown): boolean {
+  return err instanceof Error && /no such column:\s*edited_at/i.test(err.message);
+}
+
+async function ensurePostsEditedAtColumn(db: D1Database): Promise<void> {
+  try {
+    await db.prepare('ALTER TABLE posts ADD COLUMN edited_at TEXT').run();
+  } catch (err) {
+    if (!(err instanceof Error) || !/duplicate column name/i.test(err.message)) {
+      throw err;
+    }
+  }
 }
 
 function getAccountKey(session: JwtPayload): string {
@@ -2006,16 +2023,26 @@ app.get('/api/admin/posts', async (c) => {
 
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  const [listRes, countRes, statsRes] = await Promise.all([
-    c.env.DB.prepare(
-      `SELECT ${POST_COLUMNS}
+  const fetchAdminPostsList = () =>
+    c.env
+      .DB!.prepare(
+        `SELECT ${ADMIN_POST_COLUMNS}
        FROM posts
        ${whereClause}
        ORDER BY updated_at DESC, id DESC
        LIMIT ? OFFSET ?`
-    )
+      )
       .bind(...params, limit, offset)
-      .all<PostRecord>(),
+      .all<PostRecord>();
+
+  const [listRes, countRes, statsRes] = await Promise.all([
+    fetchAdminPostsList().catch(async (err) => {
+      if (isMissingEditedAtColumnError(err)) {
+        await ensurePostsEditedAtColumn(c.env.DB!);
+        return fetchAdminPostsList();
+      }
+      throw err;
+    }),
     c.env.DB.prepare(`SELECT COUNT(*) AS total FROM posts ${whereClause}`)
       .bind(...params)
       .first<{ total: number }>(),
@@ -2152,57 +2179,69 @@ app.put('/api/admin/posts/:id', async (c) => {
   const uniqueSlug = await ensureUniqueSlug(c.env.DB, data.slug, id);
   const nowIso = new Date().toISOString();
 
-  const updated = await c.env.DB.prepare(
-    `UPDATE posts SET
-      tmdb_id = ?,
-      media_type = ?,
-      title = ?,
-      slug = ?,
-      video_url = ?,
-      video_servers = ?,
-      thumbnail_url = ?,
-      backdrop_url = ?,
-      quality_label = ?,
-      release_type = ?,
-      resolution = ?,
-      series_status = ?,
-      release_year = ?,
-      original_language = ?,
-      vote_average = ?,
-      markdown_content = ?,
-      is_featured = ?,
-      is_trending = ?,
-      status = ?,
-      published_at = ?,
-      updated_at = ?
-    WHERE id = ?
-    RETURNING *`
-  )
-    .bind(
-      data.tmdb_id,
-      data.media_type,
-      data.title,
-      uniqueSlug,
-      data.video_url,
-      data.video_servers,
-      data.thumbnail_url,
-      data.backdrop_url,
-      data.quality_label,
-      data.release_type,
-      data.resolution,
-      data.series_status,
-      data.release_year,
-      data.original_language,
-      data.vote_average,
-      data.markdown_content,
-      data.is_featured,
-      data.is_trending,
-      data.status,
-      data.published_at,
-      nowIso,
-      id
-    )
-    .first<PostRecord>();
+  const runUpdate = () =>
+    c.env
+      .DB!.prepare(
+        `UPDATE posts SET
+        tmdb_id = ?,
+        media_type = ?,
+        title = ?,
+        slug = ?,
+        video_url = ?,
+        video_servers = ?,
+        thumbnail_url = ?,
+        backdrop_url = ?,
+        quality_label = ?,
+        release_type = ?,
+        resolution = ?,
+        series_status = ?,
+        release_year = ?,
+        original_language = ?,
+        vote_average = ?,
+        markdown_content = ?,
+        is_featured = ?,
+        is_trending = ?,
+        status = ?,
+        published_at = ?,
+        updated_at = ?,
+        edited_at = ?
+      WHERE id = ?
+      RETURNING *`
+      )
+      .bind(
+        data.tmdb_id,
+        data.media_type,
+        data.title,
+        uniqueSlug,
+        data.video_url,
+        data.video_servers,
+        data.thumbnail_url,
+        data.backdrop_url,
+        data.quality_label,
+        data.release_type,
+        data.resolution,
+        data.series_status,
+        data.release_year,
+        data.original_language,
+        data.vote_average,
+        data.markdown_content,
+        data.is_featured,
+        data.is_trending,
+        data.status,
+        data.published_at,
+        nowIso,
+        nowIso,
+        id
+      )
+      .first<PostRecord>();
+
+  const updated = await runUpdate().catch(async (err) => {
+    if (isMissingEditedAtColumnError(err)) {
+      await ensurePostsEditedAtColumn(c.env.DB!);
+      return runUpdate();
+    }
+    throw err;
+  });
 
   if (!updated) {
     return c.json({ error: 'Postingan tidak ditemukan.' }, 404);
@@ -2481,8 +2520,8 @@ app.get('/api/admin/gdrive/status', async (c) => {
 
   const connected = Boolean(
     config &&
-      tokens?.access_token &&
-      (tokens.expires_at > Date.now() + 15_000 || Boolean(tokens.refresh_token))
+    tokens?.access_token &&
+    (tokens.expires_at > Date.now() + 15_000 || Boolean(tokens.refresh_token))
   );
 
   c.header('Cache-Control', 'no-store');
@@ -2579,12 +2618,13 @@ app.post('/api/admin/gdrive/auth-start', async (c) => {
       ]);
     } catch (err) {
       console.error('Failed to fetch Google Drive credentials.json:', err);
-      return c.json(
-        { error: 'Gagal mengunduh file credentials.json dari raw URL tersebut.' },
-        502
-      );
+      return c.json({ error: 'Gagal mengunduh file credentials.json dari raw URL tersebut.' }, 502);
     }
-  } else if (rawCredentialsJson !== undefined && rawCredentialsJson !== null && rawCredentialsJson !== '') {
+  } else if (
+    rawCredentialsJson !== undefined &&
+    rawCredentialsJson !== null &&
+    rawCredentialsJson !== ''
+  ) {
     const parsed = parseGoogleOAuthCredentialsJson(rawCredentialsJson);
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
@@ -2849,14 +2889,11 @@ app.post('/api/admin/gdrive/logout', async (c) => {
   // Best-effort token revocation on Google OAuth
   const tokenToRevoke = existingTokens?.refresh_token || existingTokens?.access_token;
   if (tokenToRevoke) {
-    await fetch(
-      `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(tokenToRevoke)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        signal: AbortSignal.timeout(5000),
-      }
-    ).catch(() => undefined);
+    await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(tokenToRevoke)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => undefined);
   }
 
   const keysToDelete: string[] = [GDRIVE_SETTINGS_KEYS.TOKENS];
@@ -2929,8 +2966,7 @@ app.get('/api/admin/gdrive/files', async (c) => {
       return c.json(
         {
           error:
-            errBody?.error?.message ||
-            `Google Drive API mengembalikan status ${driveRes.status}.`,
+            errBody?.error?.message || `Google Drive API mengembalikan status ${driveRes.status}.`,
         },
         502
       );
@@ -3103,10 +3139,7 @@ async function handleGdriveVideoStream(c: Context<{ Bindings: Env }>): Promise<R
     headers.set('Content-Disposition', `inline; filename="${safeFileName}"`);
     headers.set('Access-Control-Allow-Origin', '*');
     headers.set('Access-Control-Allow-Headers', 'Range, Content-Type');
-    headers.set(
-      'Access-Control-Expose-Headers',
-      'Content-Range, Accept-Ranges, Content-Length'
-    );
+    headers.set('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
     headers.set('Cache-Control', 'private, max-age=300');
     headers.set('X-Content-Type-Options', 'nosniff');
 
@@ -3291,8 +3324,7 @@ app.put('/api/admin/s3/config', async (c) => {
       return c.json({ error: 'Secret Access Key S3 wajib diisi.' }, 400);
     }
 
-    const rawBucket =
-      typeof rawBody.bucket === 'string' ? rawBody.bucket.trim() : existing.bucket;
+    const rawBucket = typeof rawBody.bucket === 'string' ? rawBody.bucket.trim() : existing.bucket;
     if (rawBucket && !isValidS3BucketName(rawBucket)) {
       return c.json({ error: 'Format nama bucket S3 tidak valid.' }, 400);
     }
@@ -3547,7 +3579,9 @@ async function handleS3VideoStream(c: Context<{ Bindings: Env }>): Promise<Respo
     const canonicalMime = info.extension === 'mkv' ? 'video/x-matroska' : 'video/mp4';
     const upstreamMime = (upstream.headers.get('Content-Type') || '').toLowerCase();
     const contentType =
-      upstreamMime && upstreamMime !== 'application/octet-stream' && upstreamMime.startsWith('video/')
+      upstreamMime &&
+      upstreamMime !== 'application/octet-stream' &&
+      upstreamMime.startsWith('video/')
         ? upstreamMime
         : canonicalMime;
 
@@ -3557,10 +3591,7 @@ async function handleS3VideoStream(c: Context<{ Bindings: Env }>): Promise<Respo
     headers.set('Content-Disposition', `inline; filename="${safeFileName}"`);
     headers.set('Access-Control-Allow-Origin', '*');
     headers.set('Access-Control-Allow-Headers', 'Range, Content-Type');
-    headers.set(
-      'Access-Control-Expose-Headers',
-      'Content-Range, Accept-Ranges, Content-Length'
-    );
+    headers.set('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
     headers.set('Cache-Control', 'private, max-age=300');
     headers.set('X-Content-Type-Options', 'nosniff');
 
@@ -3722,16 +3753,110 @@ app.get('/api/admin/vps/files', async (c) => {
   const config = await getResolvedVpsConfig(c.env);
   const dir = c.req.query('dir')?.trim() || '';
   const q = c.req.query('q')?.trim().slice(0, 100) || '';
+  const includeAll = c.req.query('include_all')?.trim();
   const qs = new URLSearchParams();
   if (dir) qs.set('dir', dir);
   if (q) qs.set('q', q);
+  if (includeAll === '1' || includeAll === 'true') qs.set('include_all', '1');
 
-  const res = await callVpsApi(config, `/api/vps/files${qs.toString() ? `?${qs.toString()}` : ''}`, {
-    timeoutMs: 12_000,
-  });
+  const res = await callVpsApi(
+    config,
+    `/api/vps/files${qs.toString() ? `?${qs.toString()}` : ''}`,
+    {
+      timeoutMs: 12_000,
+    }
+  );
   c.header('Cache-Control', 'no-store');
   if (!res.ok) {
     return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data);
+});
+
+function formatVpsDeleteEndpointError(rawError: string): string {
+  if (/method not allowed|^not found$|http 405/i.test(rawError.trim())) {
+    return 'Endpoint hapus file belum tersedia di service VPS. Perbarui & restart vps-media-server di VPS Anda (git pull && docker compose up -d --build).';
+  }
+  return rawError;
+}
+
+app.delete('/api/admin/vps/files', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawPath = c.req.query('path')?.trim() || '';
+  const checked = sanitizeVpsDeleteRelPath(rawPath);
+  if (!checked.ok) {
+    return c.json({ ok: false, error: checked.error }, 400);
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(
+    config,
+    `/api/vps/files?path=${encodeURIComponent(checked.relPath)}`,
+    {
+      method: 'DELETE',
+      timeoutMs: 20_000,
+    }
+  );
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json(
+      { ok: false, code: res.code, error: formatVpsDeleteEndpointError(res.error) },
+      res.status
+    );
+  }
+  return c.json(res.data);
+});
+
+app.post('/api/admin/vps/files/delete', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const rawPaths = Array.isArray(rawBody.paths)
+    ? rawBody.paths.filter((p): p is string => typeof p === 'string')
+    : [];
+
+  if (rawPaths.length === 0 || rawPaths.length > 50) {
+    return c.json({ ok: false, error: 'Pilih antara 1 hingga 50 file/folder untuk dihapus.' }, 400);
+  }
+
+  const cleanPaths: string[] = [];
+  for (const p of rawPaths) {
+    const checked = sanitizeVpsDeleteRelPath(p);
+    if (!checked.ok) {
+      return c.json({ ok: false, error: checked.error }, 400);
+    }
+    if (!cleanPaths.includes(checked.relPath)) {
+      cleanPaths.push(checked.relPath);
+    }
+  }
+
+  const config = await getResolvedVpsConfig(c.env);
+  const res = await callVpsApi(config, '/api/vps/files/delete', {
+    method: 'POST',
+    body: { paths: cleanPaths },
+    timeoutMs: 30_000,
+  });
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json(
+      { ok: false, code: res.code, error: formatVpsDeleteEndpointError(res.error) },
+      res.status
+    );
   }
   return c.json(res.data);
 });
@@ -3837,7 +3962,8 @@ app.post('/api/admin/vps/import/gdrive', async (c) => {
     .json<Record<string, unknown>>()
     .catch((): Record<string, unknown> => ({}));
   const fileId = typeof rawBody.fileId === 'string' ? rawBody.fileId.trim() : '';
-  const fileName = typeof rawBody.fileName === 'string' ? rawBody.fileName.trim() : 'gdrive-video.mp4';
+  const fileName =
+    typeof rawBody.fileName === 'string' ? rawBody.fileName.trim() : 'gdrive-video.mp4';
   const extension = rawBody.extension === 'mkv' ? 'mkv' : 'mp4';
 
   if (!isValidDriveFileId(fileId)) {
@@ -4301,10 +4427,30 @@ app.post('/api/internal/vps/job-complete', async (c) => {
       return c.json({ ok: false, error: 'Postingan tujuan tidak ditemukan.' }, 404);
     }
 
+    const runPostTimestampUpdate = async (sqlWithEdited: string, bindArgs: unknown[]) => {
+      try {
+        await c.env
+          .DB!.prepare(sqlWithEdited)
+          .bind(...bindArgs)
+          .run();
+      } catch (err) {
+        if (isMissingEditedAtColumnError(err)) {
+          await ensurePostsEditedAtColumn(c.env.DB!);
+          await c.env
+            .DB!.prepare(sqlWithEdited)
+            .bind(...bindArgs)
+            .run();
+          return;
+        }
+        throw err;
+      }
+    };
+
     if (targetKind === 'main') {
-      await c.env.DB.prepare('UPDATE posts SET video_url = ?, updated_at = ? WHERE id = ?')
-        .bind(streamUrl, nowIso, postId)
-        .run();
+      await runPostTimestampUpdate(
+        'UPDATE posts SET video_url = ?, updated_at = ?, edited_at = ? WHERE id = ?',
+        [streamUrl, nowIso, nowIso, postId]
+      );
     } else if (targetKind === 'backup') {
       let servers: string[] = [];
       if (existingPost.video_servers) {
@@ -4320,10 +4466,14 @@ app.post('/api/internal/vps/job-complete', async (c) => {
       const idx = Math.max(0, Math.min(3, claims.backupIndex ?? servers.length));
       while (servers.length <= idx) servers.push('');
       servers[idx] = streamUrl;
-      const cleaned = servers.map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 4);
-      await c.env.DB.prepare('UPDATE posts SET video_servers = ?, updated_at = ? WHERE id = ?')
-        .bind(cleaned.length > 0 ? JSON.stringify(cleaned) : null, nowIso, postId)
-        .run();
+      const cleaned = servers
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+        .slice(0, 4);
+      await runPostTimestampUpdate(
+        'UPDATE posts SET video_servers = ?, updated_at = ?, edited_at = ? WHERE id = ?',
+        [cleaned.length > 0 ? JSON.stringify(cleaned) : null, nowIso, nowIso, postId]
+      );
     } else if (
       (targetKind === 'episode' || targetKind === 'episode-backup') &&
       typeof claims.seasonNumber === 'number' &&
@@ -4370,14 +4520,19 @@ app.post('/api/internal/vps/job-complete', async (c) => {
         const idx = Math.max(0, Math.min(3, claims.backupIndex ?? epServers.length));
         while (epServers.length <= idx) epServers.push('');
         epServers[idx] = streamUrl;
-        const cleaned = epServers.map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 4);
+        const cleaned = epServers
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+          .slice(0, 4);
         await c.env.DB.prepare('UPDATE episodes SET video_servers = ? WHERE id = ?')
           .bind(cleaned.length > 0 ? JSON.stringify(cleaned) : null, epRow.id)
           .run();
       }
-      await c.env.DB.prepare('UPDATE posts SET updated_at = ? WHERE id = ?')
-        .bind(nowIso, postId)
-        .run();
+      await runPostTimestampUpdate('UPDATE posts SET updated_at = ?, edited_at = ? WHERE id = ?', [
+        nowIso,
+        nowIso,
+        postId,
+      ]);
     }
 
     c.header('Cache-Control', 'no-store');
@@ -4694,7 +4849,8 @@ app.get('/api/admin/subsource/movies', async (c) => {
   const rawYear = Number.parseInt(c.req.query('year') || '', 10);
   const year = Number.isInteger(rawYear) && rawYear > 1800 && rawYear < 2200 ? rawYear : null;
   const rawSeason = Number.parseInt(c.req.query('season') || '', 10);
-  const season = Number.isInteger(rawSeason) && rawSeason >= 0 && rawSeason <= 100 ? rawSeason : null;
+  const season =
+    Number.isInteger(rawSeason) && rawSeason >= 0 && rawSeason <= 100 ? rawSeason : null;
   let imdbId = /^tt\d+$/i.test((c.req.query('imdbId') || '').trim())
     ? (c.req.query('imdbId') || '').trim()
     : null;
@@ -4897,10 +5053,7 @@ app.post('/api/admin/vps/subtitles/subsource', async (c) => {
 
   const language = normalizeAllowedSubsourceLanguage(rawBody.language);
   if (!language) {
-    return c.json(
-      { error: 'Hanya subtitle bahasa Indonesia dan English yang diizinkan.' },
-      400
-    );
+    return c.json({ error: 'Hanya subtitle bahasa Indonesia dan English yang diizinkan.' }, 400);
   }
 
   const subsourceCfg = await getResolvedSubsourceConfig(c.env);
@@ -4935,7 +5088,9 @@ app.post('/api/admin/vps/subtitles/subsource', async (c) => {
         apiKey: subsourceCfg.apiKey,
         language,
         releaseName:
-          typeof rawBody.releaseName === 'string' ? rawBody.releaseName.trim().slice(0, 180) : undefined,
+          typeof rawBody.releaseName === 'string'
+            ? rawBody.releaseName.trim().slice(0, 180)
+            : undefined,
         preferredEntry:
           typeof rawBody.preferredEntry === 'string'
             ? rawBody.preferredEntry.trim().slice(0, 260)

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
+import shutil
 import unicodedata
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 ALLOWED_VIDEO_EXTENSIONS = {"mp4", "mkv"}
 ALLOWED_SUBTITLE_EXTENSIONS = {"srt", "vtt", "ass"}
+PROTECTED_MEDIA_ROOT_DIRS = {"library", "downloads", "encoded", "tmp"}
 MAX_SUBTITLE_BYTES = 5 * 1024 * 1024  # 5 MB
 ALLOWED_AUDIO_BITRATES = {"128k", "192k", "256k"}
 ALLOWED_SUBTITLE_LANGS = {
@@ -237,3 +240,84 @@ def parse_vps_stream_rel_path(url_str: str, public_base_url: str) -> str | None:
         return raw_rel or None
     except Exception:
         return None
+
+
+def summarize_media_dir(
+    media_root: Path, dir_path: Path, max_entries: int = 2000
+) -> tuple[int, int]:
+    """Return (file_count, total_bytes) inside a media directory, ignoring hidden files and tmp."""
+    file_count = 0
+    total_bytes = 0
+    visited = 0
+    resolved_root = media_root.resolve()
+    try:
+        for root_str, dirnames, filenames in os.walk(dir_path):
+            root_path = Path(root_str)
+            try:
+                rel_root = root_path.resolve().relative_to(resolved_root).as_posix()
+            except ValueError:
+                rel_root = ""
+            if rel_root == ".":
+                rel_root = ""
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not d.startswith(".")
+                and not (f"{rel_root}/{d}" if rel_root else d).startswith("tmp")
+            ]
+            for fname in filenames:
+                if fname.startswith("."):
+                    continue
+                visited += 1
+                if visited > max_entries:
+                    return file_count, total_bytes
+                try:
+                    st = (root_path / fname).stat()
+                except OSError:
+                    continue
+                file_count += 1
+                total_bytes += max(0, st.st_size)
+    except OSError:
+        pass
+    return file_count, total_bytes
+
+
+def delete_safe_media_entry(media_root: Path, raw_rel_path: str) -> tuple[bool, str, int]:
+    """Safely delete a file or non-protected subfolder inside media_root."""
+    ok, abs_target, rel_path = resolve_safe_media_path(media_root, raw_rel_path)
+    if not ok or abs_target is None:
+        return False, rel_path, 0
+    if not rel_path:
+        return False, "Direktori root media VPS tidak dapat dihapus.", 0
+
+    segments = rel_path.split("/")
+    if any(seg.startswith(".") for seg in segments):
+        return False, "File atau folder tersembunyi tidak dapat dihapus.", 0
+    if segments[0] == "tmp":
+        return False, "Direktori sementara (tmp) tidak dapat dihapus langsung.", 0
+    if len(segments) == 1 and segments[0] in PROTECTED_MEDIA_ROOT_DIRS:
+        return False, f'Folder sistem "{segments[0]}" tidak dapat dihapus.', 0
+
+    if not abs_target.exists() and not abs_target.is_symlink():
+        return False, f'File atau folder "{rel_path}" tidak ditemukan di VPS.', 0
+
+    freed = 0
+    try:
+        if abs_target.is_symlink():
+            freed = max(0, abs_target.lstat().st_size)
+        elif abs_target.is_file():
+            freed = max(0, abs_target.stat().st_size)
+        elif abs_target.is_dir():
+            _, freed = summarize_media_dir(media_root, abs_target, max_entries=50_000)
+    except OSError:
+        freed = 0
+
+    try:
+        if abs_target.is_dir() and not abs_target.is_symlink():
+            shutil.rmtree(abs_target)
+        else:
+            abs_target.unlink()
+    except OSError as exc:
+        return False, f'Gagal menghapus "{rel_path}": {exc}', 0
+
+    return True, rel_path, freed

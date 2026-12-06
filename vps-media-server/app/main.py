@@ -45,12 +45,15 @@ from .subsource import (
 )
 from .validators import (
     MAX_SUBTITLE_BYTES,
+    PROTECTED_MEDIA_ROOT_DIRS,
+    delete_safe_media_entry,
     encode_rel_path_for_stream,
     extract_video_extension,
     normalize_subtitle_lang,
     parse_vps_stream_rel_path,
     resolve_safe_media_path,
     sanitize_base_filename,
+    summarize_media_dir,
     validate_subtitle_content,
 )
 
@@ -321,6 +324,10 @@ class ProbeRequest(BaseModel):
     relPath: str = Field(..., min_length=1, max_length=512)
 
 
+class DeleteVpsFilesRequest(BaseModel):
+    paths: list[str] = Field(..., min_length=1, max_length=50)
+
+
 class ImportSubsourceSubtitleRequest(BaseModel):
     subtitleId: int = Field(..., ge=1)
     apiKey: str = Field(..., min_length=8, max_length=256)
@@ -455,6 +462,7 @@ async def vps_list_files(
     request: Request,
     dir: str = Query(default=""),
     q: str = Query(default=""),
+    include_all: bool = Query(default=False),
 ) -> dict[str, Any]:
     ok, abs_dir, rel_dir = resolve_safe_media_path(MEDIA_DIR, dir)
     if not ok or abs_dir is None:
@@ -467,6 +475,7 @@ async def vps_list_files(
     public_base = _get_public_base(request)
     folders: list[dict[str, Any]] = []
     videos: list[dict[str, Any]] = []
+    other_files: list[dict[str, Any]] = []
     search_lower = q.strip().lower()
 
     if search_lower:
@@ -485,30 +494,41 @@ async def vps_list_files(
             for fname in filenames:
                 if fname.startswith("."):
                     continue
-                ext = extract_video_extension(fname)
-                if not ext or search_lower not in fname.lower():
+                if search_lower not in fname.lower():
                     continue
                 fpath = root_path / fname
                 try:
                     st = fpath.stat()
                 except OSError:
                     continue
-                if st.st_size <= 0:
-                    continue
                 entry_rel = f"{rel_root}/{fname}" if rel_root else fname
-                videos.append(
-                    {
-                        "relPath": entry_rel,
-                        "name": fname,
-                        "extension": ext,
-                        "sizeBytes": st.st_size,
-                        "modifiedTime": datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(),
-                        "streamUrl": _build_stream_url(public_base, fpath),
-                    }
-                )
-                if len(videos) >= 100:
+                mtime = datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat()
+                ext = extract_video_extension(fname)
+                if ext and st.st_size > 0:
+                    videos.append(
+                        {
+                            "relPath": entry_rel,
+                            "name": fname,
+                            "extension": ext,
+                            "sizeBytes": st.st_size,
+                            "modifiedTime": mtime,
+                            "streamUrl": _build_stream_url(public_base, fpath),
+                        }
+                    )
+                elif include_all:
+                    raw_ext = fpath.suffix.lstrip(".").lower() or "file"
+                    other_files.append(
+                        {
+                            "relPath": entry_rel,
+                            "name": fname,
+                            "extension": raw_ext[:12],
+                            "sizeBytes": max(0, st.st_size),
+                            "modifiedTime": mtime,
+                        }
+                    )
+                if len(videos) + len(other_files) >= 120:
                     break
-            if len(videos) >= 100:
+            if len(videos) + len(other_files) >= 120:
                 break
     else:
         for entry in abs_dir.iterdir():
@@ -523,25 +543,105 @@ async def vps_list_files(
                 continue
             mtime = datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat()
             if entry.is_dir():
-                folders.append({"relPath": entry_rel, "name": entry.name, "modifiedTime": mtime})
+                item_count, dir_bytes = (
+                    summarize_media_dir(MEDIA_DIR, entry) if include_all else (None, None)
+                )
+                folder_item: dict[str, Any] = {
+                    "relPath": entry_rel,
+                    "name": entry.name,
+                    "modifiedTime": mtime,
+                    "protected": entry_rel in PROTECTED_MEDIA_ROOT_DIRS,
+                }
+                if item_count is not None and dir_bytes is not None:
+                    folder_item["itemCount"] = item_count
+                    folder_item["sizeBytes"] = dir_bytes
+                folders.append(folder_item)
             elif entry.is_file():
                 ext = extract_video_extension(entry.name)
-                if not ext or st.st_size <= 0:
-                    continue
-                videos.append(
-                    {
-                        "relPath": entry_rel,
-                        "name": entry.name,
-                        "extension": ext,
-                        "sizeBytes": st.st_size,
-                        "modifiedTime": mtime,
-                        "streamUrl": _build_stream_url(public_base, entry),
-                    }
-                )
+                if ext and st.st_size > 0:
+                    videos.append(
+                        {
+                            "relPath": entry_rel,
+                            "name": entry.name,
+                            "extension": ext,
+                            "sizeBytes": st.st_size,
+                            "modifiedTime": mtime,
+                            "streamUrl": _build_stream_url(public_base, entry),
+                        }
+                    )
+                elif include_all:
+                    raw_ext = entry.suffix.lstrip(".").lower() or "file"
+                    other_files.append(
+                        {
+                            "relPath": entry_rel,
+                            "name": entry.name,
+                            "extension": raw_ext[:12],
+                            "sizeBytes": max(0, st.st_size),
+                            "modifiedTime": mtime,
+                        }
+                    )
 
     folders.sort(key=lambda x: x["name"].lower())
     videos.sort(key=lambda x: x["modifiedTime"], reverse=True)
-    return {"ok": True, "dir": rel_dir, "folders": folders, "videos": videos}
+    other_files.sort(key=lambda x: x["modifiedTime"], reverse=True)
+    payload: dict[str, Any] = {
+        "ok": True,
+        "dir": rel_dir,
+        "folders": folders,
+        "videos": videos,
+        "disk": get_disk_stats(MEDIA_DIR),
+    }
+    if include_all:
+        payload["otherFiles"] = other_files
+    return payload
+
+
+@app.delete("/api/vps/files", dependencies=[Depends(require_vps_auth)])
+async def vps_delete_file(
+    path: str = Query(..., min_length=1, max_length=512),
+) -> dict[str, Any]:
+    ok, rel_or_err, freed = delete_safe_media_entry(MEDIA_DIR, path)
+    if not ok:
+        status_code = 404 if "tidak ditemukan" in rel_or_err.lower() else 400
+        raise HTTPException(status_code=status_code, detail=rel_or_err)
+    return {
+        "ok": True,
+        "deleted": [rel_or_err],
+        "failed": [],
+        "freedBytes": freed,
+        "disk": get_disk_stats(MEDIA_DIR),
+    }
+
+
+@app.post("/api/vps/files/delete", dependencies=[Depends(require_vps_auth)])
+async def vps_delete_files_batch(req: DeleteVpsFilesRequest) -> dict[str, Any]:
+    deleted: list[str] = []
+    failed: list[dict[str, str]] = []
+    freed_total = 0
+
+    seen: set[str] = set()
+    for raw in req.paths:
+        normalized_key = raw.strip()
+        if not normalized_key or normalized_key in seen:
+            continue
+        seen.add(normalized_key)
+        ok, rel_or_err, freed = delete_safe_media_entry(MEDIA_DIR, normalized_key)
+        if ok:
+            deleted.append(rel_or_err)
+            freed_total += freed
+        else:
+            failed.append({"path": normalized_key, "error": rel_or_err})
+
+    if not deleted and failed:
+        raise HTTPException(status_code=400, detail=failed[0]["error"])
+
+    return {
+        "ok": True,
+        "deleted": deleted,
+        "failed": failed,
+        "freedBytes": freed_total,
+        "disk": get_disk_stats(MEDIA_DIR),
+    }
 
 
 @app.post("/api/vps/subtitles/upload", status_code=201, dependencies=[Depends(require_vps_auth)])

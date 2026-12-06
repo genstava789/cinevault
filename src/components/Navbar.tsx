@@ -3,7 +3,6 @@ import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
-  ArrowUpRight,
   Bookmark,
   ChevronRight,
   Film,
@@ -344,16 +343,6 @@ export function Navbar() {
           </Link>
 
           <div className="flex items-center gap-1 sm:gap-1.5">
-            {isAdminRoute ? (
-              <Link
-                to="/"
-                className="mr-0.5 inline-flex h-7 items-center gap-1 rounded-full border border-line bg-elevated/80 px-2.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white active:scale-95"
-              >
-                <span>Lihat Web</span>
-                <ArrowUpRight className="size-3 text-indigo-300" />
-              </Link>
-            ) : null}
-
             {isAdmin ? (
               <Suspense fallback={null}>
                 <AdminNotificationBell variant="mobile" />
@@ -365,7 +354,7 @@ export function Navbar() {
                 <button
                   type="button"
                   aria-label="Menu akun"
-                  className="relative grid size-9 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white focus:outline-none active:scale-95 sm:size-10"
+                  className="relative grid size-10 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white focus:outline-none active:scale-95"
                 >
                   <User className="h-5 w-5" strokeWidth={1.75} />
                 </button>
@@ -375,7 +364,7 @@ export function Navbar() {
 
             <button
               type="button"
-              className="grid size-9 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white active:scale-95 sm:size-10"
+              className="grid size-10 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white active:scale-95"
               onClick={() => setDrawerOpen(true)}
               aria-label="Buka menu navigasi"
             >

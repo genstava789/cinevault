@@ -90,6 +90,32 @@ export const VPS_SETTINGS_KEYS = {
 
 export const ALLOWED_SUBTITLE_EXTENSIONS = new Set(['srt', 'vtt', 'ass']);
 export const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 MB
+const PROTECTED_VPS_ROOT_DIRS = new Set(['library', 'downloads', 'encoded', 'tmp']);
+
+export function sanitizeVpsDeleteRelPath(
+  rawPath: string
+): { ok: true; relPath: string } | { ok: false; error: string } {
+  const trimmed = (rawPath || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  if (!trimmed || trimmed.length > 512 || trimmed.includes('\0')) {
+    return { ok: false, error: 'Path file VPS tidak valid.' };
+  }
+  const segments = trimmed.split('/').filter(Boolean);
+  if (segments.length === 0) {
+    return { ok: false, error: 'Path file VPS wajib diisi.' };
+  }
+  for (const seg of segments) {
+    if (seg === '.' || seg === '..' || seg.startsWith('.')) {
+      return { ok: false, error: 'Path file tidak diizinkan (path traversal / tersembunyi).' };
+    }
+  }
+  if (segments[0] === 'tmp') {
+    return { ok: false, error: 'Direktori sementara (tmp) tidak dapat dihapus langsung.' };
+  }
+  if (segments.length === 1 && PROTECTED_VPS_ROOT_DIRS.has(segments[0])) {
+    return { ok: false, error: `Folder sistem "${segments[0]}" tidak dapat dihapus.` };
+  }
+  return { ok: true, relPath: segments.join('/') };
+}
 
 export interface ResolvedVpsConfig {
   baseUrl: string;
@@ -142,7 +168,9 @@ export function extractGdriveInfoFromStreamUrl(
 ): { fileId: string; fileName: string; extension: 'mp4' | 'mkv' } | null {
   try {
     const parsed = new URL(rawUrl.trim());
-    const match = parsed.pathname.match(/^\/api\/gdrive\/stream\/([a-zA-Z0-9_-]{10,128})\/([^/]+)$/);
+    const match = parsed.pathname.match(
+      /^\/api\/gdrive\/stream\/([a-zA-Z0-9_-]{10,128})\/([^/]+)$/
+    );
     if (!match) return null;
     const fileId = match[1];
     const fileName = decodeURIComponent(match[2]);
@@ -222,7 +250,12 @@ export type VpsProxyResult<T = Record<string, unknown>> =
   | {
       ok: false;
       status: 400 | 401 | 404 | 409 | 413 | 429 | 502 | 503 | 504;
-      code: 'VPS_NOT_CONFIGURED' | 'VPS_UNREACHABLE' | 'VPS_AUTH_FAILED' | 'VPS_TIMEOUT' | 'VPS_ERROR';
+      code:
+        | 'VPS_NOT_CONFIGURED'
+        | 'VPS_UNREACHABLE'
+        | 'VPS_AUTH_FAILED'
+        | 'VPS_TIMEOUT'
+        | 'VPS_ERROR';
       error: string;
     };
 
@@ -267,10 +300,12 @@ export async function callVpsApi<T = Record<string, unknown>>(
       signal: AbortSignal.timeout(timeoutMs),
     });
 
-    const parsed = (await res.json().catch(() => null)) as (Record<string, unknown> & {
-      error?: string;
-      detail?: string;
-    }) | null;
+    const parsed = (await res.json().catch(() => null)) as
+      | (Record<string, unknown> & {
+          error?: string;
+          detail?: string;
+        })
+      | null;
 
     if (res.status === 401 || res.status === 403) {
       return {
@@ -286,9 +321,7 @@ export async function callVpsApi<T = Record<string, unknown>>(
 
     if (!res.ok) {
       const msg =
-        parsed?.error ||
-        parsed?.detail ||
-        `Backend VPS mengembalikan status HTTP ${res.status}.`;
+        parsed?.error || parsed?.detail || `Backend VPS mengembalikan status HTTP ${res.status}.`;
       const mappedStatus =
         res.status === 400 ||
         res.status === 404 ||
@@ -310,7 +343,8 @@ export async function callVpsApi<T = Record<string, unknown>>(
         ok: false,
         status: 502,
         code: 'VPS_UNREACHABLE',
-        error: 'Backend VPS tidak mengembalikan respons JSON yang valid (kemungkinan server sedang mati atau proxy salah).',
+        error:
+          'Backend VPS tidak mengembalikan respons JSON yang valid (kemungkinan server sedang mati atau proxy salah).',
       };
     }
 

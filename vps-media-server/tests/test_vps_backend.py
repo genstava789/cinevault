@@ -289,5 +289,44 @@ class TestS3ClientHelpers(unittest.TestCase):
         self.assertEqual(headers["x-amz-date"], "20261206T120000Z")
 
 
+class TestVpsMediaFileDeletion(unittest.TestCase):
+    def test_delete_safe_media_entry_and_protect_system_dirs(self) -> None:
+        from app.validators import delete_safe_media_entry, summarize_media_dir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "downloads").mkdir()
+            (root / "downloads" / "sample.mp4").write_bytes(b"12345678")
+            (root / "downloads" / "batch").mkdir()
+            (root / "downloads" / "batch" / "ep1.mkv").write_bytes(b"1234")
+            (root / "tmp").mkdir()
+            (root / "tmp" / "jobs-state.json").write_text("{}", encoding="utf-8")
+
+            count, total_bytes = summarize_media_dir(root, root / "downloads")
+            self.assertEqual(count, 2)
+            self.assertEqual(total_bytes, 12)
+
+            # Rejects protected roots, tmp, hidden, traversal
+            self.assertFalse(delete_safe_media_entry(root, "")[0])
+            self.assertFalse(delete_safe_media_entry(root, "downloads")[0])
+            self.assertFalse(delete_safe_media_entry(root, "tmp/jobs-state.json")[0])
+            self.assertFalse(delete_safe_media_entry(root, "../../etc/passwd")[0])
+            self.assertFalse(delete_safe_media_entry(root, "downloads/.env")[0])
+
+            # Deletes regular media file and reports freed bytes
+            ok, rel, freed = delete_safe_media_entry(root, "downloads/sample.mp4")
+            self.assertTrue(ok)
+            self.assertEqual(rel, "downloads/sample.mp4")
+            self.assertEqual(freed, 8)
+            self.assertFalse((root / "downloads" / "sample.mp4").exists())
+
+            # Deletes nested non-protected subfolder and reports freed bytes
+            ok_dir, rel_dir, freed_dir = delete_safe_media_entry(root, "downloads/batch")
+            self.assertTrue(ok_dir)
+            self.assertEqual(rel_dir, "downloads/batch")
+            self.assertEqual(freed_dir, 4)
+            self.assertFalse((root / "downloads" / "batch").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

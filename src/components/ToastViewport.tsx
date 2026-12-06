@@ -18,8 +18,10 @@ export function ToastViewport() {
       aria-live="polite"
       aria-atomic="true"
       className={cn(
-        'pointer-events-none fixed inset-x-4 z-[100] flex flex-col items-center gap-2 md:inset-x-auto md:right-8 md:bottom-8 md:items-end',
-        isAdminRoute ? 'bottom-6' : 'bottom-20'
+        'pointer-events-none fixed inset-x-4 z-[100] flex flex-col items-center gap-2 md:right-8 md:left-auto md:items-end',
+        isAdminRoute
+          ? 'top-[max(0.75rem,env(safe-area-inset-top))] md:top-20'
+          : 'bottom-20 md:bottom-8'
       )}
     >
       {items.map((item) => (

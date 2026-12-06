@@ -108,6 +108,7 @@ export interface PostRecord {
   status: PostStatus;
   published_at: string;
   updated_at: string;
+  edited_at?: string | null;
   episodes?: EpisodeRecord[];
 }
 
@@ -400,6 +401,9 @@ export interface VpsFolderItem {
   relPath: string;
   name: string;
   modifiedTime: string;
+  protected?: boolean;
+  itemCount?: number;
+  sizeBytes?: number;
 }
 
 export interface VpsVideoItem {
@@ -411,11 +415,35 @@ export interface VpsVideoItem {
   streamUrl: string;
 }
 
+export interface VpsOtherFileItem {
+  relPath: string;
+  name: string;
+  extension: string;
+  sizeBytes: number;
+  modifiedTime: string;
+}
+
 export interface VpsBrowseResponse {
   ok: boolean;
   dir: string;
   folders: VpsFolderItem[];
   videos: VpsVideoItem[];
+  otherFiles?: VpsOtherFileItem[];
+  disk?: {
+    totalBytes: number | null;
+    freeBytes: number | null;
+  };
+}
+
+export interface VpsDeleteFilesResponse {
+  ok: boolean;
+  deleted: string[];
+  failed: { path: string; error: string }[];
+  freedBytes: number;
+  disk?: {
+    totalBytes: number | null;
+    freeBytes: number | null;
+  };
 }
 
 export interface VpsUploadedSubtitle {

@@ -1,19 +1,34 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Folder,
+  FolderOpen,
   HardDrive,
   KeyRound,
   Link2,
   Loader2,
   RefreshCw,
+  Search,
   Server,
   Trash2,
+  X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { clearVpsSettings, saveVpsSettings } from '@/lib/api';
+import {
+  browseVpsFiles,
+  clearVpsSettings,
+  deleteVpsFile,
+  deleteVpsFiles,
+  saveVpsSettings,
+} from '@/lib/api';
 import { showToast } from '@/lib/uiPrompt';
 import { cn } from '@/lib/utils';
 import type { VpsStatusResponse } from '@/types/media';
@@ -23,6 +38,8 @@ interface VpsBackendSettingsCardProps {
   isLoading: boolean;
   onStatusChange: () => void;
 }
+
+const PROTECTED_ROOT_FOLDERS = new Set(['library', 'downloads', 'encoded', 'tmp']);
 
 function formatStorageBytes(bytes: number | null | undefined): string | null {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return null;
@@ -34,23 +51,72 @@ function formatStorageBytes(bytes: number | null | undefined): string | null {
   return `${gb >= 10 ? gb.toFixed(1) : gb.toFixed(2)} GB`;
 }
 
+function formatFileSize(bytes: number | null | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  return `${value >= 100 || idx === 0 ? value.toFixed(0) : value.toFixed(2)} ${units[idx]}`;
+}
+
 export function VpsBackendSettingsCard({
   status,
   isLoading,
   onStatusChange,
 }: VpsBackendSettingsCardProps) {
+  const queryClient = useQueryClient();
   const [urlDraft, setUrlDraft] = useState<string | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [editing, setEditing] = useState(false);
   const [busyAction, setBusyAction] = useState<'save' | 'clear' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Storage browser & direct file deletion state
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [currentDir, setCurrentDir] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [deletingPath, setDeletingPath] = useState<string | null>(null);
+  const [deletingBatch, setDeletingBatch] = useState(false);
+  const [browserError, setBrowserError] = useState<string | null>(null);
+  const [diskOverride, setDiskOverride] = useState<{
+    totalBytes: number | null;
+    freeBytes: number | null;
+  } | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchInput.trim()), 260);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
   const baseUrlValue = urlDraft ?? status?.baseUrl ?? '';
   const configured = Boolean(status?.configured);
   const reachable = Boolean(status?.reachable);
   const health = status?.health;
-  const freeBytes = health?.disk?.freeBytes ?? null;
-  const totalBytes = health?.disk?.totalBytes ?? null;
+
+  const filesQuery = useQuery({
+    queryKey: ['admin-vps-files', 'storage', currentDir, debouncedSearch],
+    queryFn: () =>
+      browseVpsFiles({
+        dir: currentDir || undefined,
+        q: debouncedSearch || undefined,
+        includeAll: true,
+      }),
+    enabled: browserOpen && configured && reachable,
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const liveDisk = diskOverride ?? filesQuery.data?.disk ?? health?.disk ?? null;
+  const freeBytes = liveDisk?.freeBytes ?? null;
+  const totalBytes = liveDisk?.totalBytes ?? null;
   const freeDisk = formatStorageBytes(freeBytes);
   const totalDisk = formatStorageBytes(totalBytes);
   const usedBytes =
@@ -68,6 +134,127 @@ export function VpsBackendSettingsCard({
       : null;
 
   const showForm = !configured || !reachable || editing;
+
+  const allFiles = useMemo(() => {
+    const videos = (filesQuery.data?.videos ?? []).map((v) => ({
+      relPath: v.relPath,
+      name: v.name,
+      extension: v.extension,
+      sizeBytes: v.sizeBytes,
+      modifiedTime: v.modifiedTime,
+      streamUrl: v.streamUrl as string | undefined,
+      isVideo: true,
+    }));
+    const others = (filesQuery.data?.otherFiles ?? []).map((f) => ({
+      relPath: f.relPath,
+      name: f.name,
+      extension: f.extension,
+      sizeBytes: f.sizeBytes,
+      modifiedTime: f.modifiedTime,
+      streamUrl: undefined as string | undefined,
+      isVideo: false,
+    }));
+    return [...videos, ...others];
+  }, [filesQuery.data?.videos, filesQuery.data?.otherFiles]);
+
+  const folders = filesQuery.data?.folders ?? [];
+  const dirSegments = currentDir ? currentDir.split('/').filter(Boolean) : [];
+
+  const fileSizeMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const f of allFiles) {
+      map.set(f.relPath, f.sizeBytes);
+    }
+    return map;
+  }, [allFiles]);
+
+  const selectedSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
+  const selectedTotalBytes = useMemo(
+    () => selectedPaths.reduce((acc, p) => acc + (fileSizeMap.get(p) ?? 0), 0),
+    [selectedPaths, fileSizeMap]
+  );
+
+  const navigateDir = (nextDir: string) => {
+    setCurrentDir(nextDir);
+    setSearchInput('');
+    setDebouncedSearch('');
+    setSelectedPaths([]);
+    setConfirmDeletePath(null);
+    setConfirmBatchDelete(false);
+    setBrowserError(null);
+  };
+
+  const toggleSelectFile = (relPath: string) => {
+    setConfirmBatchDelete(false);
+    setSelectedPaths((prev) =>
+      prev.includes(relPath) ? prev.filter((item) => item !== relPath) : [...prev, relPath]
+    );
+  };
+
+  const toggleSelectAllFiles = () => {
+    setConfirmBatchDelete(false);
+    if (allFiles.length === 0) return;
+    if (selectedPaths.length === allFiles.length) {
+      setSelectedPaths([]);
+    } else {
+      setSelectedPaths(allFiles.map((f) => f.relPath));
+    }
+  };
+
+  const handleDeleteSingle = async (relPath: string, displayName: string) => {
+    setBrowserError(null);
+    setDeletingPath(relPath);
+    try {
+      const res = await deleteVpsFile(relPath);
+      setConfirmDeletePath(null);
+      setSelectedPaths((prev) => prev.filter((p) => p !== relPath));
+      if (res.disk) setDiskOverride(res.disk);
+      const freedLabel =
+        res.freedBytes > 0 ? ` (${formatFileSize(res.freedBytes)} dibebaskan)` : '';
+      showToast(`"${displayName}" dihapus dari VPS${freedLabel}`, 'success');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-vps-files'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-vps-status'] }),
+      ]);
+      onStatusChange();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus item dari VPS.';
+      setBrowserError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setDeletingPath(null);
+    }
+  };
+
+  const handleDeleteBatch = async () => {
+    if (selectedPaths.length === 0 || deletingBatch) return;
+    setBrowserError(null);
+    setDeletingBatch(true);
+    try {
+      const res = await deleteVpsFiles(selectedPaths);
+      setConfirmBatchDelete(false);
+      const deletedSet = new Set(res.deleted);
+      setSelectedPaths((prev) => prev.filter((p) => !deletedSet.has(p)));
+      if (res.disk) setDiskOverride(res.disk);
+      const freedLabel =
+        res.freedBytes > 0 ? ` (${formatFileSize(res.freedBytes)} dibebaskan)` : '';
+      showToast(`${res.deleted.length} file dihapus dari VPS${freedLabel}`, 'success');
+      if (res.failed.length > 0) {
+        setBrowserError(`${res.failed.length} item gagal dihapus: ${res.failed[0].error}`);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-vps-files'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-vps-status'] }),
+      ]);
+      onStatusChange();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus file terpilih dari VPS.';
+      setBrowserError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setDeletingBatch(false);
+    }
+  };
 
   const handleSave = async () => {
     setError(null);
@@ -88,6 +275,7 @@ export function VpsBackendSettingsCard({
       });
       setApiKeyInput('');
       setUrlDraft(res.baseUrl);
+      setDiskOverride(null);
       if (res.reachable) {
         setEditing(false);
         showToast('Backend VPS terhubung & konfigurasi tersimpan', 'success');
@@ -113,6 +301,8 @@ export function VpsBackendSettingsCard({
       setUrlDraft('');
       setApiKeyInput('');
       setEditing(false);
+      setBrowserOpen(false);
+      setDiskOverride(null);
       showToast('Konfigurasi Backend VPS berhasil dihapus', 'success');
       onStatusChange();
     } catch (err) {
@@ -123,6 +313,13 @@ export function VpsBackendSettingsCard({
       setBusyAction(null);
     }
   };
+
+  const queryErrorText =
+    filesQuery.error instanceof Error
+      ? filesQuery.error.message
+      : filesQuery.isError
+        ? 'Gagal memuat daftar file dari Backend VPS.'
+        : null;
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-elevated/45 p-3.5">
@@ -152,7 +349,11 @@ export function VpsBackendSettingsCard({
 
           <button
             type="button"
-            onClick={onStatusChange}
+            onClick={() => {
+              setDiskOverride(null);
+              onStatusChange();
+              if (browserOpen) void filesQuery.refetch();
+            }}
             disabled={isLoading}
             title="Periksa ulang status VPS"
             aria-label="Periksa ulang status VPS"
@@ -169,7 +370,7 @@ export function VpsBackendSettingsCard({
         </p>
       </div>
 
-      {/* Online Status Summary, Binary Readiness & Disk Storage Bar */}
+      {/* Online Status Summary, Binary Readiness, Disk Bar & File Cleanup Browser */}
       {configured && reachable && health ? (
         <div className="space-y-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 p-3">
           <div className="flex items-center justify-between gap-2.5">
@@ -239,6 +440,408 @@ export function VpsBackendSettingsCard({
                   />
                 </div>
               ) : null}
+            </div>
+          ) : null}
+
+          {/* Toggle Embedded VPS Storage File Browser & Cleanup */}
+          <button
+            type="button"
+            onClick={() => {
+              setBrowserOpen((prev) => !prev);
+              setBrowserError(null);
+              setConfirmDeletePath(null);
+              setConfirmBatchDelete(false);
+            }}
+            aria-expanded={browserOpen}
+            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 bg-card/75 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:bg-card hover:text-white"
+          >
+            <span className="inline-flex items-center gap-2">
+              <FolderOpen className="size-3.5 shrink-0 text-sky-300" />
+              <span>Jelajahi &amp; Bersihkan File VPS</span>
+            </span>
+            <ChevronDown
+              className={cn(
+                'size-3.5 shrink-0 text-zinc-400 transition-transform duration-200',
+                browserOpen && 'rotate-180'
+              )}
+            />
+          </button>
+
+          {/* Embedded File Browser & Storage Cleanup Panel */}
+          {browserOpen ? (
+            <div className="space-y-2.5 rounded-xl border border-line bg-card/90 p-2.5">
+              {/* Search + Refresh */}
+              <div className="flex items-center gap-1.5">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-500" />
+                  <Input
+                    value={searchInput}
+                    onChange={(e) => {
+                      setSearchInput(e.target.value);
+                      setSelectedPaths([]);
+                      setConfirmDeletePath(null);
+                      setConfirmBatchDelete(false);
+                    }}
+                    placeholder="Cari file di penyimpanan VPS..."
+                    className="h-8 pr-7 pl-8 text-xs"
+                  />
+                  {searchInput ? (
+                    <button
+                      type="button"
+                      onClick={() => setSearchInput('')}
+                      aria-label="Hapus pencarian file VPS"
+                      className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-zinc-400 hover:text-white"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void filesQuery.refetch()}
+                  disabled={filesQuery.isFetching}
+                  title="Muat ulang daftar file VPS"
+                  aria-label="Muat ulang daftar file VPS"
+                  className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-line bg-elevated text-zinc-300 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                >
+                  <RefreshCw className={cn('size-3.5', filesQuery.isFetching && 'animate-spin')} />
+                </button>
+              </div>
+
+              {/* Breadcrumbs */}
+              {!debouncedSearch ? (
+                <div className="scrollbar-none flex items-center gap-1 overflow-x-auto text-[11px]">
+                  {dirSegments.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => navigateDir(dirSegments.slice(0, -1).join('/'))}
+                      aria-label="Folder induk"
+                      className="mr-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line bg-elevated text-zinc-300 hover:text-white"
+                    >
+                      <ArrowLeft className="size-3" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => navigateDir('')}
+                    className={cn(
+                      'shrink-0 rounded-md px-1.5 py-0.5',
+                      dirSegments.length === 0
+                        ? 'font-medium text-white'
+                        : 'cursor-pointer text-zinc-400 hover:text-white'
+                    )}
+                  >
+                    Media VPS
+                  </button>
+                  {dirSegments.map((seg, idx) => {
+                    const targetPath = dirSegments.slice(0, idx + 1).join('/');
+                    const isLast = idx === dirSegments.length - 1;
+                    return (
+                      <div key={targetPath} className="flex shrink-0 items-center gap-1">
+                        <ChevronRight className="size-3 text-zinc-600" />
+                        <button
+                          type="button"
+                          disabled={isLast}
+                          onClick={() => navigateDir(targetPath)}
+                          className={cn(
+                            'max-w-[120px] truncate rounded-md px-1.5 py-0.5',
+                            isLast
+                              ? 'font-medium text-white'
+                              : 'cursor-pointer text-zinc-400 hover:text-white'
+                          )}
+                        >
+                          {seg}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {/* Bulk selection & batch delete bar */}
+              {allFiles.length > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-elevated/60 px-2.5 py-1.5 text-[11px]">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-zinc-300 select-none">
+                    <input
+                      type="checkbox"
+                      checked={selectedPaths.length > 0 && selectedPaths.length === allFiles.length}
+                      onChange={toggleSelectAllFiles}
+                      disabled={deletingBatch || deletingPath !== null}
+                      className="size-3.5 cursor-pointer accent-primary"
+                    />
+                    <span>
+                      {selectedPaths.length > 0
+                        ? `${selectedPaths.length} dipilih (${formatFileSize(selectedTotalBytes)})`
+                        : `Pilih semua (${allFiles.length} file)`}
+                    </span>
+                  </label>
+
+                  {selectedPaths.length > 0 ? (
+                    confirmBatchDelete ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={deletingBatch}
+                          onClick={() => setConfirmBatchDelete(false)}
+                          className="cursor-pointer rounded-md px-2 py-1 text-[10px] font-medium text-zinc-400 hover:bg-white/8 hover:text-white"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingBatch}
+                          onClick={() => void handleDeleteBatch()}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/25 px-2 py-1 text-[10px] font-semibold text-rose-100 transition-colors hover:bg-rose-500/35 disabled:opacity-50"
+                        >
+                          {deletingBatch ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="size-3" />
+                          )}
+                          Ya, Hapus ({selectedPaths.length})
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={deletingBatch || deletingPath !== null}
+                        onClick={() => {
+                          setConfirmDeletePath(null);
+                          setConfirmBatchDelete(true);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/15 px-2 py-1 text-[10px] font-medium text-rose-200 transition-colors hover:bg-rose-500/25 disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3" />
+                        Hapus Terpilih
+                      </button>
+                    )
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Browser / Delete error banner */}
+              {browserError || queryErrorText ? (
+                <div className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-2 text-[11px] leading-relaxed text-rose-200">
+                  {browserError || queryErrorText}
+                </div>
+              ) : null}
+
+              {/* Folder & File List */}
+              {filesQuery.isPending ? (
+                <div className="flex items-center justify-center gap-2 py-6 text-xs text-zinc-400">
+                  <Loader2 className="size-4 animate-spin text-sky-400" />
+                  <span>Memuat daftar file VPS...</span>
+                </div>
+              ) : folders.length === 0 && allFiles.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-line py-6 text-center text-[11px] text-zinc-400">
+                  {debouncedSearch
+                    ? `Tidak ada file yang cocok dengan "${debouncedSearch}".`
+                    : 'Folder ini kosong.'}
+                </div>
+              ) : (
+                <div className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+                  {folders.map((folder) => {
+                    const isProtected =
+                      Boolean(folder.protected) || PROTECTED_ROOT_FOLDERS.has(folder.relPath);
+                    const isConfirming = confirmDeletePath === folder.relPath;
+                    const isDeletingThis = deletingPath === folder.relPath;
+                    return (
+                      <div
+                        key={folder.relPath}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-line bg-elevated/55 px-2.5 py-2 transition-colors hover:border-white/20 hover:bg-elevated"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => navigateDir(folder.relPath)}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                        >
+                          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-amber-500/12 text-amber-300">
+                            <Folder className="size-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-medium text-zinc-100">
+                              {folder.name}
+                            </p>
+                            {typeof folder.itemCount === 'number' ? (
+                              <p className="font-mono text-[10px] text-zinc-400">
+                                {folder.itemCount} file
+                                {typeof folder.sizeBytes === 'number'
+                                  ? ` • ${formatFileSize(folder.sizeBytes)}`
+                                  : ''}
+                              </p>
+                            ) : null}
+                          </div>
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!isProtected ? (
+                            isConfirming ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isDeletingThis}
+                                  onClick={() =>
+                                    void handleDeleteSingle(folder.relPath, folder.name)
+                                  }
+                                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/25 px-2 text-[10px] font-semibold text-rose-100 hover:bg-rose-500/35 disabled:opacity-50"
+                                >
+                                  {isDeletingThis ? (
+                                    <Loader2 className="size-2.5 animate-spin" />
+                                  ) : (
+                                    'Hapus?'
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeletingThis}
+                                  onClick={() => setConfirmDeletePath(null)}
+                                  aria-label="Batal hapus folder"
+                                  className="flex size-6 cursor-pointer items-center justify-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white"
+                                >
+                                  <X className="size-3" />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={deletingBatch || deletingPath !== null}
+                                onClick={() => {
+                                  setConfirmBatchDelete(false);
+                                  setConfirmDeletePath(folder.relPath);
+                                }}
+                                title={`Hapus folder ${folder.name}`}
+                                aria-label={`Hapus folder ${folder.name}`}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-50"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            )
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => navigateDir(folder.relPath)}
+                            aria-label={`Buka folder ${folder.name}`}
+                            className="flex size-6 cursor-pointer items-center justify-center text-zinc-500 hover:text-zinc-200"
+                          >
+                            <ChevronRight className="size-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {allFiles.map((file) => {
+                    const checked = selectedSet.has(file.relPath);
+                    const isConfirming = confirmDeletePath === file.relPath;
+                    const isDeletingThis = deletingPath === file.relPath;
+                    return (
+                      <div
+                        key={file.relPath}
+                        className={cn(
+                          'flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors',
+                          checked
+                            ? 'border-primary/45 bg-primary/10'
+                            : 'border-line bg-background/45 hover:border-white/15'
+                        )}
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSelectFile(file.relPath)}
+                            disabled={deletingBatch || isDeletingThis}
+                            aria-label={`Pilih ${file.name}`}
+                            className="size-3.5 shrink-0 cursor-pointer accent-primary"
+                          />
+                          <span
+                            className={cn(
+                              'flex h-6 min-w-9 shrink-0 items-center justify-center rounded-md px-1 font-mono text-[9px] font-semibold uppercase',
+                              file.extension === 'mkv'
+                                ? 'border border-indigo-400/35 bg-indigo-500/15 text-indigo-200'
+                                : file.extension === 'mp4'
+                                  ? 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                                  : 'border border-line bg-elevated text-zinc-300'
+                            )}
+                          >
+                            {file.extension}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className="truncate text-xs font-medium text-zinc-100"
+                              title={file.name}
+                            >
+                              {file.name}
+                            </p>
+                            <p
+                              className="truncate font-mono text-[10px] text-zinc-400"
+                              title={file.relPath}
+                            >
+                              {formatFileSize(file.sizeBytes)}
+                              {debouncedSearch ? ` • ${file.relPath}` : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {isConfirming ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isDeletingThis}
+                                onClick={() => void handleDeleteSingle(file.relPath, file.name)}
+                                className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/25 px-2 text-[10px] font-semibold text-rose-100 hover:bg-rose-500/35 disabled:opacity-50"
+                              >
+                                {isDeletingThis ? (
+                                  <Loader2 className="size-3 animate-spin" />
+                                ) : (
+                                  'Hapus?'
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDeletingThis}
+                                onClick={() => setConfirmDeletePath(null)}
+                                aria-label="Batal hapus file"
+                                className="flex size-6.5 cursor-pointer items-center justify-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {file.streamUrl ? (
+                                <a
+                                  href={file.streamUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Buka stream di tab baru"
+                                  aria-label={`Buka ${file.name}`}
+                                  className="hidden size-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/8 hover:text-white sm:flex"
+                                >
+                                  <ExternalLink className="size-3.5" />
+                                </a>
+                              ) : null}
+                              <button
+                                type="button"
+                                disabled={deletingBatch || deletingPath !== null}
+                                onClick={() => {
+                                  setConfirmBatchDelete(false);
+                                  setConfirmDeletePath(file.relPath);
+                                }}
+                                title={`Hapus ${file.name}`}
+                                aria-label={`Hapus ${file.name}`}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-md border border-rose-500/20 bg-rose-500/10 text-rose-300 transition-colors hover:border-rose-500/40 hover:bg-rose-500/20 disabled:opacity-50"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : null}
         </div>

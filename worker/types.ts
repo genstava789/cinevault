@@ -150,5 +150,6 @@ export interface PostRecord {
   status: PostStatus;
   published_at: string;
   updated_at: string;
+  edited_at?: string | null;
   episodes?: EpisodeRecord[];
 }

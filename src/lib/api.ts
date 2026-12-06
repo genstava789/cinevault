@@ -27,6 +27,7 @@ import type {
   SubsourceSubtitleListResponse,
   VideoResolution,
   VpsBrowseResponse,
+  VpsDeleteFilesResponse,
   VpsJobRecord,
   VpsJobsListResponse,
   VpsStatusResponse,
@@ -1139,7 +1140,8 @@ export async function browseS3Files(params?: {
   if (params?.bucket?.trim()) url.searchParams.set('bucket', params.bucket.trim());
   if (params?.prefix) url.searchParams.set('prefix', params.prefix);
   if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
-  if (params?.continuationToken) url.searchParams.set('continuationToken', params.continuationToken);
+  if (params?.continuationToken)
+    url.searchParams.set('continuationToken', params.continuationToken);
 
   const res = await fetch(url.pathname + url.search, {
     credentials: 'include',
@@ -1224,6 +1226,7 @@ export async function clearVpsSettings(): Promise<void> {
 export async function browseVpsFiles(params?: {
   dir?: string;
   q?: string;
+  includeAll?: boolean;
 }): Promise<VpsBrowseResponse> {
   const url = new URL(
     buildUrl('/api/admin/vps/files'),
@@ -1231,6 +1234,7 @@ export async function browseVpsFiles(params?: {
   );
   if (params?.dir) url.searchParams.set('dir', params.dir);
   if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
+  if (params?.includeAll) url.searchParams.set('include_all', '1');
 
   const res = await fetch(url.pathname + url.search, {
     credentials: 'include',
@@ -1248,6 +1252,51 @@ export async function browseVpsFiles(params?: {
     dir: data.dir || '',
     folders: Array.isArray(data.folders) ? data.folders : [],
     videos: Array.isArray(data.videos) ? data.videos : [],
+    otherFiles: Array.isArray(data.otherFiles) ? data.otherFiles : [],
+    disk: data.disk,
+  };
+}
+
+export async function deleteVpsFile(relPath: string): Promise<VpsDeleteFilesResponse> {
+  const res = await fetch(buildUrl(`/api/admin/vps/files?path=${encodeURIComponent(relPath)}`), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<VpsDeleteFilesResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal menghapus file dari VPS.');
+  }
+  return {
+    ok: true,
+    deleted: Array.isArray(data.deleted) ? data.deleted : [relPath],
+    failed: Array.isArray(data.failed) ? data.failed : [],
+    freedBytes: typeof data.freedBytes === 'number' ? data.freedBytes : 0,
+    disk: data.disk,
+  };
+}
+
+export async function deleteVpsFiles(paths: string[]): Promise<VpsDeleteFilesResponse> {
+  const res = await fetch(buildUrl('/api/admin/vps/files/delete'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({ paths }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<VpsDeleteFilesResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Gagal menghapus file terpilih dari VPS.');
+  }
+  return {
+    ok: true,
+    deleted: Array.isArray(data.deleted) ? data.deleted : [],
+    failed: Array.isArray(data.failed) ? data.failed : [],
+    freedBytes: typeof data.freedBytes === 'number' ? data.freedBytes : 0,
+    disk: data.disk,
   };
 }
 

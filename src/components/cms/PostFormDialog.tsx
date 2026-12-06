@@ -154,7 +154,12 @@ export function PostFormDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open ? (
         <PostFormDialogBody
-          key={editingPost?.id ?? (pendingDraft ? `draft-${pendingDraft.jobId}-${pendingDraft.appliedStreamUrl ? 'ready' : 'wait'}` : 'new')}
+          key={
+            editingPost?.id ??
+            (pendingDraft
+              ? `draft-${pendingDraft.jobId}-${pendingDraft.appliedStreamUrl ? 'ready' : 'wait'}`
+              : 'new')
+          }
           editingPost={editingPost}
           pendingDraft={!editingPost ? pendingDraft : null}
           s3Enabled={s3Enabled}
@@ -298,6 +303,7 @@ function PostFormDialogBody({
       ? toLocalDateTimeInputValue(editingPost.published_at)
       : (draftForm?.publishedAtLocal ?? toLocalDateTimeInputValue(undefined))
   );
+  const [publishedAtTouched, setPublishedAtTouched] = useState(false);
 
   // TV Series State
   const [seriesStatus, setSeriesStatus] = useState<SeriesStatus>(
@@ -422,7 +428,11 @@ function PostFormDialogBody({
       });
     }
 
-    if (!editingPost.release_year || !editingPost.original_language || editingPost.media_type === 'tv') {
+    if (
+      !editingPost.release_year ||
+      !editingPost.original_language ||
+      editingPost.media_type === 'tv'
+    ) {
       void fetchMediaDetails(editingPost.media_type, editingPost.tmdb_id).then(
         ({ detail, isFallback }) => {
           if (!active || isFallback) return;
@@ -784,9 +794,13 @@ function PostFormDialogBody({
       return;
     }
 
-    const isoPublished = publishedAtLocal
-      ? new Date(publishedAtLocal).toISOString()
-      : new Date().toISOString();
+    const isoPublished = publishedAtTouched
+      ? publishedAtLocal
+        ? new Date(publishedAtLocal).toISOString()
+        : new Date().toISOString()
+      : editingPost
+        ? editingPost.published_at
+        : new Date().toISOString();
 
     const cleanedBackupServers = backupServers
       .map((s) => s.trim())
@@ -1942,7 +1956,10 @@ function PostFormDialogBody({
             <Input
               type="datetime-local"
               value={publishedAtLocal}
-              onChange={(e) => setPublishedAtLocal(e.target.value)}
+              onChange={(e) => {
+                setPublishedAtLocal(e.target.value);
+                setPublishedAtTouched(true);
+              }}
               className="text-xs"
             />
           </div>

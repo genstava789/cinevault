@@ -90,6 +90,18 @@ function readInitialViewMode(): AdminViewMode {
   return window.localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'grid' ? 'grid' : 'list';
 }
 
+function getPostTimestampMeta(post: PostRecord): { isEdited: boolean; timestamp: string } {
+  if (post.edited_at) {
+    return { isEdited: true, timestamp: post.edited_at };
+  }
+  const pubMs = Date.parse(post.published_at);
+  const updMs = Date.parse(post.updated_at);
+  if (!Number.isNaN(pubMs) && !Number.isNaN(updMs) && updMs - pubMs > 15 * 60_000) {
+    return { isEdited: true, timestamp: post.updated_at };
+  }
+  return { isEdited: false, timestamp: post.published_at };
+}
+
 export function AdminPage() {
   const queryClient = useQueryClient();
   usePageSeo({
@@ -710,12 +722,6 @@ export function AdminPage() {
         </div>
 
         <div className="flex w-full items-center gap-2 sm:w-auto">
-          <Button asChild variant="outline" size="sm" className="hidden h-9 px-3.5 md:inline-flex">
-            <Link to="/">
-              <span>Lihat Web</span>
-              <ArrowUpRight className="size-3.5 text-indigo-300" />
-            </Link>
-          </Button>
           <Button
             type="button"
             size="sm"
@@ -1182,6 +1188,7 @@ export function AdminPage() {
             const isScheduled = post.status === 'published' && post.published_at > nowIso;
             const watchUrl = `/watch/${post.media_type}/${post.tmdb_id}?post=${encodeURIComponent(post.slug)}`;
             const releaseType = post.release_type || 'WEB-DL';
+            const timestampMeta = getPostTimestampMeta(post);
 
             return (
               <article
@@ -1258,7 +1265,17 @@ export function AdminPage() {
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400">
                       <span className="font-mono">TMDB #{post.tmdb_id}</span>
                       <span>•</span>
-                      <span>Publish: {formatFullDateTime(post.published_at)}</span>
+                      <span
+                        title={
+                          timestampMeta.isEdited
+                            ? `Dipublikasikan: ${formatFullDateTime(post.published_at)}`
+                            : undefined
+                        }
+                        className={timestampMeta.isEdited ? 'text-indigo-200/90' : undefined}
+                      >
+                        {timestampMeta.isEdited ? 'Edited' : 'Publish'}:{' '}
+                        {formatFullDateTime(timestampMeta.timestamp)}
+                      </span>
                       {post.markdown_content ? (
                         <>
                           <span>•</span>

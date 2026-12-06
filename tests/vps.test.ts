@@ -7,6 +7,7 @@ import {
   extractSubtitleExt,
   maskSecretPreview,
   normalizeVpsBaseUrl,
+  sanitizeVpsDeleteRelPath,
   signVpsCallbackToken,
   verifyVpsCallbackToken,
 } from '../worker/lib/vps';
@@ -43,6 +44,24 @@ describe('VPS Helper Validation', () => {
       extension: 'mkv',
     });
     expect(extractGdriveInfoFromStreamUrl('https://cdn.example.com/movie.mp4')).toBeNull();
+  });
+
+  it('validates safe VPS file delete paths and blocks traversal or system folders', () => {
+    expect(sanitizeVpsDeleteRelPath('downloads/Movie.2026.mp4')).toEqual({
+      ok: true,
+      relPath: 'downloads/Movie.2026.mp4',
+    });
+    expect(sanitizeVpsDeleteRelPath('/encoded/sub/clip.mkv')).toEqual({
+      ok: true,
+      relPath: 'encoded/sub/clip.mkv',
+    });
+    expect(sanitizeVpsDeleteRelPath('downloads').ok).toBe(false);
+    expect(sanitizeVpsDeleteRelPath('library').ok).toBe(false);
+    expect(sanitizeVpsDeleteRelPath('encoded').ok).toBe(false);
+    expect(sanitizeVpsDeleteRelPath('tmp/jobs-state.json').ok).toBe(false);
+    expect(sanitizeVpsDeleteRelPath('../etc/passwd').ok).toBe(false);
+    expect(sanitizeVpsDeleteRelPath('downloads/.hidden').ok).toBe(false);
+    expect(sanitizeVpsDeleteRelPath('').ok).toBe(false);
   });
 });
 
@@ -89,6 +108,18 @@ describe('Worker VPS Admin Proxy Integration', () => {
   it('requires admin auth on all /api/admin/vps/* routes', async () => {
     expect((await app.request('/api/admin/vps/status', {}, baseEnv)).status).toBe(401);
     expect((await app.request('/api/admin/vps/files', {}, baseEnv)).status).toBe(401);
+    expect(
+      (
+        await app.request(
+          '/api/admin/vps/files?path=downloads/a.mp4',
+          { method: 'DELETE' },
+          baseEnv
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (await app.request('/api/admin/vps/files/delete', { method: 'POST' }, baseEnv)).status
+    ).toBe(401);
     expect(
       (await app.request('/api/admin/vps/import/url', { method: 'POST' }, baseEnv)).status
     ).toBe(401);
@@ -199,6 +230,52 @@ describe('Worker VPS Admin Proxy Integration', () => {
       ).status
     ).toBe(403);
 
+    // Rejects invalid/unsafe VPS file deletion paths before touching VPS
+    expect(
+      (
+        await app.request(
+          '/api/admin/vps/files?path=../etc/passwd',
+          { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+          env
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/admin/vps/files?path=downloads',
+          { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+          env
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/admin/vps/files/delete',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ paths: ['tmp/work/file.mp4'] }),
+          },
+          env
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/admin/vps/files/delete',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ paths: ['downloads/test.mp4'] }),
+          },
+          env
+        )
+      ).status
+    ).toBe(503);
+
     // Invalid jobId on DELETE returns 400
     expect(
       (
@@ -237,9 +314,10 @@ describe('Worker VPS Admin Proxy Integration', () => {
     expect(await verifyVpsCallbackToken(cbToken, 'wrong-secret')).toBeNull();
 
     // Test POST /api/internal/vps/job-complete updates posts.video_url in mock D1
-    const postsMap = new Map<number, { id: number; video_url: string; video_servers: string | null }>([
-      [4, { id: 4, video_url: 'https://old.example/a.mp4', video_servers: null }],
-    ]);
+    const postsMap = new Map<
+      number,
+      { id: number; video_url: string; video_servers: string | null }
+    >([[4, { id: 4, video_url: 'https://old.example/a.mp4', video_servers: null }]]);
     const mockDb = {
       prepare(sql: string) {
         let bound: unknown[] = [];
@@ -256,10 +334,10 @@ describe('Worker VPS Admin Proxy Integration', () => {
           },
           async run() {
             if (sql.includes('UPDATE posts SET video_url = ?')) {
-              const p = postsMap.get(Number(bound[2]));
+              const p = postsMap.get(Number(bound[bound.length - 1]));
               if (p) p.video_url = String(bound[0]);
             } else if (sql.includes('UPDATE posts SET video_servers = ?')) {
-              const p = postsMap.get(Number(bound[2]));
+              const p = postsMap.get(Number(bound[bound.length - 1]));
               if (p) p.video_servers = bound[0] ? String(bound[0]) : null;
             }
             return { success: true };
@@ -278,7 +356,9 @@ describe('Worker VPS Admin Proxy Integration', () => {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ streamUrl: 'https://cinevault.dev/api/gdrive/stream/abc12345678/out.mp4' }),
+            body: JSON.stringify({
+              streamUrl: 'https://cinevault.dev/api/gdrive/stream/abc12345678/out.mp4',
+            }),
           },
           env
         )
@@ -286,7 +366,8 @@ describe('Worker VPS Admin Proxy Integration', () => {
     ).toBe(401);
 
     // Accepts valid signed callback token and updates D1 posts.video_url automatically
-    const newUrl = 'https://cinevault.storage03.workers.dev/api/gdrive/stream/1AbCdEfGhIjKlMn/Avengers.mp4';
+    const newUrl =
+      'https://cinevault.storage03.workers.dev/api/gdrive/stream/1AbCdEfGhIjKlMn/Avengers.mp4';
     const cbRes = await app.request(
       '/api/internal/vps/job-complete',
       {
@@ -300,7 +381,12 @@ describe('Worker VPS Admin Proxy Integration', () => {
       env
     );
     expect(cbRes.status).toBe(200);
-    expect(await cbRes.json()).toMatchObject({ ok: true, applied: true, postId: 4, streamUrl: newUrl });
+    expect(await cbRes.json()).toMatchObject({
+      ok: true,
+      applied: true,
+      postId: 4,
+      streamUrl: newUrl,
+    });
     expect(postsMap.get(4)?.video_url).toBe(newUrl);
   });
 });
