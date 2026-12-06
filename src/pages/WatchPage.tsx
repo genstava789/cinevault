@@ -785,8 +785,8 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
           </div>
 
           {serverList.length === 1 ? (
-            <div className="inline-flex h-8 items-center gap-1.5 rounded-full border border-indigo-400/35 bg-indigo-500/20 px-3 text-xs font-semibold text-indigo-100">
-              <Server className="size-3.5 text-indigo-300" />
+            <div className="inline-flex h-8 items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 text-xs font-semibold text-white shadow-sm">
+              <Server className="size-3.5 text-white/90" />
               <span>{serverList[0].label}</span>
             </div>
           ) : serverList.length >= 2 ? (
@@ -797,16 +797,13 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                 aria-expanded={serverMenuOpen}
                 aria-label="Pilih server video"
                 onClick={() => setServerMenuOpen((prev) => !prev)}
-                className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border border-line bg-card/90 px-3 text-xs font-medium text-zinc-100 shadow-sm backdrop-blur-md transition-colors hover:border-indigo-400/50 hover:bg-elevated"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500"
               >
-                <Server className="size-3.5 text-indigo-400" />
+                <Server className="size-3.5 text-white/90" />
                 <span>{serverList[safeServerIndex]?.label ?? 'Server 1'}</span>
-                <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] leading-none text-indigo-200">
-                  {serverList.length}
-                </span>
                 <ChevronDown
                   className={cn(
-                    'size-3.5 text-zinc-400 transition-transform duration-150',
+                    'size-3.5 text-white/85 transition-transform duration-150',
                     serverMenuOpen && 'rotate-180'
                   )}
                 />
@@ -816,7 +813,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                 <div
                   role="listbox"
                   aria-label="Daftar server video"
-                  className="absolute right-0 z-30 mt-1.5 min-w-[176px] overflow-hidden rounded-xl border border-white/15 bg-card/95 p-1 shadow-2xl backdrop-blur-xl"
+                  className="absolute right-0 z-30 mt-1.5 min-w-[168px] overflow-hidden rounded-xl border border-white/15 bg-card/95 p-1 shadow-2xl backdrop-blur-xl"
                 >
                   <p className="px-2.5 py-1 font-mono text-[10px] tracking-wider text-zinc-500 uppercase">
                     Pilih Server

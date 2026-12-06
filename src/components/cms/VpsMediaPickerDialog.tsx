@@ -52,6 +52,7 @@ interface VpsMediaPickerDialogProps {
   targetLabel?: string;
   vpsReachable: boolean;
   gdriveConnected: boolean;
+  onJobStartedBackground?: (job: VpsJobRecord) => void;
   onSelectVideo: (video: {
     streamUrl: string;
     name: string;
@@ -80,6 +81,7 @@ export function VpsMediaPickerDialog({
   targetLabel = 'URL Video',
   vpsReachable,
   gdriveConnected,
+  onJobStartedBackground,
   onSelectVideo,
 }: VpsMediaPickerDialogProps) {
   const [activeTab, setActiveTab] = useState<PickerTab>('local');
@@ -193,8 +195,17 @@ export function VpsMediaPickerDialog({
         url: trimmed,
         fileName: customFileName.trim() || undefined,
       });
-      setActiveJob(job);
       void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
+      showToast(
+        'Download video (aria2c) dimulai di background VPS. Pantau progresnya di ikon notifikasi header.',
+        'success'
+      );
+      if (onJobStartedBackground) {
+        onOpenChange(false);
+        onJobStartedBackground(job);
+      } else {
+        setActiveJob(job);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memulai download aria2c di VPS.';
       setActionError(msg);
@@ -213,8 +224,17 @@ export function VpsMediaPickerDialog({
         fileName: video.name,
         extension: video.extension,
       });
-      setActiveJob(job);
       void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
+      showToast(
+        `Menyalin "${video.name}" ke VPS di background. Pantau progresnya di ikon notifikasi header.`,
+        'success'
+      );
+      if (onJobStartedBackground) {
+        onOpenChange(false);
+        onJobStartedBackground(job);
+      } else {
+        setActiveJob(job);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyalin file dari Google Drive ke VPS.';
       setActionError(msg);

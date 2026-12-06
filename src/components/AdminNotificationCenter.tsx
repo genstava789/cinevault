@@ -39,7 +39,7 @@ import {
 } from '@/lib/api';
 import { showToast } from '@/lib/uiPrompt';
 import { cn } from '@/lib/utils';
-import type { VpsJobRecord } from '@/types/media';
+import type { VpsJobRecord, VpsJobsListResponse } from '@/types/media';
 
 type FilterTab = 'all' | 'active' | 'done';
 
@@ -385,6 +385,20 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
     return jobs;
   }, [jobs, filterTab]);
 
+  // Automatically clear unread badge as soon as the notification panel or full modal is open
+  useEffect(() => {
+    if (!(open || allModalOpen) || summary.unread <= 0) return;
+    queryClient.setQueryData<VpsJobsListResponse>(['admin-vps-jobs'], (prev) => {
+      if (!prev || prev.summary.unread === 0) return prev;
+      return {
+        ...prev,
+        jobs: prev.jobs.map((j) => (ACTIVE_STATUSES.has(j.status) ? j : { ...j, read: true })),
+        summary: { ...prev.summary, unread: 0 },
+      };
+    });
+    void markVpsJobsRead();
+  }, [open, allModalOpen, summary.unread, queryClient]);
+
   // Close popover on click outside or Escape
   useEffect(() => {
     if (!open) return;
@@ -414,14 +428,35 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
     void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
   };
 
-  const handleMarkAllRead = async () => {
-    if (markingRead || summary.unread === 0) return;
-    setMarkingRead(true);
+  const handleMarkAllRead = async (silent = false) => {
+    if (markingRead) return;
+    // Optimistically clear the unread badge immediately (social-media style)
+    queryClient.setQueryData<VpsJobsListResponse>(['admin-vps-jobs'], (prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        jobs: prev.jobs.map((j) =>
+          ACTIVE_STATUSES.has(j.status) ? j : { ...j, read: true }
+        ),
+        summary: { ...prev.summary, unread: 0 },
+      };
+    });
+
+    if (summary.unread === 0) return;
+    if (!silent) setMarkingRead(true);
     try {
       await markVpsJobsRead();
       refreshJobs();
     } finally {
-      setMarkingRead(false);
+      if (!silent) setMarkingRead(false);
+    }
+  };
+
+  const handleToggleOpen = () => {
+    const nextOpen = !open;
+    setOpen(nextOpen);
+    if (nextOpen && summary.unread > 0) {
+      void handleMarkAllRead(true);
     }
   };
 
@@ -492,7 +527,7 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
         {variant === 'mobile' ? (
           <button
             type="button"
-            onClick={() => setOpen((prev) => !prev)}
+            onClick={handleToggleOpen}
             aria-label="Notifikasi proses encoding & subtitle"
             aria-expanded={open}
             aria-haspopup="dialog"
@@ -506,20 +541,21 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
             ) : null}
             <Bell className="relative h-5 w-5" strokeWidth={1.75} />
 
-            {summary.active > 0 ? (
-              <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-500 px-1 font-mono text-[9px] font-bold text-white ring-2 ring-background">
-                {summary.active}
-              </span>
-            ) : badgeCount > 0 ? (
-              <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9px] font-bold text-zinc-950 ring-2 ring-background">
+            {badgeCount > 0 ? (
+              <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[9px] font-bold text-white ring-2 ring-background">
                 {badgeCount > 9 ? '9+' : badgeCount}
               </span>
+            ) : summary.active > 0 ? (
+              <span
+                aria-label="Proses sedang berjalan"
+                className="absolute top-1.5 right-1.5 size-2.5 rounded-full bg-indigo-400 ring-2 ring-background"
+              />
             ) : null}
           </button>
         ) : (
           <button
             type="button"
-            onClick={() => setOpen((prev) => !prev)}
+            onClick={handleToggleOpen}
             aria-label="Notifikasi proses encoding & subtitle"
             aria-expanded={open}
             aria-haspopup="dialog"
@@ -536,7 +572,7 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
                   <Loader2 className="relative size-3.5 animate-spin text-indigo-300" />
                 </span>
                 <span className="font-mono text-xs font-semibold text-white">
-                  {primaryActiveJob ? `${primaryActiveJob.progress}%` : `${summary.active} aktif`}
+                  {primaryActiveJob ? `${primaryActiveJob.progress}%` : 'Berjalan'}
                 </span>
                 <span
                   aria-hidden="true"
@@ -552,7 +588,7 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
               <>
                 <Bell className="size-[18px]" strokeWidth={1.75} />
                 {badgeCount > 0 ? (
-                  <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 font-mono text-[9px] font-bold text-zinc-950 ring-2 ring-background">
+                  <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[9px] font-bold text-white ring-2 ring-background">
                     {badgeCount > 9 ? '9+' : badgeCount}
                   </span>
                 ) : null}

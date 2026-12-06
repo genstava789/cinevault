@@ -58,6 +58,7 @@ interface VpsVideoProcessDialogProps {
   gdriveAccountEmail?: string | null;
   subsourceConfigured?: boolean;
   tmdbContext?: SubsourceTmdbContext;
+  onJobStartedBackground?: (job: VpsJobRecord) => void;
   onCompleteSelectUrl: (result: {
     streamUrl: string;
     name: string;
@@ -184,6 +185,7 @@ function VpsVideoProcessDialogBody({
   gdriveAccountEmail,
   subsourceConfigured = false,
   tmdbContext,
+  onJobStartedBackground,
   onCompleteSelectUrl,
 }: VpsVideoProcessDialogProps) {
   const initial = parseInitialSource(initialVideoUrl, vpsBaseUrl);
@@ -369,9 +371,19 @@ function VpsVideoProcessDialogBody({
           isDefault: s.isDefault,
         })),
       });
-      setActiveJob(job);
       void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
-      showToast('Proses dimulai di background VPS. Progres dapat dipantau di ikon notifikasi header.');
+      const actionLabel =
+        optimizeStream && subtitles.length > 0
+          ? 'Encode & gabung subtitle'
+          : subtitles.length > 0
+            ? 'Penggabungan subtitle'
+            : 'Encode video';
+      showToast(
+        `${actionLabel} dimulai di background. Pantau progresnya di ikon notifikasi header.`,
+        'success'
+      );
+      onOpenChange(false);
+      onJobStartedBackground?.(job);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memulai pemrosesan video di VPS.';
       setError(msg);

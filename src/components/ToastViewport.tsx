@@ -14,7 +14,7 @@ export function ToastViewport() {
     <div
       aria-live="polite"
       aria-atomic="true"
-      className="pointer-events-none fixed inset-x-4 bottom-20 z-50 flex flex-col items-center gap-2 md:inset-x-auto md:right-8 md:bottom-8 md:items-end"
+      className="pointer-events-none fixed inset-x-4 bottom-20 z-[100] flex flex-col items-center gap-2 md:inset-x-auto md:right-8 md:bottom-8 md:items-end"
     >
       {items.map((item) => (
         <div

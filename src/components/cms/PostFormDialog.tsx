@@ -1853,6 +1853,10 @@ function PostFormDialogBody({
             targetLabel={vpsPickerTarget?.label}
             vpsReachable={vpsReachable}
             gdriveConnected={gdriveConnected}
+            onJobStartedBackground={() => {
+              setVpsPickerTarget(null);
+              onClose();
+            }}
             onSelectVideo={handleSelectVpsVideo}
           />
           <VpsVideoProcessDialog
@@ -1868,6 +1872,10 @@ function PostFormDialogBody({
             gdriveConnected={gdriveConnected}
             gdriveAccountEmail={gdriveAccountEmail}
             subsourceConfigured={subsourceConfigured}
+            onJobStartedBackground={() => {
+              setEncodeTarget(null);
+              onClose();
+            }}
             tmdbContext={{
               tmdbId: hasValidTmdbId ? parsedTmdbIdNum : null,
               mediaType,
