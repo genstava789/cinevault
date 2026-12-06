@@ -60,14 +60,14 @@ export function HeroBannerSkeleton() {
   return (
     <section aria-hidden="true" className="w-full px-4 pt-16 sm:px-6 md:px-0 md:pt-0">
       <div className="relative overflow-hidden rounded-2xl border border-line bg-card md:rounded-none md:border-0">
-        <div className="relative aspect-[16/10] min-h-[268px] w-full sm:aspect-[16/9] sm:min-h-[340px] md:aspect-auto md:h-[min(78vh,740px)] md:min-h-[540px]">
+        <div className="relative aspect-[16/10] min-h-[224px] w-full sm:aspect-[16/9] sm:min-h-[300px] md:aspect-auto md:h-[min(78vh,740px)] md:min-h-[540px]">
           <div className="absolute inset-0 animate-pulse bg-linear-to-br from-elevated via-card to-background" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-linear-to-t from-background via-background/35 via-30% to-transparent md:h-[50%] md:via-background/28 md:via-34%" />
-          <div className="pointer-events-none absolute inset-y-0 left-0 w-[64%] bg-linear-to-r from-background/58 via-background/18 via-52% to-transparent md:w-[50%] md:from-background/62 md:via-background/20 md:via-48%" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%] bg-linear-to-t from-background via-background/35 via-32% to-transparent md:h-[52%] md:via-background/28 md:via-34%" />
+          <div className="pointer-events-none absolute inset-y-0 left-0 w-[62%] bg-linear-to-r from-background/58 via-background/18 via-52% to-transparent md:w-[50%] md:from-background/62 md:via-background/20 md:via-48%" />
 
-          <div className="relative z-10 flex h-full flex-col items-start justify-end px-12 pb-11 sm:px-14 sm:pb-12 md:px-20 md:pb-20 lg:px-24">
-            <div className="flex w-full max-w-xl flex-col items-start space-y-2.5 sm:space-y-3 md:max-w-2xl md:space-y-4">
-              <div className="h-9 w-48 skeleton-block rounded-lg sm:h-12 sm:w-64 md:h-16 md:w-96" />
+          <div className="relative z-10 flex h-full flex-col items-start justify-end px-3.5 pb-12 sm:px-6 sm:pb-15 md:px-14 md:pb-22 lg:px-16">
+            <div className="flex w-full max-w-md flex-col items-start space-y-2 sm:max-w-xl sm:space-y-3 md:max-w-2xl md:space-y-4">
+              <div className="h-8 w-44 skeleton-block rounded-lg sm:h-12 sm:w-64 md:h-16 md:w-96" />
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="h-5 w-11 skeleton-block rounded-[4px]" />
@@ -82,14 +82,18 @@ export function HeroBannerSkeleton() {
               </div>
 
               <div className="pt-0.5 md:pt-2">
-                <div className="h-8 w-24 skeleton-block rounded-full sm:h-10 sm:w-28 md:h-12 md:w-36 md:rounded-md" />
+                <div className="h-7 w-22 skeleton-block rounded-full sm:h-10 sm:w-28 md:h-12 md:w-36 md:rounded-md" />
               </div>
             </div>
           </div>
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-10 flex justify-center px-4 sm:bottom-4 md:bottom-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/35 px-3 py-2">
-              <div className="h-1.5 w-6 skeleton-block rounded-full" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-10 flex items-center justify-between px-3.5 sm:bottom-4 sm:px-6 md:bottom-6 md:px-14 lg:px-16">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="size-7.5 skeleton-block rounded-full sm:size-8.5 md:size-10" />
+              <div className="size-7.5 skeleton-block rounded-full sm:size-8.5 md:size-10" />
+            </div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/35 px-3 py-2 md:absolute md:left-1/2 md:-translate-x-1/2">
+              <div className="h-1.5 w-5 skeleton-block rounded-full sm:w-6" />
               <div className="size-1.5 rounded-full bg-white/20" />
               <div className="size-1.5 rounded-full bg-white/20" />
               <div className="size-1.5 rounded-full bg-white/20" />

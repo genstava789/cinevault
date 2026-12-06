@@ -94,7 +94,7 @@ function HeroSlideCard({
   const showFallbackTitle = !isResolving && !assets.suppressTitleOverlay && !showLogo;
 
   return (
-    <div className="relative aspect-[16/10] min-h-[268px] w-full shrink-0 sm:aspect-[16/9] sm:min-h-[340px] md:aspect-auto md:h-[min(78vh,740px)] md:min-h-[540px]">
+    <div className="relative aspect-[16/10] min-h-[224px] w-full shrink-0 sm:aspect-[16/9] sm:min-h-[300px] md:aspect-auto md:h-[min(78vh,740px)] md:min-h-[540px]">
       {/* Vivid Landscape HD Backdrop */}
       {assets.backdropUrl ? (
         <img
@@ -115,20 +115,18 @@ function HeroSlideCard({
       )}
 
       {/* Balanced Scrims: keep artwork vivid while preserving localized bottom-left contrast */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-linear-to-t from-background via-background/35 via-30% to-transparent md:h-[50%] md:via-background/28 md:via-34%" />
-      <div className="pointer-events-none absolute inset-y-0 left-0 w-[64%] bg-linear-to-r from-background/58 via-background/18 via-52% to-transparent md:w-[50%] md:from-background/62 md:via-background/20 md:via-48%" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%] bg-linear-to-t from-background via-background/35 via-32% to-transparent md:h-[52%] md:via-background/28 md:via-34%" />
+      <div className="pointer-events-none absolute inset-y-0 left-0 w-[62%] bg-linear-to-r from-background/58 via-background/18 via-52% to-transparent md:w-[50%] md:from-background/62 md:via-background/20 md:via-48%" />
       <div className="pointer-events-none absolute inset-x-0 top-0 hidden h-24 bg-linear-to-b from-background/45 to-transparent md:block" />
 
-      {/* Bottom-Left Aligned Hero Content with safe horizontal clearance for edge chevrons */}
+      {/* Flush Bottom-Left Aligned Hero Content (clears bottom control bar cleanly) */}
       <div
         className={cn(
-          'relative z-20 flex h-full flex-col items-start justify-end pb-11 text-left sm:pb-12 md:pb-20',
-          hasMultipleSlides
-            ? 'px-12 sm:px-14 md:px-20 lg:px-24'
-            : 'px-4 sm:px-6 md:px-14 lg:px-16'
+          'relative z-20 flex h-full flex-col items-start justify-end px-3.5 text-left sm:px-6 md:px-14 lg:px-16',
+          hasMultipleSlides ? 'pb-12 sm:pb-15 md:pb-22' : 'pb-4 sm:pb-6 md:pb-14'
         )}
       >
-        <div className="flex w-full max-w-xl flex-col items-start space-y-2 sm:space-y-3 md:max-w-2xl md:space-y-4">
+        <div className="flex w-full max-w-md flex-col items-start space-y-1.5 sm:max-w-xl sm:space-y-2.5 md:max-w-2xl md:space-y-4">
           {/* Official TMDB PNG Title Logo (suppressed automatically if backdrop already has baked-in title) */}
           {assets.suppressTitleOverlay ? (
             <h1 className="sr-only">{item.title}</h1>
@@ -138,21 +136,21 @@ function HeroSlideCard({
               alt={item.title}
               decoding="async"
               onError={() => setLogoError(true)}
-              className="max-h-12 w-auto max-w-[66vw] object-contain object-left drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)] sm:max-h-18 md:max-h-32 md:max-w-xl"
+              className="max-h-10 w-auto max-w-[68vw] object-contain object-left drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)] sm:max-h-16 md:max-h-32 md:max-w-xl"
             />
           ) : showFallbackTitle ? (
-            <h1 className="line-clamp-2 text-xl font-medium tracking-[-0.04em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)] sm:text-3xl md:text-6xl md:leading-[1.02] md:tracking-[-0.045em]">
+            <h1 className="line-clamp-2 text-lg font-medium tracking-[-0.04em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)] sm:text-3xl md:text-6xl md:leading-[1.02] md:tracking-[-0.045em]">
               {item.title}
             </h1>
           ) : (
-            <div className="h-9 w-48 skeleton-block rounded-lg sm:h-12 sm:w-64 md:h-16 md:w-96" />
+            <div className="h-8 w-44 skeleton-block rounded-lg sm:h-12 sm:w-64 md:h-16 md:w-96" />
           )}
 
           {/* Compact Single-line Metadata */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-zinc-100 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)] sm:text-sm md:gap-x-2.5 md:text-[15px]">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] font-medium text-zinc-100 drop-shadow-[0_1px_8px_rgba(0,0,0,0.85)] sm:gap-x-2 sm:text-sm md:gap-x-2.5 md:text-[15px]">
             {typeof item.rating === 'number' && item.rating > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-[4px] bg-black/45 px-1.5 py-1 font-mono text-[10px] leading-none font-medium text-white ring-1 ring-white/15 backdrop-blur-md sm:text-[11px]">
-                <Star className="size-3 fill-amber-400 text-amber-400" />
+              <span className="inline-flex items-center gap-1 rounded-[4px] bg-black/45 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-white ring-1 ring-white/15 backdrop-blur-md sm:py-1 sm:text-[11px]">
+                <Star className="size-2.5 fill-amber-400 text-amber-400 sm:size-3" />
                 {item.rating.toFixed(1)}
               </span>
             ) : null}
@@ -162,7 +160,7 @@ function HeroSlideCard({
             <span className="text-zinc-400">•</span>
             <span
               className={cn(
-                'rounded-[4px] border px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wide backdrop-blur-sm sm:text-[11px]',
+                'rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tracking-wide backdrop-blur-sm sm:py-1 sm:text-[11px]',
                 getReleaseTypeStyle(releaseType)
               )}
             >
@@ -176,13 +174,13 @@ function HeroSlideCard({
             </p>
           ) : null}
 
-          {/* Primary CTA: pill on mobile, squared uppercase button on desktop */}
+          {/* Primary CTA: compact pill on mobile, squared uppercase button on desktop */}
           <div className="pt-0.5 md:pt-2">
             <Link
               to={watchUrl}
-              className="inline-flex w-fit items-center gap-1.5 rounded-full bg-primary-strong px-4 py-2 text-xs font-medium text-white shadow-lg shadow-primary/35 transition-all hover:bg-primary active:scale-[0.98] sm:px-5 sm:py-2.5 sm:text-sm md:gap-2.5 md:rounded-md md:px-8 md:py-3.5 md:text-sm md:tracking-[0.14em] md:uppercase"
+              className="inline-flex w-fit items-center gap-1.5 rounded-full bg-primary-strong px-3.5 py-1.5 text-xs font-medium text-white shadow-lg shadow-primary/35 transition-all hover:bg-primary active:scale-[0.98] sm:px-5 sm:py-2.5 sm:text-sm md:gap-2.5 md:rounded-md md:px-8 md:py-3.5 md:text-sm md:tracking-[0.14em] md:uppercase"
             >
-              <Play className="size-3.5 fill-current sm:size-4" />
+              <Play className="size-3 fill-current sm:size-4" />
               Tonton
             </Link>
           </div>
@@ -192,53 +190,49 @@ function HeroSlideCard({
   );
 }
 
-function HeroNavigationArrows({
-  onPrev,
-  onNext,
-}: {
-  onPrev: () => void;
-  onNext: () => void;
-}) {
-  const arrowClass =
-    'absolute top-1/2 z-30 flex size-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-black/35 text-white/90 shadow-lg shadow-black/40 backdrop-blur-md transition-all duration-200 hover:scale-105 hover:border-white/40 hover:bg-black/65 hover:text-white active:scale-95 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none sm:size-10 md:size-11 md:opacity-75 md:group-hover/hero:opacity-100';
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={onPrev}
-        aria-label="Slide sebelumnya"
-        className={cn(arrowClass, 'left-2 sm:left-3 md:left-5')}
-      >
-        <ChevronLeft className="size-4.5 sm:size-5" strokeWidth={2.25} />
-      </button>
-      <button
-        type="button"
-        onClick={onNext}
-        aria-label="Slide berikutnya"
-        className={cn(arrowClass, 'right-2 sm:right-3 md:right-5')}
-      >
-        <ChevronRight className="size-4.5 sm:size-5" strokeWidth={2.25} />
-      </button>
-    </>
-  );
-}
-
-function HeroPaginationDots({
+function HeroBottomControls({
   slides,
   selectedIndex,
+  onPrev,
+  onNext,
   onSelect,
 }: {
   slides: MediaCardItem[];
   selectedIndex: number;
+  onPrev: () => void;
+  onNext: () => void;
   onSelect: (index: number) => void;
 }) {
+  const arrowClass =
+    'flex size-7.5 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-black/45 text-white/90 shadow-lg shadow-black/40 backdrop-blur-md transition-all duration-200 hover:scale-105 hover:border-white/40 hover:bg-black/75 hover:text-white active:scale-95 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none sm:size-8.5 md:size-10';
+
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-30 flex justify-center px-4 sm:bottom-4 md:bottom-6">
+    <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-30 flex items-center justify-between px-3.5 sm:bottom-4 sm:px-6 md:bottom-6 md:px-14 lg:px-16">
+      {/* Bottom-Left Slide Navigation Chevrons (Mobile & Desktop) */}
+      <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+        <button
+          type="button"
+          onClick={onPrev}
+          aria-label="Slide sebelumnya"
+          className={arrowClass}
+        >
+          <ChevronLeft className="size-4 sm:size-4.5 md:size-5" strokeWidth={2.25} />
+        </button>
+        <button
+          type="button"
+          onClick={onNext}
+          aria-label="Slide berikutnya"
+          className={arrowClass}
+        >
+          <ChevronRight className="size-4 sm:size-4.5 md:size-5" strokeWidth={2.25} />
+        </button>
+      </div>
+
+      {/* Pagination Dots: bottom-right on mobile, bottom-center on desktop */}
       <div
         role="tablist"
         aria-label="Navigasi slide unggulan"
-        className="pointer-events-auto inline-flex items-center rounded-full border border-white/10 bg-black/35 px-2 py-1 backdrop-blur-md"
+        className="pointer-events-auto inline-flex items-center rounded-full border border-white/10 bg-black/35 px-1.5 py-0.5 backdrop-blur-md sm:px-2 sm:py-1 md:absolute md:left-1/2 md:-translate-x-1/2"
       >
         {slides.map((slide, index) => {
           const isActive = index === selectedIndex;
@@ -256,7 +250,7 @@ function HeroPaginationDots({
                 className={cn(
                   'block h-1.5 rounded-full transition-all duration-300 ease-out',
                   isActive
-                    ? 'w-6 bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)]'
+                    ? 'w-5 bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)] sm:w-6'
                     : 'w-1.5 bg-white/40 group-hover/dot:w-3 group-hover/dot:bg-white/85'
                 )}
               />
@@ -357,7 +351,7 @@ export function HeroBanner({ recentItems, trendingItems, loading = false }: Hero
       }}
       onKeyDown={handleKeyDown}
     >
-      <div className="group/hero relative overflow-hidden rounded-2xl border border-line bg-card shadow-2xl md:rounded-none md:border-0 md:shadow-none">
+      <div className="relative overflow-hidden rounded-2xl border border-line bg-card shadow-2xl md:rounded-none md:border-0 md:shadow-none">
         <div ref={emblaRef} className="overflow-hidden">
           <div className="flex">
             {slides.map((item, idx) => {
@@ -378,16 +372,15 @@ export function HeroBanner({ recentItems, trendingItems, loading = false }: Hero
           </div>
         </div>
 
-        {/* Movies Anywhere-style Edge Chevrons (Mobile & Desktop) + Centered Pagination Dots */}
+        {/* Bottom-Left Slide Buttons + Balanced Pagination Dots */}
         {hasMultipleSlides ? (
-          <>
-            <HeroNavigationArrows onPrev={handlePrev} onNext={handleNext} />
-            <HeroPaginationDots
-              slides={slides}
-              selectedIndex={selectedIndex}
-              onSelect={handleDotSelect}
-            />
-          </>
+          <HeroBottomControls
+            slides={slides}
+            selectedIndex={selectedIndex}
+            onPrev={handlePrev}
+            onNext={handleNext}
+            onSelect={handleDotSelect}
+          />
         ) : null}
       </div>
     </section>
