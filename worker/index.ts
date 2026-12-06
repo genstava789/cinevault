@@ -2158,6 +2158,106 @@ app.post('/api/admin/posts', async (c) => {
   return c.json({ post: result }, 201);
 });
 
+function normalizeNullableText(v: string | null | undefined): string | null {
+  if (typeof v !== 'string') return null;
+  const trimmed = v.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeServerListJson(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const cleaned = parsed
+      .filter((s): s is string => typeof s === 'string')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+      .slice(0, 4);
+    return cleaned.length > 0 ? JSON.stringify(cleaned) : null;
+  } catch {
+    return null;
+  }
+}
+
+function arePostEpisodesUnchanged(
+  existingEpisodes: EpisodeRecord[],
+  incomingEpisodes: ValidatedEpisodeInput[] | null
+): boolean {
+  if (incomingEpisodes === null) return true;
+  if (existingEpisodes.length !== incomingEpisodes.length) return false;
+
+  const sortKey = (season: number, ep: number) => season * 100_000 + ep;
+  const existingSorted = [...existingEpisodes].sort(
+    (a, b) =>
+      sortKey(a.season_number, a.episode_number) - sortKey(b.season_number, b.episode_number)
+  );
+  const incomingSorted = [...incomingEpisodes].sort(
+    (a, b) =>
+      sortKey(a.season_number, a.episode_number) - sortKey(b.season_number, b.episode_number)
+  );
+
+  for (let i = 0; i < existingSorted.length; i++) {
+    const a = existingSorted[i];
+    const b = incomingSorted[i];
+    if (
+      a.season_number !== b.season_number ||
+      a.episode_number !== b.episode_number ||
+      normalizeNullableText(a.title) !== normalizeNullableText(b.title) ||
+      a.video_url.trim() !== b.video_url.trim() ||
+      normalizeServerListJson(a.video_servers) !== normalizeServerListJson(b.video_servers)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isPostPayloadUnchanged(
+  existing: PostRecord,
+  existingEpisodes: EpisodeRecord[],
+  data: ReturnType<typeof validatePostPayload> extends infer R
+    ? R extends { ok: true; data: infer D }
+      ? D
+      : never
+    : never,
+  uniqueSlug: string
+): boolean {
+  const existingVote =
+    existing.vote_average !== null && existing.vote_average !== undefined
+      ? Math.round(Number(existing.vote_average) * 10) / 10
+      : null;
+
+  const sameFields =
+    Number(existing.tmdb_id) === data.tmdb_id &&
+    existing.media_type === data.media_type &&
+    existing.title.trim() === data.title.trim() &&
+    existing.slug.trim() === uniqueSlug.trim() &&
+    existing.video_url.trim() === data.video_url.trim() &&
+    normalizeServerListJson(existing.video_servers) ===
+      normalizeServerListJson(data.video_servers) &&
+    existing.thumbnail_url.trim() === data.thumbnail_url.trim() &&
+    normalizeNullableText(existing.backdrop_url) === normalizeNullableText(data.backdrop_url) &&
+    (existing.release_type ?? 'WEB-DL') === data.release_type &&
+    (existing.series_status ?? null) === (data.series_status ?? null) &&
+    normalizeNullableText(existing.release_year) === normalizeNullableText(data.release_year) &&
+    normalizeNullableText(existing.original_language) ===
+      normalizeNullableText(data.original_language) &&
+    existingVote === data.vote_average &&
+    normalizeNullableText(existing.markdown_content) ===
+      normalizeNullableText(data.markdown_content) &&
+    Number(existing.is_featured || 0) === data.is_featured &&
+    Number(existing.is_trending || 0) === data.is_trending &&
+    existing.status === data.status &&
+    existing.published_at === data.published_at;
+
+  if (!sameFields) return false;
+  if (data.media_type === 'tv') {
+    return arePostEpisodesUnchanged(existingEpisodes, data.episodes);
+  }
+  return true;
+}
+
 app.put('/api/admin/posts/:id', async (c) => {
   if (!c.env.DB) {
     return c.json({ error: 'Database D1 belum terhubung.' }, 503);
@@ -2178,8 +2278,38 @@ app.put('/api/admin/posts/:id', async (c) => {
     return c.json({ error: validated.error }, 400);
   }
 
+  const fetchExisting = () =>
+    c.env
+      .DB!.prepare(`SELECT ${ADMIN_POST_COLUMNS} FROM posts WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<PostRecord>();
+
+  const existing = await fetchExisting().catch(async (err) => {
+    if (isMissingEditedAtColumnError(err)) {
+      await ensurePostsEditedAtColumn(c.env.DB!);
+      return fetchExisting();
+    }
+    throw err;
+  });
+
+  if (!existing) {
+    return c.json({ error: 'Postingan tidak ditemukan.' }, 404);
+  }
+
   const data = validated.data;
   const uniqueSlug = await ensureUniqueSlug(c.env.DB, data.slug, id);
+  const existingEpisodes =
+    existing.media_type === 'tv' && data.media_type === 'tv'
+      ? await fetchEpisodesForPost(c.env.DB, id)
+      : [];
+
+  if (isPostPayloadUnchanged(existing, existingEpisodes, data, uniqueSlug)) {
+    if (existing.media_type === 'tv') {
+      existing.episodes = existingEpisodes;
+    }
+    return c.json({ post: existing, unchanged: true });
+  }
+
   const nowIso = new Date().toISOString();
 
   const runUpdate = () =>
@@ -2257,7 +2387,7 @@ app.put('/api/admin/posts/:id', async (c) => {
     await c.env.DB.prepare('DELETE FROM episodes WHERE post_id = ?').bind(updated.id).run();
   }
 
-  return c.json({ post: updated });
+  return c.json({ post: updated, unchanged: false });
 });
 
 app.delete('/api/admin/posts/:id', async (c) => {

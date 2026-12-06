@@ -318,6 +318,10 @@ function PostFormDialogBody({
   const [episodes, setEpisodes] = useState<EpisodeRecord[]>(
     editingPost?.episodes ?? draftForm?.episodes ?? []
   );
+  const [initialEpisodesLoaded, setInitialEpisodesLoaded] = useState(
+    () => !editingPost || editingPost.media_type !== 'tv'
+  );
+  const initialEpisodesRef = useRef<EpisodeRecord[]>(editingPost?.episodes ?? []);
   const [loadingSeasonEps, setLoadingSeasonEps] = useState(false);
 
   const [uploadingS3Target, setUploadingS3Target] = useState<'thumbnail' | 'backdrop' | null>(null);
@@ -413,35 +417,32 @@ function PostFormDialogBody({
     let active = true;
 
     if (editingPost.media_type === 'tv') {
-      void fetchAdminPostEpisodes(editingPost.id).then((loaded) => {
-        if (!active || loaded.length === 0) return;
-        setEpisodes(loaded);
-        const seasonNums = Array.from(new Set(loaded.map((e) => e.season_number))).sort(
-          (a, b) => a - b
-        );
-        if (seasonNums.length > 0) {
-          setAvailableSeasons((prev) =>
-            Array.from(new Set([...prev, ...seasonNums])).sort((a, b) => a - b)
+      void fetchAdminPostEpisodes(editingPost.id)
+        .then((loaded) => {
+          if (!active) return;
+          initialEpisodesRef.current = loaded;
+          setInitialEpisodesLoaded(true);
+          if (loaded.length === 0) return;
+          setEpisodes(loaded);
+          const seasonNums = Array.from(new Set(loaded.map((e) => e.season_number))).sort(
+            (a, b) => a - b
           );
-          setActiveSeason(seasonNums[0]);
-        }
-      });
+          if (seasonNums.length > 0) {
+            setAvailableSeasons((prev) =>
+              Array.from(new Set([...prev, ...seasonNums])).sort((a, b) => a - b)
+            );
+            setActiveSeason(seasonNums[0]);
+          }
+        })
+        .catch(() => {
+          if (active) setInitialEpisodesLoaded(true);
+        });
     }
 
-    if (
-      !editingPost.release_year ||
-      !editingPost.original_language ||
-      editingPost.media_type === 'tv'
-    ) {
+    if (editingPost.media_type === 'tv') {
       void fetchMediaDetails(editingPost.media_type, editingPost.tmdb_id).then(
         ({ detail, isFallback }) => {
           if (!active || isFallback) return;
-          if (!editingPost.release_year && detail.releaseYear) {
-            setReleaseYear(detail.releaseYear);
-          }
-          if (!editingPost.original_language && detail.originalLanguage) {
-            setOriginalLanguage(detail.originalLanguage);
-          }
           if (detail.mediaType === 'tv' && detail.seasons.length > 0) {
             const tmdbSeasons = detail.seasons.map((s) => s.seasonNumber);
             setAvailableSeasons((prev) =>
@@ -849,17 +850,89 @@ function PostFormDialogBody({
       episodes: mediaType === 'tv' ? filledEpisodes : undefined,
     };
 
+    if (editingPost && (editingPost.media_type !== 'tv' || initialEpisodesLoaded)) {
+      const existingServers = parseVideoServers(editingPost.video_servers);
+      const existingVote =
+        editingPost.vote_average !== null && editingPost.vote_average !== undefined
+          ? Math.round(Number(editingPost.vote_average) * 10) / 10
+          : null;
+      const incomingVote =
+        payload.vote_average !== null && payload.vote_average !== undefined
+          ? Math.round(Number(payload.vote_average) * 10) / 10
+          : null;
+
+      const sameMainFields =
+        editingPost.tmdb_id === payload.tmdb_id &&
+        editingPost.media_type === payload.media_type &&
+        editingPost.title.trim() === payload.title &&
+        editingPost.video_url.trim() === payload.video_url &&
+        JSON.stringify(existingServers) === JSON.stringify(cleanedBackupServers) &&
+        editingPost.thumbnail_url.trim() === payload.thumbnail_url &&
+        (editingPost.backdrop_url?.trim() || null) === (payload.backdrop_url || null) &&
+        normalizeReleaseType(editingPost.release_type) === payload.release_type &&
+        (editingPost.series_status ?? null) === (payload.series_status ?? null) &&
+        (editingPost.release_year?.trim() || null) === (payload.release_year || null) &&
+        (editingPost.original_language?.trim().toLowerCase() || null) ===
+          (payload.original_language?.toLowerCase() || null) &&
+        existingVote === incomingVote &&
+        (editingPost.markdown_content?.trim() || null) === (payload.markdown_content || null) &&
+        Boolean(editingPost.is_featured) === Boolean(payload.is_featured) &&
+        Boolean(editingPost.is_trending) === Boolean(payload.is_trending) &&
+        editingPost.status === payload.status &&
+        editingPost.published_at === payload.published_at;
+
+      const sameEpisodes =
+        payload.media_type !== 'tv' ||
+        (() => {
+          const initEps = initialEpisodesRef.current;
+          if (initEps.length !== filledEpisodes.length) return false;
+          const sortKey = (s: number, epNum: number) => s * 100_000 + epNum;
+          const sortedA = [...initEps].sort(
+            (a, b) =>
+              sortKey(a.season_number, a.episode_number) -
+              sortKey(b.season_number, b.episode_number)
+          );
+          const sortedB = [...filledEpisodes].sort(
+            (a, b) =>
+              sortKey(a.season_number, a.episode_number) -
+              sortKey(b.season_number, b.episode_number)
+          );
+          return sortedA.every((a, i) => {
+            const b = sortedB[i];
+            return (
+              a.season_number === b.season_number &&
+              a.episode_number === b.episode_number &&
+              (a.title?.trim() || null) === (b.title?.trim() || null) &&
+              a.video_url.trim() === b.video_url.trim() &&
+              JSON.stringify(parseVideoServers(a.video_servers)) ===
+                JSON.stringify(parseVideoServers(b.video_servers))
+            );
+          });
+        })();
+
+      if (sameMainFields && sameEpisodes) {
+        showToast('Tidak ada perubahan — waktu konten tidak diubah');
+        onClose();
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       if (editingPost) {
-        await updateAdminPost(editingPost.id, payload);
-        showToast(`Perubahan "${payload.title}" disimpan`, 'success');
+        const res = await updateAdminPost(editingPost.id, payload);
+        if (res.unchanged) {
+          showToast('Tidak ada perubahan — waktu konten tidak diubah');
+        } else {
+          showToast(`Perubahan "${payload.title}" disimpan`, 'success');
+          onSaved();
+        }
       } else {
         await createAdminPost(payload);
         clearPendingPostDraft();
         showToast(`"${payload.title}" berhasil dipublikasikan`, 'success');
+        onSaved();
       }
-      onSaved();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan postingan.');

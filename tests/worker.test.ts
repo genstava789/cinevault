@@ -605,8 +605,9 @@ describe('Hono Worker API Integration', () => {
           },
           async first<T>() {
             if (sql.includes('FROM posts')) {
-              const isTv =
-                sql.includes('media_type = ?') ? bound[1] === 'tv' : bound[0] === 'arcane';
+              const isTv = sql.includes('media_type = ?')
+                ? bound[1] === 'tv'
+                : bound[0] === 'arcane';
               if (isTv) {
                 return {
                   id: 99,
@@ -659,7 +660,9 @@ describe('Hono Worker API Integration', () => {
     } as unknown as D1Database;
 
     const movieRes = await videoSourceWorker.fetch(
-      new Request('https://levistream-source.storage03.workers.dev/v/movie/1034541?post=terrifier-3'),
+      new Request(
+        'https://levistream-source.storage03.workers.dev/v/movie/1034541?post=terrifier-3'
+      ),
       { DB: mockDb }
     );
     expect(movieRes.status).toBe(200);
@@ -816,17 +819,57 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
   it('parses MKV Tracks skipping SeekHead SeekID collisions and detects Indonesia subtitle', () => {
     // Construct synthetic EBML header + SeekHead (containing 0x53 0xAB 0x84 0x16 0x54 0xAE 0x6B) + real Tracks
     const bytes = new Uint8Array([
-      0x1a, 0x45, 0xdf, 0xa3, // EBML header magic
-      0x53, 0xab, 0x84, 0x16, 0x54, 0xae, 0x6b, // SeekID pointing to Tracks (collision!)
-      0x53, 0xac, 0x82, 0x00, 0x20, // SeekPosition
+      0x1a,
+      0x45,
+      0xdf,
+      0xa3, // EBML header magic
+      0x53,
+      0xab,
+      0x84,
+      0x16,
+      0x54,
+      0xae,
+      0x6b, // SeekID pointing to Tracks (collision!)
+      0x53,
+      0xac,
+      0x82,
+      0x00,
+      0x20, // SeekPosition
       // Real Tracks element (0x16 0x54 0xAE 0x6B), size 22 (0x96)
-      0x16, 0x54, 0xae, 0x6b, 0x96,
+      0x16,
+      0x54,
+      0xae,
+      0x6b,
+      0x96,
       // TrackEntry (0xAE), size 20 (0x94)
-      0xae, 0x94,
-      0xd7, 0x81, 0x03, // TrackNumber = 3
-      0x83, 0x81, 0x11, // TrackType = 0x11 (subtitle)
-      0x22, 0xb5, 0x9c, 0x83, 0x69, 0x6e, 0x64, // Language = 'ind'
-      0x86, 0x8b, 0x53, 0x5f, 0x54, 0x45, 0x58, 0x54, 0x2f, 0x55, 0x54, 0x46, 0x38, // CodecID = 'S_TEXT/UTF8'
+      0xae,
+      0x94,
+      0xd7,
+      0x81,
+      0x03, // TrackNumber = 3
+      0x83,
+      0x81,
+      0x11, // TrackType = 0x11 (subtitle)
+      0x22,
+      0xb5,
+      0x9c,
+      0x83,
+      0x69,
+      0x6e,
+      0x64, // Language = 'ind'
+      0x86,
+      0x8b,
+      0x53,
+      0x5f,
+      0x54,
+      0x45,
+      0x58,
+      0x54,
+      0x2f,
+      0x55,
+      0x54,
+      0x46,
+      0x38, // CodecID = 'S_TEXT/UTF8'
     ]);
 
     const session = extractMkvSubtitleSessionFromBuffer(bytes.buffer);
@@ -889,12 +932,12 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
   });
 
   it('leaves all subtitle tracks non-default when language metadata is undetected (Track 1 / Track 2)', () => {
-    expect(hasDetectedSubtitleLanguage({ label: 'Track 1', srclang: 'und', isIndonesian: false })).toBe(
-      false
-    );
-    expect(hasDetectedSubtitleLanguage({ label: 'English', srclang: 'en', isIndonesian: false })).toBe(
-      true
-    );
+    expect(
+      hasDetectedSubtitleLanguage({ label: 'Track 1', srclang: 'und', isIndonesian: false })
+    ).toBe(false);
+    expect(
+      hasDetectedSubtitleLanguage({ label: 'English', srclang: 'en', isIndonesian: false })
+    ).toBe(true);
 
     const undetectedOnly = sortExtractedSubtitleTracks([
       {
@@ -1044,7 +1087,10 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     const txtBytes = (s: string) => new TextEncoder().encode(s);
 
     const ebmlHeader = ebmlEl([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array([0x42, 0x86, 0x81, 0x01]));
-    const infoEl = ebmlEl([0x15, 0x49, 0xa9, 0x66], ebmlEl([0x2a, 0xd7, 0xb1], uintBytes(1_000_000, 3)));
+    const infoEl = ebmlEl(
+      [0x15, 0x49, 0xa9, 0x66],
+      ebmlEl([0x2a, 0xd7, 0xb1], uintBytes(1_000_000, 3))
+    );
     const trackEntry = ebmlEl(
       [0xae],
       concat(
@@ -1084,7 +1130,12 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     const seekPlaceholder = new Uint8Array(40);
     const paddingVoid = ebmlEl([0xec], new Uint8Array(600 * 1024));
 
-    const segDataPreSeekLen = seekPlaceholder.length + infoEl.length + tracksEl.length + cluster1.length + paddingVoid.length;
+    const segDataPreSeekLen =
+      seekPlaceholder.length +
+      infoEl.length +
+      tracksEl.length +
+      cluster1.length +
+      paddingVoid.length;
     const cluster1PosInSeg = seekPlaceholder.length + infoEl.length + tracksEl.length;
     const cluster2PosInSeg = segDataPreSeekLen;
     const cuesPosInSeg = cluster2PosInSeg + cluster2.length;
@@ -1135,7 +1186,10 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     );
     const seekHeadEl = ebmlEl(
       [0x11, 0x4d, 0x9b, 0x74],
-      concat(seekEntry, ebmlEl([0xec], new Uint8Array(Math.max(0, seekPlaceholder.length - seekEntry.length - 8))))
+      concat(
+        seekEntry,
+        ebmlEl([0xec], new Uint8Array(Math.max(0, seekPlaceholder.length - seekEntry.length - 8)))
+      )
     );
 
     const exactSegBody = concat(
@@ -1185,11 +1239,28 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     const spiderLangAssets = selectCleanHeroAssets({
       savedBackdropUrl: 'https://image.tmdb.org/t/p/w1280/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg',
       backdrops: [
-        { file_path: '/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg', iso_639_1: 'en', width: 1920, height: 1080 },
-        { file_path: '/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg', iso_639_1: null, width: 3840, height: 2160 },
+        {
+          file_path: '/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg',
+          iso_639_1: 'en',
+          width: 1920,
+          height: 1080,
+        },
+        {
+          file_path: '/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg',
+          iso_639_1: null,
+          width: 3840,
+          height: 2160,
+        },
       ],
       posters: [],
-      logos: [{ file_path: '/dGMb0iSnNp7UMAHkKX63Kh6AJvy.png', iso_639_1: 'en', width: 2000, height: 500 }],
+      logos: [
+        {
+          file_path: '/dGMb0iSnNp7UMAHkKX63Kh6AJvy.png',
+          iso_639_1: 'en',
+          width: 2000,
+          height: 500,
+        },
+      ],
     });
     expect(spiderLangAssets).toEqual({
       backdropUrl: 'https://image.tmdb.org/t/p/w1280/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg',
@@ -1201,11 +1272,28 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     const textlessWithLogo = selectCleanHeroAssets({
       savedBackdropUrl: 'https://image.tmdb.org/t/p/w1280/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg',
       backdrops: [
-        { file_path: '/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg', iso_639_1: 'en', width: 1920, height: 1080 },
-        { file_path: '/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg', iso_639_1: null, width: 3840, height: 2160 },
+        {
+          file_path: '/f9mM7tDrZ3LlHPQu9I5A6TTxTb9.jpg',
+          iso_639_1: 'en',
+          width: 1920,
+          height: 1080,
+        },
+        {
+          file_path: '/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg',
+          iso_639_1: null,
+          width: 3840,
+          height: 2160,
+        },
       ],
       posters: [],
-      logos: [{ file_path: '/dGMb0iSnNp7UMAHkKX63Kh6AJvy.png', iso_639_1: 'en', width: 2000, height: 500 }],
+      logos: [
+        {
+          file_path: '/dGMb0iSnNp7UMAHkKX63Kh6AJvy.png',
+          iso_639_1: 'en',
+          width: 2000,
+          height: 500,
+        },
+      ],
     });
     expect(textlessWithLogo).toEqual({
       backdropUrl: 'https://image.tmdb.org/t/p/w1280/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg',
@@ -1217,11 +1305,21 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     const posterUpgradeToLang = selectCleanHeroAssets({
       savedBackdropUrl: 'https://image.tmdb.org/t/p/w780/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg',
       backdrops: [
-        { file_path: '/26jdW1jUZ4RBRqhDx53oqSpXfoR.jpg', iso_639_1: null, width: 1920, height: 1080 },
+        {
+          file_path: '/26jdW1jUZ4RBRqhDx53oqSpXfoR.jpg',
+          iso_639_1: null,
+          width: 1920,
+          height: 1080,
+        },
         { file_path: '/lang-en.jpg', iso_639_1: 'en', width: 1920, height: 1080 },
       ],
       posters: [
-        { file_path: '/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg', iso_639_1: 'id', width: 900, height: 1350 },
+        {
+          file_path: '/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg',
+          iso_639_1: 'id',
+          width: 900,
+          height: 1350,
+        },
       ],
       logos: [{ file_path: '/logo.png', iso_639_1: 'en', width: 1000, height: 300 }],
     });
@@ -1234,10 +1332,20 @@ Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,{\\i1}Selamat datang!{\\i0}\\N
     const posterUpgradeTextlessFallback = selectCleanHeroAssets({
       savedBackdropUrl: 'https://image.tmdb.org/t/p/w780/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg',
       backdrops: [
-        { file_path: '/26jdW1jUZ4RBRqhDx53oqSpXfoR.jpg', iso_639_1: null, width: 1920, height: 1080 },
+        {
+          file_path: '/26jdW1jUZ4RBRqhDx53oqSpXfoR.jpg',
+          iso_639_1: null,
+          width: 1920,
+          height: 1080,
+        },
       ],
       posters: [
-        { file_path: '/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg', iso_639_1: 'id', width: 900, height: 1350 },
+        {
+          file_path: '/inq1DjkhGgayMgu0oVx5cfGeT5w.jpg',
+          iso_639_1: 'id',
+          width: 900,
+          height: 1350,
+        },
       ],
       logos: [{ file_path: '/logo.png', iso_639_1: 'en', width: 1000, height: 300 }],
     });
@@ -1362,8 +1470,7 @@ describe('Username Display, Bookmarks & Watch History', () => {
                 if (
                   historyRows[i].account_key === key &&
                   (bound.length === 1 ||
-                    (historyRows[i].media_type === bound[1] &&
-                      historyRows[i].tmdb_id === bound[2]))
+                    (historyRows[i].media_type === bound[1] && historyRows[i].tmdb_id === bound[2]))
                 ) {
                   historyRows.splice(i, 1);
                 }
@@ -1607,7 +1714,11 @@ describe('Community Content Requests, Anti-Duplicate, CMS Check & Voting', () =>
               if (idx >= 0) voteRows[idx].vote = vote;
               else voteRows.push({ request_id: reqId, account_key: accKey, vote });
             }
-            if (sql.includes('DELETE FROM content_request_votes WHERE request_id = ? AND account_key = ?')) {
+            if (
+              sql.includes(
+                'DELETE FROM content_request_votes WHERE request_id = ? AND account_key = ?'
+              )
+            ) {
               const reqId = Number(bound[0]);
               const accKey = String(bound[1]);
               const idx = voteRows.findIndex(
@@ -2051,6 +2162,140 @@ describe('Performance & Resilience Guards (/api/tmdb, /api/home, getFallbackDeta
     expect(postsRes.status).toBe(200);
     const postsJson = (await postsRes.json()) as { items: { title: string }[] };
     expect(postsJson.items.map((p) => p.title)).toEqual(['Agak Laen']);
+  });
+
+  it('preserves published_at, updated_at, and edited_at on PUT /api/admin/posts/:id when nothing changed', async () => {
+    const { token } = await signJwt('admin', baseEnv.JWT_SECRET!, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+
+    const storedPost = {
+      id: 42,
+      tmdb_id: 27205,
+      media_type: 'movie',
+      title: 'Inception',
+      slug: 'inception',
+      video_url: 'https://cdn.example.com/inception.mp4',
+      video_servers: JSON.stringify(['https://cdn2.example.com/inception.mp4']),
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      backdrop_url: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg',
+      quality_label: 'WEB-DL',
+      release_type: 'WEB-DL',
+      resolution: '1080p',
+      series_status: null,
+      release_year: '2010',
+      original_language: 'en',
+      vote_average: 8.4,
+      markdown_content: 'Catatan film',
+      is_featured: 1,
+      is_trending: 0,
+      status: 'published',
+      published_at: '2026-11-28T05:00:00.000Z',
+      updated_at: '2026-11-28T05:00:00.000Z',
+      edited_at: null as string | null,
+    };
+
+    let updateCalls = 0;
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async first<T>() {
+            if (sql.includes('FROM posts WHERE id = ?')) {
+              return (Number(bound[0]) === storedPost.id ? { ...storedPost } : null) as T | null;
+            }
+            if (sql.includes('SELECT id FROM posts WHERE slug = ?')) {
+              return null as T | null;
+            }
+            if (sql.includes('UPDATE posts SET')) {
+              updateCalls++;
+              storedPost.title = String(bound[2]);
+              storedPost.published_at = String(bound[19]);
+              storedPost.updated_at = String(bound[20]);
+              storedPost.edited_at = String(bound[21]);
+              return { ...storedPost } as T;
+            }
+            return null as T | null;
+          },
+          async run() {
+            return { success: true };
+          },
+          async all<T>() {
+            return { results: [] as T[] };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const basePayload = {
+      tmdb_id: 27205,
+      media_type: 'movie',
+      title: 'Inception',
+      slug: 'inception',
+      video_url: 'https://cdn.example.com/inception.mp4',
+      video_servers: ['https://cdn2.example.com/inception.mp4'],
+      thumbnail_url: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      backdrop_url: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg',
+      release_type: 'WEB-DL',
+      quality_label: 'WEB-DL',
+      series_status: null,
+      release_year: '2010',
+      original_language: 'en',
+      vote_average: 8.4,
+      markdown_content: 'Catatan film',
+      is_featured: true,
+      is_trending: false,
+      status: 'published',
+      published_at: '2026-11-28T05:00:00.000Z',
+    };
+
+    // 1. Save with identical values -> unchanged: true, 0 DB UPDATEs, timestamps untouched
+    const sameRes = await app.request(
+      '/api/admin/posts/42',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(basePayload),
+      },
+      { ...baseEnv, DB: mockDb }
+    );
+    expect(sameRes.status).toBe(200);
+    const sameJson = (await sameRes.json()) as {
+      unchanged: boolean;
+      post: { published_at: string; updated_at: string; edited_at: string | null };
+    };
+    expect(sameJson.unchanged).toBe(true);
+    expect(updateCalls).toBe(0);
+    expect(sameJson.post.published_at).toBe('2026-11-28T05:00:00.000Z');
+    expect(sameJson.post.updated_at).toBe('2026-11-28T05:00:00.000Z');
+    expect(sameJson.post.edited_at).toBeNull();
+
+    // 2. Save with an actual change -> unchanged: false, DB UPDATE runs, edited_at populated
+    const changedRes = await app.request(
+      '/api/admin/posts/42',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ ...basePayload, title: 'Inception (Director Cut)' }),
+      },
+      { ...baseEnv, DB: mockDb }
+    );
+    expect(changedRes.status).toBe(200);
+    const changedJson = (await changedRes.json()) as {
+      unchanged: boolean;
+      post: { title: string; published_at: string; updated_at: string; edited_at: string | null };
+    };
+    expect(changedJson.unchanged).toBe(false);
+    expect(updateCalls).toBe(1);
+    expect(changedJson.post.title).toBe('Inception (Director Cut)');
+    expect(changedJson.post.published_at).toBe('2026-11-28T05:00:00.000Z');
+    expect(changedJson.post.edited_at).toBeTruthy();
+    expect(changedJson.post.updated_at).toBe(changedJson.post.edited_at);
   });
 });
 

@@ -528,18 +528,25 @@ export async function createAdminPost(input: SavePostInput): Promise<PostRecord>
   return data.post;
 }
 
-export async function updateAdminPost(id: number, input: SavePostInput): Promise<PostRecord> {
+export async function updateAdminPost(
+  id: number,
+  input: SavePostInput
+): Promise<{ post: PostRecord; unchanged: boolean }> {
   const res = await fetch(buildUrl(`/api/admin/posts/${id}`), {
     method: 'PUT',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
     body: JSON.stringify(input),
   });
-  const data = (await res.json().catch(() => ({}))) as { post?: PostRecord; error?: string };
+  const data = (await res.json().catch(() => ({}))) as {
+    post?: PostRecord;
+    unchanged?: boolean;
+    error?: string;
+  };
   if (!res.ok || !data.post) {
     throw new Error(data.error || 'Gagal memperbarui postingan.');
   }
-  return data.post;
+  return { post: data.post, unchanged: Boolean(data.unchanged) };
 }
 
 export async function deleteAdminPost(id: number): Promise<void> {
