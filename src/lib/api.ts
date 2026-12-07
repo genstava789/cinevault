@@ -1407,6 +1407,8 @@ export interface StartVpsEncodeInput {
   convertAudioAac: boolean;
   reencodeVideoMode: 'smart' | 'force';
   audioBitrate: '128k' | '192k' | '256k';
+  cropBlackBars?: boolean;
+  burnSubtitle?: boolean;
   outputContainer: 'mp4' | 'mkv';
   outputDestination?: OutputUploadDestination;
   s3TargetBucket?: string;
@@ -1475,7 +1477,15 @@ export async function cancelVpsJob(jobId: string): Promise<VpsJobRecord | null> 
 }
 
 export async function fetchVpsJobs(limit = 50): Promise<VpsJobsListResponse> {
-  const emptySummary = { total: 0, active: 0, completed: 0, failed: 0, unread: 0 };
+  const emptySummary = {
+    total: 0,
+    active: 0,
+    running: 0,
+    queued: 0,
+    completed: 0,
+    failed: 0,
+    unread: 0,
+  };
   try {
     const res = await fetch(buildUrl(`/api/admin/vps/jobs?limit=${limit}`), {
       credentials: 'include',

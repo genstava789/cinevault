@@ -7,12 +7,15 @@ from pathlib import Path
 from app.job_store import JobStore
 from app.subsource import decode_subtitle_to_utf8, extract_subtitle_from_subsource_payload
 from app.validators import (
+    compute_encode_eta,
     encode_rel_path_for_stream,
     extract_video_extension,
     is_blocked_internal_host,
     normalize_subtitle_lang,
+    parse_ffmpeg_speed,
     parse_vps_stream_rel_path,
     resolve_safe_media_path,
+    select_safe_crop_filter,
     validate_external_download_url,
     validate_subtitle_content,
 )
@@ -64,10 +67,48 @@ class TestVpsValidators(unittest.TestCase):
         self.assertTrue(ass_ok)
         self.assertEqual(ass_fmt, "ass")
 
+        ssa_ok, ssa_fmt, _ = validate_subtitle_content(
+            "classic.ssa", b"[Script Info]\nScriptType: v4.00\n[Events]\nDialogue: Marked=0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Halo\n"
+        )
+        self.assertTrue(ssa_ok)
+        self.assertEqual(ssa_fmt, "ssa")
+
         # Reject binary, html/xss, wrong extension
         self.assertFalse(validate_subtitle_content("evil.srt", b"<html><script>alert(1)</script></html>")[0])
         self.assertFalse(validate_subtitle_content("bin.srt", b"00:00:01,000 --> 00:00:02,000\x00bin")[0])
         self.assertFalse(validate_subtitle_content("payload.exe", b"MZ...")[0])
+
+    def test_cropdetect_selection_and_encode_eta_helpers(self) -> None:
+        # Union bounding box across frames trims 2.39:1 letterbox without over-cropping bright frames
+        crop = select_safe_crop_filter(
+            [
+                (1920, 800, 0, 140),
+                (1920, 804, 0, 138),
+                (120, 80, 900, 500),  # degenerate dark fade ignored
+            ],
+            1920,
+            1080,
+        )
+        self.assertEqual(crop, "crop=1920:804:0:138")
+
+        # Negligible 4px border noise should NOT trigger a crop
+        self.assertIsNone(select_safe_crop_filter([(1916, 1076, 2, 2)], 1920, 1080))
+
+        # Parse FFmpeg speeds
+        self.assertAlmostEqual(parse_ffmpeg_speed("1.85x") or 0.0, 1.85)
+        self.assertIsNone(parse_ffmpeg_speed("N/A"))
+        self.assertIsNone(parse_ffmpeg_speed("0.0x"))
+
+        # Compute smoothed ETA: 600s video, 120s encoded in 60s at 2.0x -> ~240s remaining
+        eta, ema = compute_encode_eta(
+            duration_sec=600.0,
+            out_time_sec=120.0,
+            elapsed_sec=60.0,
+            instant_speed=2.0,
+            prev_ema_speed=None,
+        )
+        self.assertEqual(eta, 240)
+        self.assertAlmostEqual(ema or 0.0, 2.0)
 
     def test_video_ext_and_stream_url_roundtrip(self) -> None:
         self.assertEqual(extract_video_extension("Film.2025.MKV"), "mkv")
@@ -175,7 +216,18 @@ class TestJobStorePersistence(unittest.TestCase):
                 result={"name": "Bunny.mp4", "streamUrl": "https://example.com/stream/Bunny.mp4"},
             )
 
-            self.assertEqual(store.summary(), {"total": 2, "active": 1, "completed": 1, "failed": 0, "unread": 1})
+            self.assertEqual(
+                store.summary(),
+                {
+                    "total": 2,
+                    "active": 1,
+                    "running": 1,
+                    "queued": 0,
+                    "completed": 1,
+                    "failed": 0,
+                    "unread": 1,
+                },
+            )
 
             # Cannot delete an active running job
             with self.assertRaises(ValueError):
@@ -243,6 +295,66 @@ class TestJobStorePersistence(unittest.TestCase):
             assert loaded_job is not None
             self.assertEqual(loaded_job.output_destination, "s3")
             self.assertEqual(loaded_job.result["s3Bucket"], "cloud")
+
+    def test_queue_ordering_summary_and_eta_clearing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(Path(tmp) / "jobs-state.json")
+            done = store.create("process_video", "Selesai", title="Film Done")
+            store.update(done, status="completed", progress=100)
+
+            running = store.create(
+                "process_video",
+                "Mengencode...",
+                title="Film Running",
+                crop_black_bars=True,
+                burn_subtitle=True,
+            )
+            store.update(running, progress=40, eta_seconds=180, encode_speed=1.75)
+
+            q2 = store.create(
+                "process_video",
+                "Antrian #2",
+                title="Film Q2",
+                status="queued",
+                queue_position=2,
+            )
+            q1 = store.create(
+                "process_video",
+                "Antrian #1",
+                title="Film Q1",
+                status="queued",
+                queue_position=1,
+            )
+
+            self.assertEqual(
+                store.summary(),
+                {
+                    "total": 4,
+                    "active": 3,
+                    "running": 1,
+                    "queued": 2,
+                    "completed": 1,
+                    "failed": 0,
+                    "unread": 1,
+                },
+            )
+
+            ordered_ids = [j["id"] for j in store.list_recent()]
+            self.assertEqual(ordered_ids, [running.id, q1.id, q2.id, done.id])
+            self.assertEqual(store.list_recent()[0]["etaSeconds"], 180)
+            self.assertEqual(store.list_recent()[0]["encodeSpeed"], 1.75)
+            self.assertTrue(store.list_recent()[0]["cropBlackBars"])
+            self.assertTrue(store.list_recent()[0]["burnSubtitle"])
+
+            # Transitioning to completed automatically clears eta/speed/queuePosition
+            store.update(running, status="completed", progress=100)
+            self.assertIsNone(running.eta_seconds)
+            self.assertIsNone(running.encode_speed)
+            self.assertIsNone(running.queue_position)
+
+            # Transitioning queued -> running clears queue_position
+            store.update(q1, status="running", stage="Mulai encode...")
+            self.assertIsNone(q1.queue_position)
 
 
 class TestS3ClientHelpers(unittest.TestCase):

@@ -94,6 +94,21 @@ function formatRelativeTime(iso: string | null | undefined): string {
   return `${days} hr lalu`;
 }
 
+function formatEtaIndonesian(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return '';
+  const s = Math.max(1, Math.round(seconds));
+  if (s < 60) return `~${s} detik`;
+  if (s < 120) {
+    const remSec = s % 60;
+    return remSec >= 10 ? `~1 mnt ${remSec} dtk` : '~1 menit';
+  }
+  const totalMins = Math.round(s / 60);
+  if (totalMins < 60) return `~${totalMins} menit`;
+  const hrs = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  return remMins > 0 ? `~${hrs} jam ${remMins} mnt` : `~${hrs} jam`;
+}
+
 function getJobKindMeta(job: VpsJobRecord): { label: string; isSubtitleOnly: boolean } {
   if (job.kind === 'import_url') return { label: 'aria2c URL', isSubtitleOnly: false };
   if (job.kind === 'import_gdrive') return { label: 'Google Drive', isSubtitleOnly: false };
@@ -102,8 +117,12 @@ function getJobKindMeta(job: VpsJobRecord): { label: string; isSubtitleOnly: boo
     if (!job.optimizeStream && (job.subtitleCount ?? 0) > 0) {
       return { label: 'Softsub', isSubtitleOnly: true };
     }
-    if ((job.subtitleCount ?? 0) > 0) {
-      return { label: 'Encode + Sub', isSubtitleOnly: false };
+    const parts: string[] = [];
+    if (job.cropBlackBars) parts.push('Crop');
+    if (job.burnSubtitle) parts.push('Burn Sub');
+    else if ((job.subtitleCount ?? 0) > 0) parts.push('Sub');
+    if (parts.length > 0) {
+      return { label: `Encode + ${parts.join(' + ')}`, isSubtitleOnly: false };
     }
     return { label: 'Encode', isSubtitleOnly: false };
   }
@@ -223,23 +242,28 @@ function JobNotificationCard({
   onDismiss,
   compact = false,
 }: JobNotificationCardProps) {
-  const isActive = ACTIVE_STATUSES.has(job.status);
+  const isRunning = job.status === 'running';
+  const isQueued = job.status === 'queued';
+  const isActive = isRunning || isQueued;
   const isCompleted = job.status === 'completed';
   const isFailed = job.status === 'failed';
   const isUnread = !isActive && job.read === false;
   const isBusy = busyJobId === job.id;
   const kindMeta = getJobKindMeta(job);
   const title = getJobDisplayTitle(job);
+  const etaLabel = isRunning ? formatEtaIndonesian(job.etaSeconds) : '';
 
   return (
     <div
       className={cn(
         'relative rounded-xl border p-2.5 transition-colors',
-        isActive
+        isRunning
           ? 'border-indigo-500/35 bg-indigo-500/10'
-          : isUnread
-            ? 'border-emerald-500/30 bg-emerald-500/6'
-            : 'border-line bg-elevated/45'
+          : isQueued
+            ? 'border-amber-500/35 bg-amber-500/8'
+            : isUnread
+              ? 'border-emerald-500/30 bg-emerald-500/6'
+              : 'border-line bg-elevated/45'
       )}
     >
       <div className="flex items-start justify-between gap-2">
@@ -248,17 +272,21 @@ function JobNotificationCard({
           <span
             className={cn(
               'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border',
-              isActive
+              isRunning
                 ? 'border-indigo-400/35 bg-indigo-500/20 text-indigo-200'
-                : isCompleted
-                  ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
-                  : isFailed
-                    ? 'border-rose-400/35 bg-rose-500/15 text-rose-300'
-                    : 'border-amber-400/35 bg-amber-500/15 text-amber-300'
+                : isQueued
+                  ? 'border-amber-400/35 bg-amber-500/20 text-amber-200'
+                  : isCompleted
+                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                    : isFailed
+                      ? 'border-rose-400/35 bg-rose-500/15 text-rose-300'
+                      : 'border-amber-400/35 bg-amber-500/15 text-amber-300'
             )}
           >
-            {isActive ? (
+            {isRunning ? (
               <Loader2 className="size-3.5 animate-spin" />
+            ) : isQueued ? (
+              <Clock className="size-3.5" />
             ) : isCompleted ? (
               <CheckCircle2 className="size-3.5" />
             ) : isFailed ? (
@@ -282,8 +310,29 @@ function JobNotificationCard({
             </div>
 
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              {isRunning ? (
+                <Badge variant="accent" className="px-1.5 py-0 text-[9px]">
+                  <span className="size-1.5 animate-pulse rounded-full bg-indigo-300" />
+                  Berjalan
+                </Badge>
+              ) : isQueued ? (
+                <Badge variant="amber" className="px-1.5 py-0 text-[9px]">
+                  <Clock className="size-2.5" />
+                  {job.queuePosition ? `Antri #${job.queuePosition}` : 'Antri'}
+                </Badge>
+              ) : null}
               <Badge
-                variant={isActive ? 'accent' : isCompleted ? 'emerald' : isFailed ? 'amber' : 'muted'}
+                variant={
+                  isRunning
+                    ? 'accent'
+                    : isQueued
+                      ? 'amber'
+                      : isCompleted
+                        ? 'emerald'
+                        : isFailed
+                          ? 'amber'
+                          : 'muted'
+                }
                 className="px-1.5 py-0 text-[9px]"
               >
                 {kindMeta.isSubtitleOnly ? (
@@ -328,24 +377,40 @@ function JobNotificationCard({
                   {job.result.sizeBytes ? ` • ${formatBytes(job.result.sizeBytes)}` : ''}
                 </span>
               ) : null}
-              <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-zinc-500">
-                <Clock className="size-2.5" />
-                {formatRelativeTime(job.completedAt || job.updatedAt || job.createdAt)}
-              </span>
+              {isRunning ? (
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-emerald-300">
+                  <Clock className="size-2.5 shrink-0" />
+                  {etaLabel ? `ETA ${etaLabel}` : 'Menghitung ETA...'}
+                </span>
+              ) : isQueued ? (
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-amber-300">
+                  <Clock className="size-2.5 shrink-0" />
+                  Menunggu antrian
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-zinc-500">
+                  <Clock className="size-2.5" />
+                  {formatRelativeTime(job.completedAt || job.updatedAt || job.createdAt)}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Action button on top-right: Cancel for running, Dismiss for finished */}
+        {/* Action button on top-right: Cancel for running/queued, Dismiss for finished */}
         {isActive ? (
           <button
             type="button"
             disabled={isBusy}
             onClick={() => onCancel(job.id)}
-            title="Batalkan proses ini"
+            title={isQueued ? 'Batalkan dari antrian' : 'Batalkan proses ini'}
             className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/15 px-1.5 text-[10px] font-medium text-rose-200 transition-colors hover:bg-rose-500/25 disabled:opacity-50"
           >
-            {isBusy ? <Loader2 className="size-2.5 animate-spin" /> : <Square className="size-2.5" />}
+            {isBusy ? (
+              <Loader2 className="size-2.5 animate-spin" />
+            ) : (
+              <Square className="size-2.5" />
+            )}
             Batal
           </button>
         ) : (
@@ -362,12 +427,13 @@ function JobNotificationCard({
         )}
       </div>
 
-      {/* Live Progress Bar for Running/Queued Jobs */}
-      {isActive ? (
+      {/* Live Progress Bar for Running Jobs, Queue Wait Notice for Queued Jobs */}
+      {isRunning ? (
         <div className="mt-2 space-y-1">
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="truncate text-indigo-100">{job.stage || 'Memproses di VPS...'}</span>
             <span className="shrink-0 font-mono text-[11px] font-semibold text-white">
+              {job.encodeSpeed ? `${job.encodeSpeed.toFixed(1)}x • ` : ''}
               {job.progress}%
             </span>
           </div>
@@ -377,6 +443,15 @@ function JobNotificationCard({
               style={{ width: `${Math.max(4, Math.min(100, job.progress))}%` }}
             />
           </div>
+        </div>
+      ) : isQueued ? (
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-100">
+          <span className="truncate">
+            {job.stage || 'Menunggu tugas sebelumnya selesai diproses...'}
+          </span>
+          <span className="shrink-0 font-mono text-[10px] font-semibold text-amber-300">
+            {job.queuePosition ? `Antrian #${job.queuePosition}` : 'Antri'}
+          </span>
         </div>
       ) : null}
 
@@ -467,12 +542,45 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
   const jobsQuery = useAdminVpsJobs(true, open || allModalOpen);
   const data = jobsQuery.data;
   const jobs = useMemo(() => data?.jobs ?? [], [data?.jobs]);
-  const summary = data?.summary ?? { total: 0, active: 0, completed: 0, failed: 0, unread: 0 };
+  const summary = data?.summary ?? {
+    total: 0,
+    active: 0,
+    running: 0,
+    queued: 0,
+    completed: 0,
+    failed: 0,
+    unread: 0,
+  };
+
+  const runningCount = useMemo(
+    () => summary.running ?? jobs.filter((j) => j.status === 'running').length,
+    [summary.running, jobs]
+  );
+  const queuedCount = useMemo(
+    () => summary.queued ?? jobs.filter((j) => j.status === 'queued').length,
+    [summary.queued, jobs]
+  );
 
   const primaryActiveJob = useMemo(
-    () => jobs.find((j) => ACTIVE_STATUSES.has(j.status)) ?? null,
+    () =>
+      jobs.find((j) => j.status === 'running') ?? jobs.find((j) => j.status === 'queued') ?? null,
     [jobs]
   );
+
+  const primaryEtaText = useMemo(
+    () =>
+      primaryActiveJob?.status === 'running'
+        ? formatEtaIndonesian(primaryActiveJob.etaSeconds)
+        : '',
+    [primaryActiveJob]
+  );
+
+  const activeStatusSummaryText =
+    runningCount > 0 && queuedCount > 0
+      ? `${runningCount} berjalan • ${queuedCount} antri`
+      : runningCount > 0
+        ? `${runningCount} proses sedang berjalan`
+        : `${queuedCount || summary.active} tugas dalam antrian`;
 
   const finishedCount = summary.completed + summary.failed;
 
@@ -532,9 +640,7 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
       if (!prev) return prev;
       return {
         ...prev,
-        jobs: prev.jobs.map((j) =>
-          ACTIVE_STATUSES.has(j.status) ? j : { ...j, read: true }
-        ),
+        jobs: prev.jobs.map((j) => (ACTIVE_STATUSES.has(j.status) ? j : { ...j, read: true })),
         summary: { ...prev.summary, unread: 0 },
       };
     });
@@ -669,7 +775,14 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
                   <Loader2 className="relative size-3.5 animate-spin text-indigo-300" />
                 </span>
                 <span className="font-mono text-xs font-semibold text-white">
-                  {primaryActiveJob ? `${primaryActiveJob.progress}%` : 'Berjalan'}
+                  {primaryActiveJob?.status === 'running'
+                    ? `${primaryActiveJob.progress}%`
+                    : 'Antri'}
+                  {queuedCount > 0 ? (
+                    <span className="ml-1 text-[10px] font-medium text-amber-300">
+                      +{queuedCount}
+                    </span>
+                  ) : null}
                 </span>
                 <span
                   aria-hidden="true"
@@ -710,9 +823,7 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 py-3">
               <div className="flex items-center gap-2">
                 <Bell className="size-4 text-indigo-300" />
-                <h2 className="text-xs font-semibold text-white sm:text-sm">
-                  Notifikasi Proses
-                </h2>
+                <h2 className="text-xs font-semibold text-white sm:text-sm">Notifikasi Proses</h2>
                 {summary.unread > 0 ? (
                   <Badge variant="emerald" className="px-1.5 py-0 text-[9px]">
                     {summary.unread} baru
@@ -777,14 +888,16 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
                 </div>
               ) : summary.active > 0 ? (
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-medium text-indigo-100">
+                  <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-indigo-100">
                     <span className="relative flex size-2.5 shrink-0">
                       <span className="absolute inline-flex size-full animate-ping rounded-full bg-indigo-400 opacity-75" />
                       <span className="relative inline-flex size-2.5 rounded-full bg-indigo-400" />
                     </span>
-                    <span>{summary.active} proses sedang berjalan di background</span>
+                    <span className="truncate">{activeStatusSummaryText}</span>
                   </div>
-                  <span className="shrink-0 font-mono text-[10px] text-emerald-300">Live</span>
+                  <span className="shrink-0 font-mono text-[10px] text-emerald-300">
+                    {primaryEtaText ? `ETA ${primaryEtaText}` : 'Live'}
+                  </span>
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2">
@@ -801,7 +914,7 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
                 {(
                   [
                     { key: 'all', label: `Semua (${summary.total})` },
-                    { key: 'active', label: `Berjalan (${summary.active})` },
+                    { key: 'active', label: `Aktif (${summary.active})` },
                     { key: 'done', label: `Selesai (${finishedCount})` },
                   ] as const
                 ).map((tab) => (
@@ -914,7 +1027,7 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
               {(
                 [
                   { key: 'all', label: `Semua (${summary.total})` },
-                  { key: 'active', label: `Berjalan (${summary.active})` },
+                  { key: 'active', label: `Aktif (${summary.active})` },
                   { key: 'done', label: `Selesai (${finishedCount})` },
                 ] as const
               ).map((tab) => (
@@ -992,7 +1105,7 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-card px-5 py-3">
             <span className="text-[11px] text-zinc-400">
               {summary.active > 0
-                ? `${summary.active} proses sedang aktif di VPS`
+                ? `${activeStatusSummaryText} di VPS`
                 : 'Tidak ada proses aktif saat ini'}
             </span>
             <Button type="button" variant="ghost" size="sm" onClick={() => setAllModalOpen(false)}>

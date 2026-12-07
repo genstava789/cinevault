@@ -130,7 +130,7 @@ def extract_subtitle_from_subsource_payload(
 
             if not candidates:
                 raise ValueError(
-                    "Arsip ZIP SubSource tidak berisi file subtitle (.srt, .vtt, atau .ass) yang valid."
+                    "Arsip ZIP SubSource tidak berisi file subtitle (.srt, .vtt, .ass, atau .ssa) yang valid."
                 )
 
             candidates.sort(key=lambda c: c["fileName"].lower())

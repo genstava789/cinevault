@@ -4090,7 +4090,10 @@ app.post('/api/admin/vps/subtitles/upload', async (c) => {
   const ext = extractSubtitleExt(fileName);
   if (!ext) {
     return c.json(
-      { error: 'Format subtitle tidak didukung. Hanya file .srt, .vtt, dan .ass yang diizinkan.' },
+      {
+        error:
+          'Format subtitle tidak didukung. Hanya file .srt, .vtt, .ass, dan .ssa yang diizinkan.',
+      },
       400
     );
   }
@@ -4534,6 +4537,8 @@ app.post('/api/admin/vps/process/encode', async (c) => {
     convertAudioAac: rawBody.convertAudioAac,
     reencodeVideoMode: rawBody.reencodeVideoMode,
     audioBitrate: rawBody.audioBitrate,
+    cropBlackBars: Boolean(rawBody.cropBlackBars),
+    burnSubtitle: Boolean(rawBody.burnSubtitle),
     outputContainer: rawBody.outputContainer,
     outputName: rawBody.outputName,
     subtitles: rawBody.subtitles,
@@ -4758,7 +4763,15 @@ app.get('/api/admin/vps/jobs', async (c) => {
     return c.json({ error: auth.error }, auth.status);
   }
 
-  const emptySummary = { total: 0, active: 0, completed: 0, failed: 0, unread: 0 };
+  const emptySummary = {
+    total: 0,
+    active: 0,
+    running: 0,
+    queued: 0,
+    completed: 0,
+    failed: 0,
+    unread: 0,
+  };
   const config = await getResolvedVpsConfig(c.env);
   if (!config.baseUrl || !config.apiKey) {
     c.header('Cache-Control', 'no-store');

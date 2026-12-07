@@ -88,7 +88,7 @@ export const VPS_SETTINGS_KEYS = {
   API_KEY: 'vps_api_key',
 } as const;
 
-export const ALLOWED_SUBTITLE_EXTENSIONS = new Set(['srt', 'vtt', 'ass']);
+export const ALLOWED_SUBTITLE_EXTENSIONS = new Set(['srt', 'vtt', 'ass', 'ssa']);
 export const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 MB
 const PROTECTED_VPS_ROOT_DIRS = new Set(['library', 'downloads', 'encoded', 'tmp']);
 
@@ -153,13 +153,13 @@ export function maskSecretPreview(secret: string): string | null {
   return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
 }
 
-export function extractSubtitleExt(fileName: string): 'srt' | 'vtt' | 'ass' | null {
+export function extractSubtitleExt(fileName: string): 'srt' | 'vtt' | 'ass' | 'ssa' | null {
   const trimmed = fileName.trim();
   if (!trimmed || trimmed.includes('\0')) return null;
   const match = trimmed.match(/\.([a-z0-9]+)$/i);
   if (!match) return null;
   const ext = match[1].toLowerCase();
-  if (ext === 'srt' || ext === 'vtt' || ext === 'ass') return ext;
+  if (ext === 'srt' || ext === 'vtt' || ext === 'ass' || ext === 'ssa') return ext;
   return null;
 }
 

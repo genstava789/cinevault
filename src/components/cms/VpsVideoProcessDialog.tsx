@@ -3,7 +3,10 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  Clock,
   Cloud,
+  Crop,
+  Flame,
   FolderOpen,
   Globe,
   HardDrive,
@@ -206,6 +209,19 @@ function parseInitialSource(
   return { kind: 'vps', url: '', vpsRelPath: '', vpsName: '', driveFile: null, s3File: null };
 }
 
+const BURNABLE_SUB_FORMATS = new Set(['srt', 'ass', 'ssa']);
+
+function formatEtaShort(seconds: number | null | undefined): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '';
+  const s = Math.max(1, Math.round(seconds));
+  if (s < 60) return `~${s} dtk`;
+  const mins = Math.floor(s / 60);
+  if (mins < 60) return `~${Math.round(s / 60)} menit`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `~${hrs} jam ${remMins} mnt` : `~${hrs} jam`;
+}
+
 function formatBytes(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return '—';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -280,11 +296,11 @@ function VpsVideoProcessDialogBody({
   const [convertAudioAac, setConvertAudioAac] = useState(true);
   const [reencodeVideoMode, setReencodeVideoMode] = useState<'smart' | 'force'>('smart');
   const [audioBitrate, setAudioBitrate] = useState<'128k' | '192k' | '256k'>('192k');
+  const [cropBlackBars, setCropBlackBars] = useState(false);
+  const [burnSubtitle, setBurnSubtitle] = useState(false);
   const [outputContainer, setOutputContainer] = useState<'mp4' | 'mkv'>('mp4');
   const [outputDestination, setOutputDestination] = useState<OutputUploadDestination>('vps');
-  const [s3TargetBucket, setS3TargetBucket] = useState(
-    s3DefaultBucket || s3Buckets[0]?.name || ''
-  );
+  const [s3TargetBucket, setS3TargetBucket] = useState(s3DefaultBucket || s3Buckets[0]?.name || '');
   const [s3TargetPrefix, setS3TargetPrefix] = useState(s3UploadPrefix || '');
   const [outputName, setOutputName] = useState(initialTitleHint || '');
 
@@ -308,13 +324,16 @@ function VpsVideoProcessDialogBody({
     refetchInterval: (q) => ((q.state.data?.summary.active ?? 0) > 0 ? 2000 : false),
   });
 
-  const runningBackgroundProcessJob =
-    !activeJob
-      ? (backgroundJobsQuery.data?.jobs.find(
-          (j) =>
-            j.kind === 'process_video' && (j.status === 'running' || j.status === 'queued')
-        ) ?? null)
-      : null;
+  const activeBackgroundJobs = (backgroundJobsQuery.data?.jobs ?? []).filter(
+    (j) => j.status === 'running' || j.status === 'queued'
+  );
+  const queuedBackgroundCount = activeBackgroundJobs.filter((j) => j.status === 'queued').length;
+
+  const runningBackgroundProcessJob = !activeJob
+    ? (activeBackgroundJobs.find((j) => j.kind === 'process_video' && j.status === 'running') ??
+      activeBackgroundJobs.find((j) => j.kind === 'process_video') ??
+      null)
+    : null;
 
   const activeJobId = activeJob?.id ?? null;
   const isJobActive = activeJob?.status === 'queued' || activeJob?.status === 'running';
@@ -327,7 +346,11 @@ function VpsVideoProcessDialogBody({
         const next = await fetchVpsJobStatus(activeJobId);
         if (!alive) return;
         setActiveJob(next);
-        if (next.status === 'completed' || next.status === 'failed' || next.status === 'cancelled') {
+        if (
+          next.status === 'completed' ||
+          next.status === 'failed' ||
+          next.status === 'cancelled'
+        ) {
           void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
         }
         if (next.status === 'failed') {
@@ -356,8 +379,8 @@ function VpsVideoProcessDialogBody({
     if (!file) return;
     setError(null);
 
-    if (!/\.(srt|vtt|ass)$/i.test(file.name)) {
-      setError('Format subtitle ditolak. Hanya file .srt, .vtt, dan .ass yang diizinkan.');
+    if (!/\.(srt|vtt|ass|ssa)$/i.test(file.name)) {
+      setError('Format subtitle ditolak. Hanya file .srt, .vtt, .ass, dan .ssa yang diizinkan.');
       return;
     }
     if (file.size === 0) {
@@ -384,11 +407,14 @@ function VpsVideoProcessDialogBody({
           isDefault: isFirst,
         },
       ]);
-      // Preserve .ass styling automatically by suggesting MKV (mkvmerge) when .ass is uploaded
-      if (uploaded.format === 'ass' && !optimizeStream) {
+      // Preserve .ass/.ssa styling automatically by suggesting MKV (mkvmerge) when softsub-only
+      if ((uploaded.format === 'ass' || uploaded.format === 'ssa') && !optimizeStream) {
         setOutputContainer('mkv');
       }
-      showToast(`Subtitle "${uploaded.fileName}" tervalidasi (${uploaded.format.toUpperCase()})`, 'success');
+      showToast(
+        `Subtitle "${uploaded.fileName}" tervalidasi (${uploaded.format.toUpperCase()})`,
+        'success'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal mengunggah file subtitle.';
       setError(msg);
@@ -398,10 +424,24 @@ function VpsVideoProcessDialogBody({
     }
   };
 
+  const burnTargetTrack =
+    subtitles.find((s) => s.isDefault && BURNABLE_SUB_FORMATS.has(s.subtitle.format)) ??
+    subtitles.find((s) => BURNABLE_SUB_FORMATS.has(s.subtitle.format)) ??
+    null;
+  const effectiveCropBlackBars = optimizeStream && cropBlackBars;
+  const effectiveBurnSubtitle = optimizeStream && burnSubtitle && Boolean(burnTargetTrack);
+
   const handleStartProcess = async () => {
     setError(null);
     if (!optimizeStream && subtitles.length === 0) {
       setError('Aktifkan Optimisasi Streaming / Audio AAC atau tambahkan minimal 1 file subtitle.');
+      return;
+    }
+
+    if (burnSubtitle && optimizeStream && !burnTargetTrack) {
+      setError(
+        'Burn subtitle memerlukan minimal 1 subtitle berformat .srt, .ass, atau .ssa (format .vtt tidak didukung untuk hardsub).'
+      );
       return;
     }
 
@@ -467,13 +507,16 @@ function VpsVideoProcessDialogBody({
 
     setStarting(true);
     try {
-      const effectiveS3Bucket = s3TargetBucket.trim() || s3DefaultBucket || s3Buckets[0]?.name || '';
+      const effectiveS3Bucket =
+        s3TargetBucket.trim() || s3DefaultBucket || s3Buckets[0]?.name || '';
       const job = await startVpsEncodeProcess({
         source: sourcePayload,
         optimizeStream,
         convertAudioAac: optimizeStream && convertAudioAac,
         reencodeVideoMode,
         audioBitrate,
+        cropBlackBars: effectiveCropBlackBars,
+        burnSubtitle: effectiveBurnSubtitle,
         outputContainer,
         outputDestination,
         ...(outputDestination === 's3'
@@ -492,22 +535,32 @@ function VpsVideoProcessDialogBody({
         ...(autoApplyTarget ? { autoApply: autoApplyTarget } : {}),
       });
       void queryClient.invalidateQueries({ queryKey: ['admin-vps-jobs'] });
-      const actionLabel =
-        optimizeStream && subtitles.length > 0
+      const actionLabel = effectiveBurnSubtitle
+        ? 'Encode & burn subtitle'
+        : optimizeStream && subtitles.length > 0
           ? 'Encode & gabung subtitle'
           : subtitles.length > 0
             ? 'Penggabungan subtitle'
-            : 'Encode video';
+            : effectiveCropBlackBars
+              ? 'Encode & crop black bar'
+              : 'Encode video';
       const destLabel =
         outputDestination === 'gdrive'
           ? 'Google Drive'
           : outputDestination === 's3'
             ? `S3 Bucket${effectiveS3Bucket ? ` (${effectiveS3Bucket})` : ''}`
             : 'VPS';
-      showToast(
-        `${actionLabel} → ${destLabel} dimulai di background. URL video akan otomatis diperbarui saat selesai.`,
-        'success'
-      );
+      if (job.status === 'queued') {
+        showToast(
+          `${actionLabel} → ${destLabel} masuk antrian (#${job.queuePosition ?? 1}). Akan diproses otomatis setelah tugas sebelumnya selesai.`,
+          'success'
+        );
+      } else {
+        showToast(
+          `${actionLabel} → ${destLabel} dimulai di background. URL video akan otomatis diperbarui saat selesai.`,
+          'success'
+        );
+      }
       onOpenChange(false);
       onJobStartedBackground?.(job);
     } catch (err) {
@@ -544,7 +597,9 @@ function VpsVideoProcessDialogBody({
     onOpenChange(false);
   };
 
-  const hasAssSub = subtitles.some((s) => s.subtitle.format === 'ass');
+  const hasAssSub = subtitles.some(
+    (s) => s.subtitle.format === 'ass' || s.subtitle.format === 'ssa'
+  );
 
   return (
     <>
@@ -563,8 +618,9 @@ function VpsVideoProcessDialogBody({
             </Badge>
           </div>
           <DialogDescription className="mt-1 text-xs">
-            Target: {targetLabel} — Optimisasi streaming browser + audio AAC atau gabung softsub
-            tanpa burn/re-encode video dari VPS, Google Drive, S3 Bucket, atau URL manual.
+            Target: {targetLabel} — Optimisasi streaming, audio AAC 2ch, auto-crop black bar, serta
+            softsub atau burn subtitle (.srt/.ass/.ssa). Tugas berjalan berurutan (antrian otomatis)
+            agar CPU VPS tetap stabil.
           </DialogDescription>
         </DialogHeader>
 
@@ -581,16 +637,24 @@ function VpsVideoProcessDialogBody({
             <div className="space-y-2 rounded-xl border border-indigo-400/35 bg-indigo-500/10 p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-indigo-100">
-                  <Loader2 className="size-3.5 shrink-0 animate-spin text-indigo-300" />
+                  {runningBackgroundProcessJob.status === 'queued' ? (
+                    <Clock className="size-3.5 shrink-0 text-amber-300" />
+                  ) : (
+                    <Loader2 className="size-3.5 shrink-0 animate-spin text-indigo-300" />
+                  )}
                   <span className="truncate">
-                    Sedang berjalan di background:{' '}
+                    {runningBackgroundProcessJob.status === 'queued'
+                      ? 'Dalam antrian:'
+                      : 'Sedang berjalan:'}{' '}
                     <strong className="text-white">
                       {runningBackgroundProcessJob.title || runningBackgroundProcessJob.stage}
                     </strong>
                   </span>
                 </div>
                 <span className="shrink-0 font-mono text-xs text-white">
-                  {runningBackgroundProcessJob.progress}%
+                  {runningBackgroundProcessJob.status === 'queued'
+                    ? `Antri #${runningBackgroundProcessJob.queuePosition ?? 1}`
+                    : `${runningBackgroundProcessJob.progress}%`}
                 </span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/45">
@@ -599,8 +663,11 @@ function VpsVideoProcessDialogBody({
                   style={{ width: `${Math.max(4, runningBackgroundProcessJob.progress)}%` }}
                 />
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="truncate text-[11px] text-zinc-300">
+                  {runningBackgroundProcessJob.etaSeconds
+                    ? `ETA ${formatEtaShort(runningBackgroundProcessJob.etaSeconds)} • `
+                    : ''}
                   {runningBackgroundProcessJob.stage}
                 </span>
                 <Button
@@ -613,6 +680,11 @@ function VpsVideoProcessDialogBody({
                   Pantau &amp; Ambil Hasil
                 </Button>
               </div>
+              <p className="text-[10px] text-indigo-200/80">
+                Antrian otomatis aktif
+                {queuedBackgroundCount > 0 ? ` (${queuedBackgroundCount} tugas menunggu)` : ''}:
+                Anda tetap dapat mengirim tugas baru — akan diproses setelah tugas ini selesai.
+              </p>
             </div>
           ) : null}
 
@@ -625,14 +697,25 @@ function VpsVideoProcessDialogBody({
                     <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
                   ) : activeJob.status === 'failed' || activeJob.status === 'cancelled' ? (
                     <AlertTriangle className="size-4 shrink-0 text-rose-400" />
+                  ) : activeJob.status === 'queued' ? (
+                    <Clock className="size-4 shrink-0 text-amber-300" />
                   ) : (
                     <Loader2 className="size-4 shrink-0 animate-spin text-indigo-300" />
                   )}
                   <span className="truncate">{activeJob.stage}</span>
                 </div>
-                <span className="shrink-0 font-mono text-xs text-zinc-200">
-                  {activeJob.progress}%
-                </span>
+                <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs text-zinc-200">
+                  {activeJob.status === 'running' && activeJob.etaSeconds ? (
+                    <span className="text-[11px] text-emerald-300">
+                      ETA {formatEtaShort(activeJob.etaSeconds)}
+                    </span>
+                  ) : null}
+                  <span>
+                    {activeJob.status === 'queued'
+                      ? `Antri #${activeJob.queuePosition ?? 1}`
+                      : `${activeJob.progress}%`}
+                  </span>
+                </div>
               </div>
 
               <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
@@ -669,7 +752,12 @@ function VpsVideoProcessDialogBody({
                         : ''}
                     </p>
                   </div>
-                  <Button type="button" size="sm" onClick={handleApplyResult} className="h-8 text-xs">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleApplyResult}
+                    className="h-8 text-xs"
+                  >
                     Pakai URL Hasil di Form
                   </Button>
                 </div>
@@ -859,10 +947,10 @@ function VpsVideoProcessDialogBody({
                 <SlidersHorizontal className="size-3.5 text-indigo-400" />
                 <div>
                   <p className="text-xs font-semibold text-white">
-                    Optimisasi Streaming Browser &amp; Audio AAC
+                    Optimisasi Streaming Browser &amp; Audio AAC 2ch
                   </p>
                   <p className="text-[11px] text-zinc-400">
-                    Faststart MP4 + konversi audio ke AAC agar lancar di semua browser.
+                    Faststart MP4, audio AAC 2-channel stereo, dan opsi auto-crop black bar.
                   </p>
                 </div>
               </div>
@@ -887,73 +975,115 @@ function VpsVideoProcessDialogBody({
             </div>
 
             {optimizeStream ? (
-              <div className="grid grid-cols-1 gap-2.5 border-t border-line pt-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-zinc-400">
-                    Mode Video
-                  </label>
-                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-card p-0.5">
-                    <button
-                      type="button"
-                      disabled={isJobActive}
-                      onClick={() => setReencodeVideoMode('smart')}
-                      className={cn(
-                        'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
-                        reencodeVideoMode === 'smart'
-                          ? 'bg-primary-strong text-white'
-                          : 'text-zinc-400 hover:text-white'
-                      )}
-                    >
-                      Smart Copy
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isJobActive}
-                      onClick={() => setReencodeVideoMode('force')}
-                      className={cn(
-                        'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
-                        reencodeVideoMode === 'force'
-                          ? 'bg-primary-strong text-white'
-                          : 'text-zinc-400 hover:text-white'
-                      )}
-                    >
-                      Re-encode H.264
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 flex items-center justify-between text-[11px] font-medium text-zinc-400">
-                    <span>Audio AAC</span>
-                    <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-zinc-300">
-                      <input
-                        type="checkbox"
-                        checked={convertAudioAac}
-                        disabled={isJobActive}
-                        onChange={(e) => setConvertAudioAac(e.target.checked)}
-                        className="accent-primary"
-                      />
-                      Konversi AAC
+              <div className="space-y-3 border-t border-line pt-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                      Mode Video
                     </label>
-                  </label>
-                  <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-card p-0.5">
-                    {(['128k', '192k', '256k'] as const).map((br) => (
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-card p-0.5">
                       <button
-                        key={br}
                         type="button"
-                        disabled={isJobActive || !convertAudioAac}
-                        onClick={() => setAudioBitrate(br)}
+                        disabled={isJobActive}
+                        onClick={() => setReencodeVideoMode('smart')}
                         className={cn(
-                          'cursor-pointer rounded-md py-1 font-mono text-[11px] font-medium transition-colors disabled:opacity-40',
-                          audioBitrate === br && convertAudioAac
+                          'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
+                          reencodeVideoMode === 'smart'
                             ? 'bg-primary-strong text-white'
                             : 'text-zinc-400 hover:text-white'
                         )}
                       >
-                        {br}
+                        Smart Copy
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        disabled={isJobActive}
+                        onClick={() => setReencodeVideoMode('force')}
+                        className={cn(
+                          'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
+                          reencodeVideoMode === 'force'
+                            ? 'bg-primary-strong text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        )}
+                      >
+                        Re-encode H.264
+                      </button>
+                    </div>
                   </div>
+
+                  <div>
+                    <label className="mb-1 flex items-center justify-between text-[11px] font-medium text-zinc-400">
+                      <span>Audio AAC 2ch (Stereo)</span>
+                      <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={convertAudioAac}
+                          disabled={isJobActive}
+                          onChange={(e) => setConvertAudioAac(e.target.checked)}
+                          className="accent-primary"
+                        />
+                        AAC 2ch
+                      </label>
+                    </label>
+                    <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-card p-0.5">
+                      {(['128k', '192k', '256k'] as const).map((br) => (
+                        <button
+                          key={br}
+                          type="button"
+                          disabled={isJobActive || !convertAudioAac}
+                          onClick={() => setAudioBitrate(br)}
+                          className={cn(
+                            'cursor-pointer rounded-md py-1 font-mono text-[11px] font-medium transition-colors disabled:opacity-40',
+                            audioBitrate === br && convertAudioAac
+                              ? 'bg-primary-strong text-white'
+                              : 'text-zinc-400 hover:text-white'
+                          )}
+                        >
+                          {br}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Auto-Crop Black Bars (FFmpeg cropdetect) */}
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-card/75 px-3 py-2.5">
+                  <div className="flex min-w-0 items-start gap-2">
+                    <Crop className="mt-0.5 size-3.5 shrink-0 text-sky-400" />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-xs font-semibold text-white">
+                          Potong Black Bar Otomatis
+                        </p>
+                        <Badge variant="sky" className="px-1.5 py-0 text-[9px]">
+                          cropdetect
+                        </Badge>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-zinc-400">
+                        Deteksi &amp; potong garis hitam letterbox/pillarbox otomatis tanpa mengubah
+                        resolusi atau kualitas video asli.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={cropBlackBars}
+                    aria-label="Potong Black Bar Otomatis"
+                    disabled={isJobActive}
+                    onClick={() => setCropBlackBars((prev) => !prev)}
+                    className={cn(
+                      'flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors',
+                      cropBlackBars ? 'bg-sky-500' : 'bg-zinc-700'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'size-4 rounded-full bg-white transition-transform',
+                        cropBlackBars ? 'translate-x-4' : 'translate-x-0'
+                      )}
+                    />
+                  </button>
                 </div>
               </div>
             ) : null}
@@ -1116,7 +1246,9 @@ function VpsVideoProcessDialogBody({
                     <p className="truncate text-[10px] text-zinc-400">
                       {!s3Configured
                         ? 'Belum diatur'
-                        : s3TargetBucket || s3DefaultBucket || (s3Reachable ? 'Siap unggah' : 'Cek S3')}
+                        : s3TargetBucket ||
+                          s3DefaultBucket ||
+                          (s3Reachable ? 'Siap unggah' : 'Cek S3')}
                     </p>
                   </div>
                 </button>
@@ -1197,7 +1329,7 @@ function VpsVideoProcessDialogBody({
             </div>
           </div>
 
-          {/* 3. Add Subtitle Softsub (No Burn / No Video Re-encode) */}
+          {/* 3. Add Subtitle (Softsub or Burn Hardsub) */}
           <div className="space-y-3 rounded-xl border border-line bg-elevated/35 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1205,13 +1337,16 @@ function VpsVideoProcessDialogBody({
                 <div>
                   <div className="flex items-center gap-1.5">
                     <p className="text-xs font-semibold text-white">
-                      Tambah Subtitle (Softsub — Tanpa Burn / Re-encode)
+                      {effectiveBurnSubtitle
+                        ? 'Subtitle (Burn Hardsub ke Video)'
+                        : 'Tambah Subtitle (Softsub / Burn Hardsub)'}
                     </p>
                   </div>
                   <p className="text-[11px] text-zinc-400">
                     Mendukung <code className="text-zinc-200">.srt</code>,{' '}
                     <code className="text-zinc-200">.vtt</code>,{' '}
-                    <code className="text-zinc-200">.ass</code> (maks. 5 MB, validasi aman).
+                    <code className="text-zinc-200">.ass</code>,{' '}
+                    <code className="text-zinc-200">.ssa</code> (maks. 5 MB, validasi aman).
                   </p>
                 </div>
               </div>
@@ -1220,7 +1355,7 @@ function VpsVideoProcessDialogBody({
                 <input
                   ref={subInputRef}
                   type="file"
-                  accept=".srt,.vtt,.ass"
+                  accept=".srt,.vtt,.ass,.ssa"
                   onChange={(e) => void handleSubtitleFileChange(e)}
                   className="hidden"
                 />
@@ -1288,11 +1423,71 @@ function VpsVideoProcessDialogBody({
               )
             ) : null}
 
-            {hasAssSub && outputContainer === 'mp4' ? (
+            {/* Burn Subtitle (Hardsub) Toggle */}
+            <div
+              className={cn(
+                'flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors',
+                effectiveBurnSubtitle
+                  ? 'border-amber-400/40 bg-amber-500/10'
+                  : 'border-line bg-card/75'
+              )}
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <Flame
+                  className={cn(
+                    'mt-0.5 size-3.5 shrink-0',
+                    effectiveBurnSubtitle ? 'text-amber-300' : 'text-zinc-400'
+                  )}
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-xs font-semibold text-white">
+                      Burn Subtitle saat Re-encode (Hardsub)
+                    </p>
+                    <Badge variant="amber" className="px-1.5 py-0 text-[9px]">
+                      SRT • ASS • SSA
+                    </Badge>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    {!optimizeStream
+                      ? 'Aktifkan "Optimisasi Streaming & Audio AAC 2ch" di atas untuk membakar subtitle ke video.'
+                      : subtitles.length === 0
+                        ? 'Tambahkan subtitle (.srt, .ass, atau .ssa) dari SubSource atau upload file untuk mengaktifkan hardsub.'
+                        : !burnTargetTrack
+                          ? 'Hanya subtitle .srt, .ass, dan .ssa yang dapat di-burn ke video (format .vtt hanya untuk softsub).'
+                          : effectiveBurnSubtitle
+                            ? `Track "${burnTargetTrack.subtitle.fileName}" akan ditanam permanen ke frame video saat re-encode.`
+                            : 'Opsional — tanam subtitle secara permanen ke frame video saat re-encode (menjaga gaya .ass/.ssa).'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={effectiveBurnSubtitle}
+                aria-label="Burn Subtitle saat Re-encode"
+                disabled={isJobActive || !optimizeStream || !burnTargetTrack}
+                onClick={() => setBurnSubtitle((prev) => !prev)}
+                className={cn(
+                  'flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                  effectiveBurnSubtitle ? 'bg-amber-500' : 'bg-zinc-700'
+                )}
+              >
+                <span
+                  className={cn(
+                    'size-4 rounded-full bg-white transition-transform',
+                    effectiveBurnSubtitle ? 'translate-x-4' : 'translate-x-0'
+                  )}
+                />
+              </button>
+            </div>
+
+            {hasAssSub && outputContainer === 'mp4' && !effectiveBurnSubtitle ? (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
                 <span>
-                  File <strong>.ass</strong> terdeteksi. Format <strong>MKV (mkvmerge)</strong>{' '}
-                  disarankan agar gaya &amp; posisi subtitle ASS tetap utuh.
+                  File <strong>.ass/.ssa</strong> terdeteksi. Format <strong>MKV (mkvmerge)</strong>{' '}
+                  atau aktifkan <strong>Burn Subtitle</strong> disarankan agar gaya subtitle tetap
+                  utuh.
                 </span>
                 <button
                   type="button"
@@ -1314,6 +1509,13 @@ function VpsVideoProcessDialogBody({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <Badge variant="emerald">{track.subtitle.format.toUpperCase()}</Badge>
+                        {effectiveBurnSubtitle &&
+                        burnTargetTrack?.subtitle.id === track.subtitle.id ? (
+                          <Badge variant="amber" className="px-1.5 py-0 text-[9px]">
+                            <Flame className="size-2.5" />
+                            Burn
+                          </Badge>
+                        ) : null}
                         <span className="truncate text-xs font-medium text-white">
                           {track.subtitle.fileName}
                         </span>
@@ -1405,10 +1607,10 @@ function VpsVideoProcessDialogBody({
         </div>
 
         {/* Sticky Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-card/95 px-5 py-3.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-card/95 px-5 py-3.5">
           <span className="font-mono text-[10px] text-zinc-400">
             {optimizeStream
-              ? `${outputContainer.toUpperCase()} • ${reencodeVideoMode === 'smart' ? 'Smart Copy' : 'H.264'}${convertAudioAac ? ` + AAC ${audioBitrate}` : ''} → ${outputDestination === 'gdrive' ? 'Drive' : outputDestination === 's3' ? 'S3' : 'VPS'}`
+              ? `${outputContainer.toUpperCase()} • ${effectiveBurnSubtitle || effectiveCropBlackBars || reencodeVideoMode === 'force' ? 'H.264' : 'Smart Copy'}${effectiveCropBlackBars ? ' + Crop' : ''}${effectiveBurnSubtitle ? ' + Burn Sub' : ''}${convertAudioAac ? ` + AAC 2ch ${audioBitrate}` : ''} → ${outputDestination === 'gdrive' ? 'Drive' : outputDestination === 's3' ? 'S3' : 'VPS'}`
               : `Softsub ${outputContainer.toUpperCase()} (No Re-encode) → ${outputDestination === 'gdrive' ? 'Drive' : outputDestination === 's3' ? 'S3' : 'VPS'}`}
           </span>
           <div className="flex items-center gap-2">
@@ -1426,7 +1628,11 @@ function VpsVideoProcessDialogBody({
               ) : (
                 <Wand2 className="size-3.5" />
               )}
-              {isJobActive ? 'Memproses...' : 'Mulai Proses di VPS'}
+              {isJobActive
+                ? 'Memproses...'
+                : activeBackgroundJobs.length > 0
+                  ? 'Tambah ke Antrian VPS'
+                  : 'Mulai Proses di VPS'}
             </Button>
           </div>
         </div>

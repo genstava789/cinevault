@@ -8,7 +8,7 @@ import re
 import secrets
 import shutil
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -44,6 +44,7 @@ from .subsource import (
     extract_subtitle_from_subsource_payload,
 )
 from .validators import (
+    BURNABLE_SUBTITLE_EXTENSIONS,
     MAX_SUBTITLE_BYTES,
     PROTECTED_MEDIA_ROOT_DIRS,
     delete_safe_media_entry,
@@ -60,7 +61,9 @@ from .validators import (
 MEDIA_DIR = Path(os.getenv("MEDIA_DIR", str(Path.cwd() / "media"))).resolve()
 PUBLIC_BASE_URL = (os.getenv("PUBLIC_BASE_URL") or "").strip().rstrip("/")
 VPS_API_KEY = (os.getenv("VPS_API_KEY") or "").strip()
-MAX_CONCURRENT_JOBS = max(1, int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
+# Execute 1 media job at a time sequentially so VPS CPU stays responsive
+MAX_CONCURRENT_JOBS = 1
+MAX_QUEUED_JOBS = max(1, int(os.getenv("MAX_QUEUED_JOBS", "20")))
 
 LIBRARY_DIR = MEDIA_DIR / "library"
 DOWNLOADS_DIR = MEDIA_DIR / "downloads"
@@ -82,10 +85,20 @@ class SubtitleEntry:
     created_at_ts: float
 
 
+@dataclass
+class _QueuedTask:
+    job: TrackedJob
+    runner: Callable[[], Awaitable[None]]
+    on_skip_cleanup: Callable[[], None] | None = None
+
+
 job_store = JobStore(JOBS_STATE_FILE, max_jobs=80)
 subtitle_registry: dict[str, SubtitleEntry] = {}
 cached_tools: dict[str, dict[str, Any]] | None = None
-background_tasks: set[asyncio.Task[Any]] = set()
+task_queue: asyncio.Queue[_QueuedTask] = asyncio.Queue()
+queued_job_ids: list[str] = []
+active_queue_job_id: str | None = None
+queue_worker_task: asyncio.Task[Any] | None = None
 
 
 def _ensure_dirs() -> None:
@@ -120,17 +133,25 @@ def _create_job(
     stage: str,
     *,
     title: str = "Tugas VPS",
+    status: str = "running",
     subtitle_count: int = 0,
     optimize_stream: bool = False,
+    crop_black_bars: bool = False,
+    burn_subtitle: bool = False,
     output_destination: str = "vps",
+    queue_position: int | None = None,
 ) -> TrackedJob:
     return job_store.create(
         kind,
         stage,
         title=title,
+        status=status,
         subtitle_count=subtitle_count,
         optimize_stream=optimize_stream,
+        crop_black_bars=crop_black_bars,
+        burn_subtitle=burn_subtitle,
         output_destination=output_destination,
+        queue_position=queue_position,
     )
 
 
@@ -143,6 +164,9 @@ def _update_job(
     error: str | None = None,
     result: dict[str, Any] | None = None,
     completed_at: str | None = None,
+    queue_position: int | None = ...,  # type: ignore[assignment]
+    eta_seconds: int | None = ...,  # type: ignore[assignment]
+    encode_speed: float | None = ...,  # type: ignore[assignment]
 ) -> None:
     job_store.update(
         job,
@@ -152,11 +176,139 @@ def _update_job(
         error=error,
         result=result,
         completed_at=completed_at,
+        queue_position=queue_position,
+        eta_seconds=eta_seconds,
+        encode_speed=encode_speed,
     )
+
+
+def _refresh_queue_positions() -> None:
+    alive_ids: list[str] = []
+    for jid in queued_job_ids:
+        queued_job = job_store.get(jid)
+        if queued_job and queued_job.status == "queued" and not queued_job.cancel_event.is_set():
+            alive_ids.append(jid)
+    queued_job_ids[:] = alive_ids
+    for idx, jid in enumerate(queued_job_ids, start=1):
+        queued_job = job_store.get(jid)
+        if queued_job and queued_job.status == "queued":
+            expected_stage = f"Dalam antrian (#{idx}) — menunggu tugas sebelumnya selesai..."
+            if queued_job.queue_position != idx or queued_job.stage != expected_stage:
+                _update_job(
+                    queued_job,
+                    queue_position=idx,
+                    stage=expected_stage,
+                    eta_seconds=None,
+                    encode_speed=None,
+                )
+
+
+def _enqueue_job(
+    job: TrackedJob,
+    runner: Callable[[], Awaitable[None]],
+    *,
+    on_skip_cleanup: Callable[[], None] | None = None,
+) -> None:
+    global active_queue_job_id
+    if active_queue_job_id is not None or len(queued_job_ids) > 0:
+        queued_job_ids.append(job.id)
+        pos = len(queued_job_ids)
+        _update_job(
+            job,
+            status="queued",
+            queue_position=pos,
+            progress=0,
+            stage=f"Dalam antrian (#{pos}) — menunggu tugas sebelumnya selesai...",
+            eta_seconds=None,
+            encode_speed=None,
+        )
+    else:
+        active_queue_job_id = job.id
+        _update_job(job, status="running", queue_position=None)
+
+    task_queue.put_nowait(_QueuedTask(job=job, runner=runner, on_skip_cleanup=on_skip_cleanup))
+
+
+async def _queue_worker_loop() -> None:
+    global active_queue_job_id
+    while True:
+        item = await task_queue.get()
+        job = item.job
+        try:
+            if job.id in queued_job_ids:
+                queued_job_ids.remove(job.id)
+
+            if job.cancel_event.is_set() or job.status == "cancelled":
+                if item.on_skip_cleanup:
+                    try:
+                        item.on_skip_cleanup()
+                    except Exception:
+                        pass
+                if active_queue_job_id == job.id:
+                    active_queue_job_id = None
+                _refresh_queue_positions()
+                continue
+
+            active_queue_job_id = job.id
+            if job.status != "running":
+                _update_job(
+                    job,
+                    status="running",
+                    queue_position=None,
+                    stage="Memulai proses dari antrian...",
+                    eta_seconds=None,
+                    encode_speed=None,
+                )
+            _refresh_queue_positions()
+            await item.runner()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if job.status in {"queued", "running"}:
+                _update_job(
+                    job,
+                    status="cancelled" if job.cancel_event.is_set() else "failed",
+                    stage="Dibatalkan" if job.cancel_event.is_set() else "Tugas gagal dijalankan",
+                    completed_at=datetime.now(UTC).isoformat(),
+                    error=str(exc) or "Terjadi kesalahan saat memproses tugas.",
+                )
+        finally:
+            if active_queue_job_id == job.id:
+                active_queue_job_id = None
+            _refresh_queue_positions()
+            task_queue.task_done()
+
+
+def _make_phase_progress_updater(
+    job: TrackedJob,
+    map_progress: Callable[[int], int],
+) -> Callable[[str | None, int | None], None]:
+    phase_start = time.monotonic()
+
+    def _cb(stage: str | None, pct: int | None) -> None:
+        mapped_pct = map_progress(pct) if pct is not None else None
+        if pct is not None and 3 <= pct < 100:
+            elapsed = time.monotonic() - phase_start
+            if elapsed >= 2.0:
+                eta_sec = max(1, int(round(elapsed * (100 - pct) / pct)))
+                _update_job(
+                    job,
+                    stage=stage,
+                    progress=mapped_pct,
+                    eta_seconds=eta_sec,
+                    encode_speed=None,
+                )
+                return
+        _update_job(job, stage=stage, progress=mapped_pct)
+
+    return _cb
 
 
 def _cleanup_old_temp_files() -> None:
     cutoff = time.time() - 2 * 60 * 60
+    active_job_ids = {
+        j.id for j in job_store.jobs.values() if j.status in {"queued", "running"}
+    }
     for sub_id in list(subtitle_registry.keys()):
         entry = subtitle_registry[sub_id]
         if entry.created_at_ts < cutoff:
@@ -166,6 +318,8 @@ def _cleanup_old_temp_files() -> None:
         if not folder.exists():
             continue
         for item in folder.iterdir():
+            if folder == WORK_DIR and any(item.name.startswith(jid) for jid in active_job_ids):
+                continue
             try:
                 if item.stat().st_mtime < cutoff:
                     if item.is_dir():
@@ -184,17 +338,23 @@ async def _periodic_cleanup() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    global cached_tools
+    global cached_tools, queue_worker_task
     _ensure_dirs()
     job_store.load()
     cached_tools = await detect_tools()
     cleanup_task = asyncio.create_task(_periodic_cleanup())
+    queue_worker_task = asyncio.create_task(_queue_worker_loop())
     try:
         yield
     finally:
         cleanup_task.cancel()
-        for t in list(background_tasks):
-            t.cancel()
+        if queue_worker_task:
+            queue_worker_task.cancel()
+            try:
+                await queue_worker_task
+            except asyncio.CancelledError:
+                pass
+            queue_worker_task = None
 
 
 app = FastAPI(
@@ -304,6 +464,8 @@ class ProcessEncodeRequest(BaseModel):
     convertAudioAac: bool = True
     reencodeVideoMode: Literal["smart", "force"] = "smart"
     audioBitrate: Literal["128k", "192k", "256k"] = "192k"
+    cropBlackBars: bool = False
+    burnSubtitle: bool = False
     outputContainer: Literal["mp4", "mkv"] | None = None
     outputName: str | None = None
     subtitles: list[SubtitleTrackInput] = Field(default_factory=list, max_length=6)
@@ -450,8 +612,11 @@ async def vps_health(request: Request) -> dict[str, Any]:
         "service": "cinevault-vps-media-fastapi",
         "uptimeSeconds": int(time.time() - STARTED_AT),
         "publicBaseUrl": _get_public_base(request),
-        "activeJobs": _count_running_jobs(),
+        "activeJobs": job_store.count_active(),
+        "runningJobs": job_store.count_running(),
+        "queuedJobs": job_store.count_queued(),
         "maxConcurrentJobs": MAX_CONCURRENT_JOBS,
+        "maxQueuedJobs": MAX_QUEUED_JOBS,
         "disk": get_disk_stats(MEDIA_DIR),
         "tools": cached_tools,
     }
@@ -791,18 +956,12 @@ async def vps_import_subsource_subtitle(
     )
 
 
-def _spawn_background(coro: Any) -> None:
-    task = asyncio.create_task(coro)
-    background_tasks.add(task)
-    task.add_done_callback(background_tasks.discard)
-
-
 @app.post("/api/vps/import/url", status_code=202, dependencies=[Depends(require_vps_auth)])
 async def vps_import_url(payload: ImportUrlRequest, request: Request) -> dict[str, Any]:
-    if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
+    if job_store.count_queued() >= MAX_QUEUED_JOBS:
         raise HTTPException(
             status_code=429,
-            detail=f"Server sedang sibuk memproses {MAX_CONCURRENT_JOBS} job aktif. Tunggu salah satu selesai.",
+            detail=f"Antrian tugas VPS penuh (maksimal {MAX_QUEUED_JOBS} tugas menunggu). Tunggu beberapa tugas selesai.",
         )
 
     public_base = _get_public_base(request)
@@ -816,12 +975,13 @@ async def vps_import_url(payload: ImportUrlRequest, request: Request) -> dict[st
 
     async def _run() -> None:
         try:
+            dl_cb = _make_phase_progress_updater(job, lambda pct: pct)
             downloaded = await download_url_with_aria2c(
                 url=payload.url.strip(),
                 target_dir=target_dir,
                 preferred_name=(payload.fileName or "").strip() or None,
                 cancel_event=job.cancel_event,
-                on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+                on_progress=dl_cb,
             )
             rel_path = downloaded["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
             _update_job(
@@ -848,16 +1008,16 @@ async def vps_import_url(payload: ImportUrlRequest, request: Request) -> dict[st
                 error=str(exc) or "Gagal mengunduh video dari URL.",
             )
 
-    _spawn_background(_run())
+    _enqueue_job(job, _run)
     return {"ok": True, "jobId": job.id, "job": job.to_dict()}
 
 
 @app.post("/api/vps/import/gdrive", status_code=202, dependencies=[Depends(require_vps_auth)])
 async def vps_import_gdrive(payload: ImportGdriveRequest, request: Request) -> dict[str, Any]:
-    if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
+    if job_store.count_queued() >= MAX_QUEUED_JOBS:
         raise HTTPException(
             status_code=429,
-            detail=f"Server sedang sibuk memproses {MAX_CONCURRENT_JOBS} job aktif. Tunggu salah satu selesai.",
+            detail=f"Antrian tugas VPS penuh (maksimal {MAX_QUEUED_JOBS} tugas menunggu). Tunggu beberapa tugas selesai.",
         )
 
     public_base = _get_public_base(request)
@@ -869,6 +1029,7 @@ async def vps_import_gdrive(payload: ImportGdriveRequest, request: Request) -> d
 
     async def _run() -> None:
         try:
+            dl_cb = _make_phase_progress_updater(job, lambda pct: pct)
             copied = await download_from_google_drive(
                 file_id=payload.fileId.strip(),
                 file_name=payload.fileName.strip(),
@@ -876,7 +1037,7 @@ async def vps_import_gdrive(payload: ImportGdriveRequest, request: Request) -> d
                 access_token=payload.accessToken.strip(),
                 target_dir=DOWNLOADS_DIR,
                 cancel_event=job.cancel_event,
-                on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+                on_progress=dl_cb,
             )
             rel_path = copied["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
             _update_job(
@@ -903,16 +1064,16 @@ async def vps_import_gdrive(payload: ImportGdriveRequest, request: Request) -> d
                 error=str(exc) or "Gagal menyalin file dari Google Drive.",
             )
 
-    _spawn_background(_run())
+    _enqueue_job(job, _run)
     return {"ok": True, "jobId": job.id, "job": job.to_dict()}
 
 
 @app.post("/api/vps/import/s3", status_code=202, dependencies=[Depends(require_vps_auth)])
 async def vps_import_s3(payload: ImportS3Request, request: Request) -> dict[str, Any]:
-    if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
+    if job_store.count_queued() >= MAX_QUEUED_JOBS:
         raise HTTPException(
             status_code=429,
-            detail=f"Server sedang sibuk memproses {MAX_CONCURRENT_JOBS} job aktif. Tunggu salah satu selesai.",
+            detail=f"Antrian tugas VPS penuh (maksimal {MAX_QUEUED_JOBS} tugas menunggu). Tunggu beberapa tugas selesai.",
         )
 
     if not is_valid_s3_bucket_name(payload.bucket):
@@ -931,6 +1092,7 @@ async def vps_import_s3(payload: ImportS3Request, request: Request) -> dict[str,
 
     async def _run() -> None:
         try:
+            dl_cb = _make_phase_progress_updater(job, lambda pct: pct)
             copied = await download_from_s3(
                 endpoint=payload.s3Config.endpoint,
                 region=payload.s3Config.region,
@@ -943,7 +1105,7 @@ async def vps_import_s3(payload: ImportS3Request, request: Request) -> dict[str,
                 force_path_style=payload.s3Config.forcePathStyle,
                 target_dir=DOWNLOADS_DIR,
                 cancel_event=job.cancel_event,
-                on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+                on_progress=dl_cb,
             )
             rel_path = copied["absPath"].resolve().relative_to(MEDIA_DIR).as_posix()
             _update_job(
@@ -970,16 +1132,16 @@ async def vps_import_s3(payload: ImportS3Request, request: Request) -> dict[str,
                 error=str(exc) or "Gagal menyalin file dari S3 Bucket.",
             )
 
-    _spawn_background(_run())
+    _enqueue_job(job, _run)
     return {"ok": True, "jobId": job.id, "job": job.to_dict()}
 
 
 @app.post("/api/vps/process/encode", status_code=202, dependencies=[Depends(require_vps_auth)])
 async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) -> dict[str, Any]:
-    if _count_running_jobs() >= MAX_CONCURRENT_JOBS:
+    if job_store.count_queued() >= MAX_QUEUED_JOBS:
         raise HTTPException(
             status_code=429,
-            detail=f"Server sedang memproses {MAX_CONCURRENT_JOBS} job aktif. Mohon tunggu hingga selesai.",
+            detail=f"Antrian tugas VPS penuh (maksimal {MAX_QUEUED_JOBS} tugas menunggu). Mohon tunggu beberapa tugas selesai.",
         )
 
     resolved_subs: list[dict[str, Any]] = []
@@ -1005,6 +1167,20 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
             status_code=400,
             detail="Pilih minimal satu aksi: aktifkan Optimisasi Streaming / AAC atau tambahkan file Subtitle.",
         )
+
+    crop_black_bars = bool(payload.cropBlackBars and payload.optimizeStream)
+    burn_subtitle = bool(payload.burnSubtitle)
+    if burn_subtitle:
+        if not payload.optimizeStream:
+            raise HTTPException(
+                status_code=400,
+                detail="Burn subtitle (hardsub) memerlukan mode Optimisasi / Re-encode Video aktif.",
+            )
+        if not any(s["format"] in BURNABLE_SUBTITLE_EXTENSIONS for s in resolved_subs):
+            raise HTTPException(
+                status_code=400,
+                detail="Burn subtitle memerlukan minimal 1 subtitle berformat .srt, .ass, atau .ssa.",
+            )
 
     public_base = _get_public_base(request)
     src = payload.source
@@ -1044,20 +1220,31 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
         if not src_url:
             raise HTTPException(status_code=400, detail="URL sumber video wajib diisi.")
 
-    has_ass = any(s["format"] == "ass" for s in resolved_subs)
+    has_ass_softsub = (not burn_subtitle) and any(
+        s["format"] in {"ass", "ssa"} for s in resolved_subs
+    )
     container = (
         payload.outputContainer
         if payload.outputContainer in {"mp4", "mkv"}
-        else ("mkv" if (has_ass and not payload.optimizeStream) else ("mp4" if payload.optimizeStream else "mkv"))
+        else (
+            "mkv"
+            if (has_ass_softsub and not payload.optimizeStream)
+            else ("mp4" if payload.optimizeStream else "mkv")
+        )
     )
     convert_aac = bool(payload.convertAudioAac and payload.optimizeStream)
 
-    if payload.optimizeStream and resolved_subs:
-        action_prefix = "Encode & Softsub"
-    elif resolved_subs:
-        action_prefix = "Gabung Subtitle"
+    if payload.optimizeStream:
+        tags: list[str] = []
+        if crop_black_bars:
+            tags.append("Crop")
+        if burn_subtitle:
+            tags.append("Burn Sub")
+        elif resolved_subs:
+            tags.append("Softsub")
+        action_prefix = f"Encode ({' + '.join(tags)})" if tags else "Encode Video"
     else:
-        action_prefix = "Encode Video"
+        action_prefix = "Gabung Subtitle"
 
     raw_target_name = (
         (payload.outputName or "").strip()
@@ -1093,11 +1280,23 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
         title=job_title,
         subtitle_count=len(resolved_subs),
         optimize_stream=bool(payload.optimizeStream),
+        crop_black_bars=crop_black_bars,
+        burn_subtitle=burn_subtitle,
         output_destination=output_dest,
     )
 
-    async def _fetch_fresh_gdrive_token() -> str:
-        fallback = (payload.gdriveUploadAccessToken or "").strip()
+    # Snapshot staged subtitles into a per-job directory so long queue waits never lose them
+    staged_subs_dir: Path | None = None
+    if resolved_subs:
+        staged_subs_dir = WORK_DIR / f"{job.id}-subs"
+        staged_subs_dir.mkdir(parents=True, exist_ok=True)
+        for idx, sub in enumerate(resolved_subs):
+            dst = staged_subs_dir / f"sub-{idx}.{sub['format']}"
+            shutil.copy2(sub["absPath"], dst)
+            sub["absPath"] = dst
+
+    async def _fetch_fresh_gdrive_token(fallback_token: str | None = None) -> str:
+        fallback = (fallback_token or payload.gdriveUploadAccessToken or "").strip()
         if payload.gdriveRefreshUrl and payload.callbackToken:
             try:
                 import httpx
@@ -1155,18 +1354,16 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                 derived_base = derived_base or input_abs.name
             elif src_type == "gdrive":
                 temp_work_dir = WORK_DIR / job.id
+                dl_cb = _make_phase_progress_updater(job, lambda pct: int(pct * (dl_span / 100.0)))
+                gdrive_src_token = await _fetch_fresh_gdrive_token(src.accessToken)
                 copied = await download_from_google_drive(
                     file_id=(src.fileId or "").strip(),
                     file_name=(src.fileName or "gdrive-video").strip(),
                     extension=src.extension or "mp4",
-                    access_token=(src.accessToken or "").strip(),
+                    access_token=gdrive_src_token,
                     target_dir=temp_work_dir,
                     cancel_event=job.cancel_event,
-                    on_progress=lambda st, pct: _update_job(
-                        job,
-                        stage=st,
-                        progress=int(pct * (dl_span / 100.0)) if pct is not None else None,
-                    ),
+                    on_progress=dl_cb,
                 )
                 input_abs = copied["absPath"]
                 derived_base = derived_base or (src.fileName or copied["fileName"])
@@ -1175,6 +1372,7 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                 temp_work_dir = WORK_DIR / job.id
                 clean_s3_key = sanitize_s3_key(src.key or "")
                 assert clean_s3_key is not None
+                dl_cb = _make_phase_progress_updater(job, lambda pct: int(pct * (dl_span / 100.0)))
                 copied = await download_from_s3(
                     endpoint=src.s3Config.endpoint,
                     region=src.s3Config.region,
@@ -1187,29 +1385,25 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                     force_path_style=src.s3Config.forcePathStyle,
                     target_dir=temp_work_dir,
                     cancel_event=job.cancel_event,
-                    on_progress=lambda st, pct: _update_job(
-                        job,
-                        stage=st,
-                        progress=int(pct * (dl_span / 100.0)) if pct is not None else None,
-                    ),
+                    on_progress=dl_cb,
                 )
                 input_abs = copied["absPath"]
                 derived_base = derived_base or (src.fileName or Path(clean_s3_key).name)
             else:
                 temp_work_dir = WORK_DIR / job.id
+                dl_cb = _make_phase_progress_updater(job, lambda pct: int(pct * (dl_span / 100.0)))
                 downloaded = await download_url_with_aria2c(
                     url=src_url,
                     target_dir=temp_work_dir,
                     preferred_name=derived_base or None,
                     cancel_event=job.cancel_event,
-                    on_progress=lambda st, pct: _update_job(
-                        job,
-                        stage=st,
-                        progress=int(pct * (dl_span / 100.0)) if pct is not None else None,
-                    ),
+                    on_progress=dl_cb,
                 )
                 input_abs = downloaded["absPath"]
                 derived_base = derived_base or downloaded["fileName"]
+
+            # Clear download-phase ETA before entering FFmpeg encoding phase
+            _update_job(job, eta_seconds=None, encode_speed=None)
 
             has_download = temp_work_dir is not None
             enc_start = dl_span if has_download else 0
@@ -1233,6 +1427,8 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                 output_container=container,
                 subtitles=resolved_subs,
                 cancel_event=job.cancel_event,
+                crop_black_bars=crop_black_bars,
+                burn_subtitle=burn_subtitle,
                 on_progress=lambda st, pct: _update_job(
                     job,
                     stage=st,
@@ -1240,7 +1436,15 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                     if pct is not None
                     else None,
                 ),
+                on_metrics=lambda eta_sec, speed: _update_job(
+                    job,
+                    eta_seconds=eta_sec,
+                    encode_speed=speed,
+                ),
             )
+
+            # Clear encode ETA/speed before upload or completion phase
+            _update_job(job, eta_seconds=None, encode_speed=None)
 
             final_rel_path = ""
             final_name = processed["fileName"]
@@ -1253,17 +1457,14 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
 
             if output_dest == "gdrive":
                 fresh_token = await _fetch_fresh_gdrive_token()
+                up_cb = _make_phase_progress_updater(job, lambda pct: min(98, int(74 + pct * 0.24)))
                 uploaded = await upload_file_to_google_drive(
                     abs_path=processed["absPath"],
                     file_name=final_name,
                     extension=final_ext,
                     access_token=fresh_token,
                     cancel_event=job.cancel_event,
-                    on_progress=lambda st, pct: _update_job(
-                        job,
-                        stage=st,
-                        progress=min(98, int(74 + pct * 0.24)) if pct is not None else None,
-                    ),
+                    on_progress=up_cb,
                 )
                 gdrive_file_id = uploaded["fileId"]
                 final_name = uploaded["fileName"]
@@ -1277,6 +1478,7 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
             elif output_dest == "s3":
                 assert payload.s3UploadConfig is not None
                 s3_cfg = payload.s3UploadConfig
+                up_cb = _make_phase_progress_updater(job, lambda pct: min(98, int(74 + pct * 0.24)))
                 uploaded = await upload_file_to_s3(
                     abs_path=processed["absPath"],
                     file_name=final_name,
@@ -1291,11 +1493,7 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                     upload_cutoff_bytes=s3_cfg.uploadCutoffBytes,
                     chunk_size_bytes=s3_cfg.chunkSizeBytes,
                     cancel_event=job.cancel_event,
-                    on_progress=lambda st, pct: _update_job(
-                        job,
-                        stage=st,
-                        progress=min(98, int(74 + pct * 0.24)) if pct is not None else None,
-                    ),
+                    on_progress=up_cb,
                 )
                 s3_bucket_out = uploaded["bucket"]
                 s3_key_out = uploaded["key"]
@@ -1315,7 +1513,13 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
             auto_applied = False
             auto_apply_error: str | None = None
             if payload.callbackUrl and payload.callbackToken:
-                _update_job(job, stage="Memperbarui URL konten CMS secara otomatis...", progress=99)
+                _update_job(
+                    job,
+                    stage="Memperbarui URL konten CMS secara otomatis...",
+                    progress=99,
+                    eta_seconds=None,
+                    encode_speed=None,
+                )
                 auto_applied, auto_apply_error = await _invoke_auto_apply_callback(final_stream_url)
 
             done_stage = (
@@ -1348,6 +1552,8 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                     "gdriveFileId": gdrive_file_id,
                     "s3Bucket": s3_bucket_out,
                     "s3Key": s3_key_out,
+                    "cropApplied": processed.get("cropApplied"),
+                    "burnedSubtitle": processed.get("burnedSubtitle"),
                     "autoApplied": auto_applied,
                     "autoApplyPostId": payload.autoApplyPostId,
                     "autoApplyPostTitle": payload.autoApplyPostTitle,
@@ -1370,8 +1576,18 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
                 shutil.rmtree(temp_work_dir, ignore_errors=True)
             if temp_output_dir:
                 shutil.rmtree(temp_output_dir, ignore_errors=True)
+            if staged_subs_dir:
+                shutil.rmtree(staged_subs_dir, ignore_errors=True)
 
-    _spawn_background(_run())
+    _enqueue_job(
+        job,
+        _run,
+        on_skip_cleanup=(
+            (lambda: shutil.rmtree(staged_subs_dir, ignore_errors=True))
+            if staged_subs_dir
+            else None
+        ),
+    )
     return {"ok": True, "jobId": job.id, "job": job.to_dict()}
 
 
@@ -1422,9 +1638,29 @@ async def vps_cancel_job(job_id: str) -> dict[str, Any]:
     job = job_store.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
-    if job.status in {"queued", "running"}:
+    if job.status == "queued":
         job.cancel_event.set()
-        _update_job(job, status="cancelled", stage="Membatalkan proses...")
+        if job.id in queued_job_ids:
+            queued_job_ids.remove(job.id)
+        _update_job(
+            job,
+            status="cancelled",
+            stage="Dibatalkan dari antrian",
+            queue_position=None,
+            eta_seconds=None,
+            encode_speed=None,
+            completed_at=datetime.now(UTC).isoformat(),
+        )
+        _refresh_queue_positions()
+    elif job.status == "running":
+        job.cancel_event.set()
+        _update_job(
+            job,
+            status="cancelled",
+            stage="Membatalkan proses...",
+            eta_seconds=None,
+            encode_speed=None,
+        )
     return {"ok": True, "job": job.to_dict()}
 
 

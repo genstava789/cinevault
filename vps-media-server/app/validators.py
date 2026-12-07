@@ -9,7 +9,8 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 ALLOWED_VIDEO_EXTENSIONS = {"mp4", "mkv"}
-ALLOWED_SUBTITLE_EXTENSIONS = {"srt", "vtt", "ass"}
+ALLOWED_SUBTITLE_EXTENSIONS = {"srt", "vtt", "ass", "ssa"}
+BURNABLE_SUBTITLE_EXTENSIONS = {"srt", "ass", "ssa"}
 PROTECTED_MEDIA_ROOT_DIRS = {"library", "downloads", "encoded", "tmp"}
 MAX_SUBTITLE_BYTES = 5 * 1024 * 1024  # 5 MB
 ALLOWED_AUDIO_BITRATES = {"128k", "192k", "256k"}
@@ -138,7 +139,7 @@ def validate_subtitle_content(filename: str, raw_bytes: bytes) -> tuple[bool, st
     if not ext:
         return (
             False,
-            "Format subtitle tidak didukung. Hanya file .srt, .vtt, dan .ass yang diizinkan.",
+            "Format subtitle tidak didukung. Hanya file .srt, .vtt, .ass, dan .ssa yang diizinkan.",
             0,
         )
 
@@ -171,7 +172,7 @@ def validate_subtitle_content(filename: str, raw_bytes: bytes) -> tuple[bool, st
                 "File .srt tidak memiliki format timestamp subtitle yang valid (00:00:01,000 --> ...).",
                 0,
             )
-    elif ext == "ass":
+    elif ext in {"ass", "ssa"}:
         if not (
             re.search(r"\[Script Info\]", text, re.IGNORECASE)
             or re.search(r"\[Events\]", text, re.IGNORECASE)
@@ -179,7 +180,7 @@ def validate_subtitle_content(filename: str, raw_bytes: bytes) -> tuple[bool, st
         ):
             return (
                 False,
-                "File .ass tidak memiliki struktur Advanced SubStation Alpha ([Script Info]/[Events]/Dialogue).",
+                f"File .{ext} tidak memiliki struktur SubStation Alpha ([Script Info]/[Events]/Dialogue).",
                 0,
             )
 
@@ -321,3 +322,117 @@ def delete_safe_media_entry(media_root: Path, raw_rel_path: str) -> tuple[bool, 
         return False, f'Gagal menghapus "{rel_path}": {exc}', 0
 
     return True, rel_path, freed
+
+
+def select_safe_crop_filter(
+    raw_crops: list[tuple[int, int, int, int]],
+    src_width: int | None,
+    src_height: int | None,
+) -> str | None:
+    """Choose a safe union bounding crop=W:H:X:Y from cropdetect samples.
+
+    Using the union across representative frames ensures bright scenes are never
+    over-cropped while persistent letterbox/pillarbox black bars are trimmed cleanly
+    without altering pixel scale or resolution of the active picture.
+    """
+    if not src_width or not src_height or src_width < 64 or src_height < 64 or not raw_crops:
+        return None
+
+    min_w = int(src_width * 0.55)
+    min_h = int(src_height * 0.55)
+    valid: list[tuple[int, int, int, int]] = []
+    for w, h, x, y in raw_crops:
+        if w < min_w or h < min_h:
+            continue
+        if x < 0 or y < 0 or x + w > src_width + 2 or y + h > src_height + 2:
+            continue
+        clamped_x = max(0, min(src_width - 2, x))
+        clamped_y = max(0, min(src_height - 2, y))
+        clamped_w = min(w, src_width - clamped_x)
+        clamped_h = min(h, src_height - clamped_y)
+        if clamped_w >= min_w and clamped_h >= min_h:
+            valid.append((clamped_w, clamped_h, clamped_x, clamped_y))
+
+    if not valid:
+        return None
+
+    min_x = min(c[2] for c in valid)
+    min_y = min(c[3] for c in valid)
+    max_x2 = max(c[2] + c[0] for c in valid)
+    max_y2 = max(c[3] + c[1] for c in valid)
+
+    # Round to even coordinates/dimensions for yuv420p compatibility
+    even_x = (min_x // 2) * 2
+    even_y = (min_y // 2) * 2
+    even_w = min(src_width - even_x, ((max_x2 - even_x + 1) // 2) * 2)
+    even_h = min(src_height - even_y, ((max_y2 - even_y + 1) // 2) * 2)
+    even_w = (even_w // 2) * 2
+    even_h = (even_h // 2) * 2
+
+    if even_w < min_w or even_h < min_h:
+        return None
+
+    trimmed_w = src_width - even_w
+    trimmed_h = src_height - even_h
+    # Ignore negligible 2-6px noise; only crop real letterbox/pillarbox bars
+    if trimmed_w < 8 and trimmed_h < 8:
+        return None
+
+    return f"crop={even_w}:{even_h}:{even_x}:{even_y}"
+
+
+def parse_ffmpeg_speed(raw_speed: str | None) -> float | None:
+    if not raw_speed:
+        return None
+    cleaned = raw_speed.strip().lower().rstrip("x").strip()
+    if not cleaned or cleaned in {"n/a", "nan", "inf"}:
+        return None
+    try:
+        val = float(cleaned)
+        if val > 0.005 and val < 10_000:
+            return val
+    except ValueError:
+        pass
+    return None
+
+
+def compute_encode_eta(
+    *,
+    duration_sec: float | None,
+    out_time_sec: float,
+    elapsed_sec: float,
+    instant_speed: float | None,
+    prev_ema_speed: float | None,
+) -> tuple[int | None, float | None]:
+    """Estimate remaining wall-clock seconds using smoothed FFmpeg speed + average rate."""
+    if not duration_sec or duration_sec <= 0 or out_time_sec < 0:
+        return None, prev_ema_speed
+
+    remaining_media = max(0.0, duration_sec - out_time_sec)
+    if remaining_media <= 0.5:
+        return 1, prev_ema_speed
+
+    ema_speed = prev_ema_speed
+    if instant_speed is not None and instant_speed > 0.005:
+        ema_speed = (
+            instant_speed if prev_ema_speed is None else (0.35 * instant_speed + 0.65 * prev_ema_speed)
+        )
+
+    avg_speed = (
+        out_time_sec / elapsed_sec if elapsed_sec >= 1.5 and out_time_sec >= 0.5 else None
+    )
+
+    if ema_speed is not None and avg_speed is not None:
+        effective_speed = 0.6 * ema_speed + 0.4 * avg_speed
+    elif ema_speed is not None:
+        effective_speed = ema_speed
+    elif avg_speed is not None:
+        effective_speed = avg_speed
+    else:
+        return None, ema_speed
+
+    if effective_speed <= 0.005:
+        return None, ema_speed
+
+    eta_sec = max(1, int(round(remaining_media / effective_speed)))
+    return eta_sec, round(ema_speed, 3) if ema_speed is not None else None

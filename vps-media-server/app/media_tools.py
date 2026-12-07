@@ -14,16 +14,22 @@ from urllib.parse import quote, unquote, urlparse
 
 import httpx
 
+from .subsource import decode_subtitle_to_utf8
 from .validators import (
     ALLOWED_AUDIO_BITRATES,
+    BURNABLE_SUBTITLE_EXTENSIONS,
+    compute_encode_eta,
     is_blocked_internal_host,
     is_valid_drive_file_id,
     normalize_subtitle_lang,
+    parse_ffmpeg_speed,
     sanitize_base_filename,
+    select_safe_crop_filter,
     validate_external_download_url,
 )
 
 ProgressCallback = Callable[[str | None, int | None], None]
+MetricsCallback = Callable[[int | None, float | None], None]
 
 
 async def _probe_binary(binary: str, args: list[str]) -> dict[str, Any]:
@@ -223,11 +229,13 @@ async def _run_subproc_with_cancel(
     cancel_event: asyncio.Event,
     on_stdout_line: Callable[[str], None] | None = None,
     on_stderr_line: Callable[[str], None] | None = None,
+    cwd: Path | None = None,
 ) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        cwd=str(cwd) if cwd else None,
     )
     tail_err: list[str] = []
 
@@ -518,6 +526,74 @@ async def download_from_google_drive(
     }
 
 
+_CROPDETECT_RE = re.compile(r"crop=(\d+):(\d+):(\d+):(\d+)")
+
+
+async def detect_black_bars_crop(
+    *,
+    input_abs_path: Path,
+    probe: dict[str, Any],
+    cancel_event: asyncio.Event,
+    on_progress: ProgressCallback | None = None,
+) -> str | None:
+    """Sample representative frames with FFmpeg cropdetect to trim persistent black bars
+    without changing active picture resolution or quality."""
+    src_w = probe["video"].get("width")
+    src_h = probe["video"].get("height")
+    duration = probe.get("durationSec")
+    if not src_w or not src_h:
+        return None
+
+    if duration and duration > 15:
+        timestamps = [duration * r for r in (0.15, 0.35, 0.55, 0.75)]
+    elif duration and duration > 3:
+        timestamps = [duration * 0.25, duration * 0.65]
+    else:
+        timestamps = [0.0]
+
+    raw_crops: list[tuple[int, int, int, int]] = []
+
+    def _collect_crop(line: str) -> None:
+        m = _CROPDETECT_RE.search(line)
+        if m:
+            raw_crops.append(
+                (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)))
+            )
+
+    for idx, ts in enumerate(timestamps):
+        if cancel_event.is_set():
+            raise ValueError("Proses deteksi black bar dibatalkan.")
+        if on_progress:
+            on_progress(
+                f"Mendeteksi black bar otomatis (cropdetect {idx + 1}/{len(timestamps)})...",
+                5 + idx * 2,
+            )
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-ss",
+            f"{max(0.0, ts):.2f}",
+            "-i",
+            str(input_abs_path),
+            "-t",
+            "1.5",
+            "-vf",
+            "cropdetect=limit=24:round=2:reset=0",
+            "-an",
+            "-sn",
+            "-dn",
+            "-f",
+            "null",
+            "-",
+        ]
+        await _run_subproc_with_cancel(cmd, cancel_event, on_stderr_line=_collect_crop)
+        if cancel_event.is_set():
+            raise ValueError("Proses deteksi black bar dibatalkan.")
+
+    return select_safe_crop_filter(raw_crops, src_w, src_h)
+
+
 async def _run_ffmpeg_progress(
     *,
     args: list[str],
@@ -525,24 +601,66 @@ async def _run_ffmpeg_progress(
     cancel_event: asyncio.Event,
     stage_prefix: str,
     on_progress: ProgressCallback | None = None,
+    on_metrics: MetricsCallback | None = None,
+    cwd: Path | None = None,
 ) -> None:
-    speed_label = ""
+    started_mono = time.monotonic()
+    last_emit_mono = 0.0
+    ema_speed: float | None = None
+    latest_speed_float: float | None = None
+    latest_out_sec: float | None = None
 
     def _on_stdout(line: str) -> None:
-        nonlocal speed_label
+        nonlocal last_emit_mono, ema_speed, latest_speed_float, latest_out_sec
         if line.startswith("speed="):
-            speed_label = line[6:].strip()
-        elif line.startswith("out_time_us=") and duration_sec and duration_sec > 0 and on_progress:
+            parsed = parse_ffmpeg_speed(line[6:].strip())
+            if parsed is not None:
+                latest_speed_float = parsed
+        elif line.startswith("out_time_us="):
             try:
                 us = int(line[12:].strip())
-                pct = min(99, max(1, int((us / 1_000_000 / duration_sec) * 100)))
-                spd = f" ({speed_label})" if speed_label and speed_label != "N/A" else ""
-                on_progress(f"{stage_prefix}{spd}", pct)
+                if us >= 0:
+                    latest_out_sec = us / 1_000_000.0
             except ValueError:
                 pass
+        elif line.startswith("out_time_ms=") and latest_out_sec is None:
+            try:
+                ms = int(line[12:].strip())
+                if ms >= 0:
+                    latest_out_sec = ms / 1_000_000.0
+            except ValueError:
+                pass
+        elif line.startswith("progress="):
+            is_end = line == "progress=end"
+            if not duration_sec or duration_sec <= 0 or latest_out_sec is None:
+                return
+            pct = 99 if is_end else min(99, max(1, int((latest_out_sec / duration_sec) * 100)))
+            now_mono = time.monotonic()
+            if last_emit_mono > 0.0 and not is_end and pct < 99 and (now_mono - last_emit_mono) < 0.75:
+                return
+            last_emit_mono = now_mono
+
+            eta_sec, ema_speed = compute_encode_eta(
+                duration_sec=duration_sec,
+                out_time_sec=latest_out_sec,
+                elapsed_sec=max(0.1, now_mono - started_mono),
+                instant_speed=latest_speed_float,
+                prev_ema_speed=ema_speed,
+            )
+            display_speed = ema_speed if ema_speed is not None else latest_speed_float
+            spd_txt = f" ({display_speed:.2f}x)" if display_speed is not None else ""
+            if on_progress:
+                on_progress(f"{stage_prefix}{spd_txt}", pct)
+            if on_metrics:
+                on_metrics(
+                    1 if is_end else eta_sec,
+                    round(display_speed, 2) if display_speed is not None else None,
+                )
 
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats", *args]
-    code, err_tail = await _run_subproc_with_cancel(cmd, cancel_event, on_stdout_line=_on_stdout)
+    code, err_tail = await _run_subproc_with_cancel(
+        cmd, cancel_event, on_stdout_line=_on_stdout, cwd=cwd
+    )
     if cancel_event.is_set():
         raise ValueError("Proses encode/remux FFmpeg dibatalkan.")
     if code != 0:
@@ -589,7 +707,10 @@ async def process_video_with_tools(
     output_container: str,  # 'mp4' | 'mkv'
     subtitles: list[dict[str, Any]],
     cancel_event: asyncio.Event,
+    crop_black_bars: bool = False,
+    burn_subtitle: bool = False,
     on_progress: ProgressCallback | None = None,
+    on_metrics: MetricsCallback | None = None,
 ) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
     if on_progress:
@@ -597,8 +718,7 @@ async def process_video_with_tools(
     probe = await probe_media_file(input_abs_path)
 
     safe_bitrate = audio_bitrate if audio_bitrate in ALLOWED_AUDIO_BITRATES else "192k"
-    subs = subtitles or []
-    has_subs = len(subs) > 0
+    subs = list(subtitles or [])
     container = "mkv" if output_container == "mkv" else "mp4"
 
     safe_base = sanitize_base_filename(output_base_name or input_abs_path.name, "encoded")
@@ -606,178 +726,270 @@ async def process_video_with_tools(
     final_name = f"{safe_base}-{suffix}.{container}"
     final_abs = output_dir / final_name
 
+    # Optional auto-crop black bar detection (never scales active resolution)
+    crop_filter: str | None = None
+    if optimize_stream and crop_black_bars:
+        crop_filter = await detect_black_bars_crop(
+            input_abs_path=input_abs_path,
+            probe=probe,
+            cancel_event=cancel_event,
+            on_progress=on_progress,
+        )
+        if on_progress:
+            if crop_filter:
+                on_progress(
+                    f"Black bar terdeteksi ({crop_filter}) — memotong tanpa ubah kualitas...",
+                    12,
+                )
+            else:
+                on_progress("Tidak ditemukan black bar signifikan — mempertahankan frame asli...", 12)
+
+    # Optional burn subtitle (hardsub) for .srt / .ass / .ssa
+    burn_filter: str | None = None
+    burned_sub_name: str | None = None
+    filter_work_dir: Path | None = None
+    softsub_tracks = list(subs)
+
+    if optimize_stream and burn_subtitle:
+        burn_candidate = next(
+            (s for s in subs if s.get("isDefault") and s.get("format") in BURNABLE_SUBTITLE_EXTENSIONS),
+            None,
+        ) or next(
+            (s for s in subs if s.get("format") in BURNABLE_SUBTITLE_EXTENSIONS),
+            None,
+        )
+        if not burn_candidate:
+            raise ValueError(
+                "Burn subtitle memerlukan minimal 1 subtitle berformat .srt, .ass, atau .ssa."
+            )
+
+        burn_fmt = str(burn_candidate["format"]).lower()
+        burned_sub_name = str(burn_candidate.get("title") or Path(str(burn_candidate["absPath"])).name)
+        filter_work_dir = output_dir / f".subwork-{suffix}"
+        filter_work_dir.mkdir(parents=True, exist_ok=True)
+        staged_burn_file = filter_work_dir / f"burn.{burn_fmt}"
+        raw_sub_bytes = Path(burn_candidate["absPath"]).read_bytes()
+        staged_burn_file.write_bytes(decode_subtitle_to_utf8(raw_sub_bytes))
+
+        if burn_fmt in {"ass", "ssa"}:
+            burn_filter = f"ass=burn.{burn_fmt}"
+        else:
+            burn_filter = (
+                "subtitles=burn.srt:charenc=UTF-8:"
+                "force_style='FontName=DejaVu Sans,FontSize=20,Outline=1.5,Shadow=1,MarginV=24'"
+            )
+
+        softsub_tracks = [s for s in subs if s is not burn_candidate]
+
+    vf_chain: list[str] = []
+    if crop_filter:
+        vf_chain.append(crop_filter)
+    if burn_filter:
+        vf_chain.append(burn_filter)
+
+    has_softsubs = len(softsub_tracks) > 0
     video_codec = probe["video"]["codec"]
     pix_fmt = probe["video"]["pixFmt"]
     is_browser_h264 = video_codec == "h264" and (not pix_fmt or pix_fmt in {"yuv420p", "yuvj420p"})
 
-    needs_video_encode = optimize_stream and (reencode_video_mode == "force" or not is_browser_h264)
+    needs_video_encode = optimize_stream and (
+        reencode_video_mode == "force" or not is_browser_h264 or bool(vf_chain)
+    )
     has_audio = len(probe["audio"]) > 0
     first_audio = probe["audio"][0]["codec"] if has_audio else ""
     mp4_unsafe_audio = container == "mp4" and has_audio and first_audio not in {"aac", "mp3", "opus"}
     needs_aac = has_audio and (convert_audio_aac or mp4_unsafe_audio)
 
-    if container == "mkv":
-        mux_input = input_abs_path
-        intermediate_path: Path | None = None
-        try:
-            if needs_video_encode or needs_aac:
-                intermediate_path = output_dir / f".tmp-{safe_base}-{suffix}.mkv"
-                ff_args = ["-y", "-i", str(input_abs_path), "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?"]
-                if needs_video_encode:
-                    ff_args.extend(
-                        [
-                            "-c:v",
-                            "libx264",
-                            "-preset",
-                            "veryfast",
-                            "-crf",
-                            "22",
-                            "-pix_fmt",
-                            "yuv420p",
-                            "-profile:v",
-                            "high",
-                            "-level",
-                            "4.1",
-                        ]
-                    )
-                else:
-                    ff_args.extend(["-c:v", "copy"])
+    video_encode_args: list[str] = [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-threads",
+        "0",
+        "-pix_fmt",
+        "yuv420p",
+        "-profile:v",
+        "high",
+        "-level",
+        "4.1",
+        "-max_muxing_queue_size",
+        "1024",
+    ]
+    if vf_chain:
+        video_encode_args = ["-vf", ",".join(vf_chain), *video_encode_args]
 
+    feature_parts: list[str] = []
+    if crop_filter:
+        feature_parts.append("Crop Black Bar")
+    if burn_filter:
+        feature_parts.append("Burn Sub")
+    if needs_aac:
+        feature_parts.append("AAC 2ch")
+    feature_suffix = f" + {' + '.join(feature_parts)}" if feature_parts else ""
+
+    progress_base = 12 if (optimize_stream and crop_black_bars) else 0
+
+    def _scale_pct(raw_pct: int | None, end_pct: int) -> int | None:
+        if raw_pct is None:
+            return None
+        return min(end_pct, int(progress_base + (raw_pct / 100.0) * (end_pct - progress_base)))
+
+    try:
+        if container == "mkv":
+            mux_input = input_abs_path
+            intermediate_path: Path | None = None
+            try:
+                if needs_video_encode or needs_aac:
+                    intermediate_path = output_dir / f".tmp-{safe_base}-{suffix}.mkv"
+                    ff_args = [
+                        "-y",
+                        "-i",
+                        str(input_abs_path),
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        "0:a?",
+                        "-map",
+                        "0:s?",
+                    ]
+                    if needs_video_encode:
+                        ff_args.extend(video_encode_args)
+                    else:
+                        ff_args.extend(["-c:v", "copy"])
+
+                    if needs_aac:
+                        ff_args.extend(["-c:a", "aac", "-b:a", safe_bitrate, "-ac", "2", "-ar", "48000"])
+                    else:
+                        ff_args.extend(["-c:a", "copy"])
+
+                    ff_args.extend(["-c:s", "copy", str(intermediate_path)])
+                    stage_label = (
+                        f"Mengencode H.264{feature_suffix}..."
+                        if needs_video_encode
+                        else "Mengonversi audio ke AAC 2ch tanpa re-encode video..."
+                    )
+                    ff_end = 80 if has_softsubs else 98
+                    await _run_ffmpeg_progress(
+                        args=ff_args,
+                        duration_sec=probe["durationSec"],
+                        cancel_event=cancel_event,
+                        stage_prefix=stage_label,
+                        on_progress=lambda st, p: on_progress(st, _scale_pct(p, ff_end))
+                        if on_progress
+                        else None,
+                        on_metrics=on_metrics,
+                        cwd=filter_work_dir if burn_filter else None,
+                    )
+                    mux_input = intermediate_path
+
+                if has_softsubs or mux_input == input_abs_path:
+                    if on_metrics:
+                        on_metrics(None, None)
+                    mkv_args = ["-o", str(final_abs), str(mux_input)]
+                    for sub in softsub_tracks:
+                        lang = normalize_subtitle_lang(sub.get("language"))
+                        title = re.sub(r"[\r\n\x00]", "", str(sub.get("title") or lang.upper()))[:80]
+                        mkv_args.extend(
+                            [
+                                "--language",
+                                f"0:{lang}",
+                                "--track-name",
+                                f"0:{title}",
+                                "--default-track-flag",
+                                f"0:{'yes' if sub.get('isDefault') else 'no'}",
+                                str(sub["absPath"]),
+                            ]
+                        )
+
+                    await _run_mkvmerge_progress(
+                        args=mkv_args,
+                        cancel_event=cancel_event,
+                        stage_prefix="Menggabungkan subtitle softsub dengan mkvmerge...",
+                        on_progress=lambda st, p: on_progress(
+                            st, 80 + int(p * 0.18) if (intermediate_path and p is not None) else p
+                        )
+                        if on_progress
+                        else None,
+                    )
+                elif intermediate_path:
+                    os.replace(intermediate_path, final_abs)
+                    intermediate_path = None
+            except Exception:
+                final_abs.unlink(missing_ok=True)
+                raise
+            finally:
+                if intermediate_path:
+                    intermediate_path.unlink(missing_ok=True)
+        else:
+            # MP4 output with FFmpeg (+faststart + optional AAC 2ch + optional crop/burn + optional mov_text softsubs)
+            ff_args = ["-y", "-i", str(input_abs_path)]
+            for sub in softsub_tracks:
+                ff_args.extend(["-i", str(sub["absPath"])])
+
+            ff_args.extend(["-map", "0:v:0"])
+            if has_audio:
+                ff_args.extend(["-map", "0:a:0"])
+            for i in range(len(softsub_tracks)):
+                ff_args.extend(["-map", f"{i + 1}:0"])
+
+            if needs_video_encode:
+                ff_args.extend(video_encode_args)
+            else:
+                ff_args.extend(["-c:v", "copy"])
+
+            if has_audio:
                 if needs_aac:
                     ff_args.extend(["-c:a", "aac", "-b:a", safe_bitrate, "-ac", "2", "-ar", "48000"])
                 else:
                     ff_args.extend(["-c:a", "copy"])
 
-                ff_args.extend(["-c:s", "copy", str(intermediate_path)])
-                stage_label = (
-                    "Mengencode video H.264 & audio AAC (FFmpeg)..."
-                    if needs_video_encode
-                    else "Mengonversi audio ke AAC tanpa re-encode video (FFmpeg)..."
-                )
+            if has_softsubs:
+                ff_args.extend(["-c:s", "mov_text"])
+                for i, sub in enumerate(softsub_tracks):
+                    lang = normalize_subtitle_lang(sub.get("language"))
+                    title = re.sub(r"[\r\n\x00]", "", str(sub.get("title") or lang.upper()))[:80]
+                    ff_args.extend(
+                        [
+                            f"-metadata:s:s:{i}",
+                            f"language={lang}",
+                            f"-metadata:s:s:{i}",
+                            f"title={title}",
+                            f"-disposition:s:{i}",
+                            "default" if sub.get("isDefault") else "0",
+                        ]
+                    )
+
+            ff_args.extend(["-movflags", "+faststart", str(final_abs)])
+
+            stage_label = (
+                f"Mengencode H.264{feature_suffix} + Faststart MP4..."
+                if needs_video_encode
+                else "Remux cepat video + audio AAC 2ch + Faststart MP4..."
+                if needs_aac
+                else "Optimisasi streaming Faststart & gabung subtitle MP4..."
+            )
+
+            try:
                 await _run_ffmpeg_progress(
                     args=ff_args,
                     duration_sec=probe["durationSec"],
                     cancel_event=cancel_event,
                     stage_prefix=stage_label,
-                    on_progress=lambda st, p: on_progress(
-                        st, int(p * 0.8) if (has_subs and p is not None) else p
-                    )
+                    on_progress=lambda st, p: on_progress(st, _scale_pct(p, 98))
                     if on_progress
                     else None,
+                    on_metrics=on_metrics,
+                    cwd=filter_work_dir if burn_filter else None,
                 )
-                mux_input = intermediate_path
-
-            if has_subs or mux_input == input_abs_path:
-                mkv_args = ["-o", str(final_abs), str(mux_input)]
-                for sub in subs:
-                    lang = normalize_subtitle_lang(sub.get("language"))
-                    title = re.sub(r"[\r\n\x00]", "", str(sub.get("title") or lang.upper()))[:80]
-                    mkv_args.extend(
-                        [
-                            "--language",
-                            f"0:{lang}",
-                            "--track-name",
-                            f"0:{title}",
-                            "--default-track-flag",
-                            f"0:{'yes' if sub.get('isDefault') else 'no'}",
-                            str(sub["absPath"]),
-                        ]
-                    )
-
-                await _run_mkvmerge_progress(
-                    args=mkv_args,
-                    cancel_event=cancel_event,
-                    stage_prefix="Menggabungkan subtitle softsub dengan mkvmerge (tanpa burn/re-encode)...",
-                    on_progress=lambda st, p: on_progress(
-                        st, 80 + int(p * 0.18) if (intermediate_path and p is not None) else p
-                    )
-                    if on_progress
-                    else None,
-                )
-            elif intermediate_path:
-                os.replace(intermediate_path, final_abs)
-                intermediate_path = None
-        except Exception:
-            final_abs.unlink(missing_ok=True)
-            raise
-        finally:
-            if intermediate_path:
-                intermediate_path.unlink(missing_ok=True)
-    else:
-        # MP4 output with FFmpeg (+faststart + optional AAC + optional mov_text softsubs)
-        ff_args = ["-y", "-i", str(input_abs_path)]
-        for sub in subs:
-            ff_args.extend(["-i", str(sub["absPath"])])
-
-        ff_args.extend(["-map", "0:v:0"])
-        if has_audio:
-            ff_args.extend(["-map", "0:a:0"])
-        for i in range(len(subs)):
-            ff_args.extend(["-map", f"{i + 1}:0"])
-
-        if needs_video_encode:
-            ff_args.extend(
-                [
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "22",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-profile:v",
-                    "high",
-                    "-level",
-                    "4.1",
-                ]
-            )
-        else:
-            ff_args.extend(["-c:v", "copy"])
-
-        if has_audio:
-            if needs_aac:
-                ff_args.extend(["-c:a", "aac", "-b:a", safe_bitrate, "-ac", "2", "-ar", "48000"])
-            else:
-                ff_args.extend(["-c:a", "copy"])
-
-        if has_subs:
-            ff_args.extend(["-c:s", "mov_text"])
-            for i, sub in enumerate(subs):
-                lang = normalize_subtitle_lang(sub.get("language"))
-                title = re.sub(r"[\r\n\x00]", "", str(sub.get("title") or lang.upper()))[:80]
-                ff_args.extend(
-                    [
-                        f"-metadata:s:s:{i}",
-                        f"language={lang}",
-                        f"-metadata:s:s:{i}",
-                        f"title={title}",
-                        f"-disposition:s:{i}",
-                        "default" if sub.get("isDefault") else "0",
-                    ]
-                )
-
-        ff_args.extend(["-movflags", "+faststart", str(final_abs)])
-
-        stage_label = (
-            "Mengencode H.264 + AAC + Faststart MP4 (FFmpeg)..."
-            if needs_video_encode
-            else "Remux cepat video + konversi audio AAC + Faststart MP4..."
-            if needs_aac
-            else "Optimisasi streaming Faststart & gabung subtitle MP4..."
-        )
-
-        try:
-            await _run_ffmpeg_progress(
-                args=ff_args,
-                duration_sec=probe["durationSec"],
-                cancel_event=cancel_event,
-                stage_prefix=stage_label,
-                on_progress=on_progress,
-            )
-        except Exception:
-            final_abs.unlink(missing_ok=True)
-            raise
+            except Exception:
+                final_abs.unlink(missing_ok=True)
+                raise
+    finally:
+        if filter_work_dir:
+            shutil.rmtree(filter_work_dir, ignore_errors=True)
 
     if on_progress:
         on_progress("Memverifikasi file hasil akhir...", 99)
@@ -787,6 +999,8 @@ async def process_video_with_tools(
         "fileName": final_name,
         "extension": container,
         "sizeBytes": final_abs.stat().st_size,
+        "cropApplied": crop_filter,
+        "burnedSubtitle": burned_sub_name,
         "probe": final_probe,
     }
 

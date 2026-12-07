@@ -24,10 +24,11 @@ describe('VPS Helper Validation', () => {
     expect(maskSecretPreview('supersecretkey123456')).toBe('supe••••3456');
   });
 
-  it('validates allowed subtitle extensions (.srt, .vtt, .ass) strictly', () => {
+  it('validates allowed subtitle extensions (.srt, .vtt, .ass, .ssa) strictly', () => {
     expect(extractSubtitleExt('Indonesia.srt')).toBe('srt');
     expect(extractSubtitleExt('English.VTT')).toBe('vtt');
     expect(extractSubtitleExt('Anime.Styled.ASS')).toBe('ass');
+    expect(extractSubtitleExt('Classic.Styled.SSA')).toBe('ssa');
     expect(extractSubtitleExt('malware.exe')).toBeNull();
     expect(extractSubtitleExt('index.html')).toBeNull();
     expect(extractSubtitleExt('movie.srt.js')).toBeNull();
@@ -203,7 +204,7 @@ describe('Worker VPS Admin Proxy Integration', () => {
       configured: false,
       reachable: false,
       jobs: [],
-      summary: { total: 0, active: 0, completed: 0, failed: 0, unread: 0 },
+      summary: { total: 0, active: 0, running: 0, queued: 0, completed: 0, failed: 0, unread: 0 },
     });
 
     // Rejects non-admin user tokens on jobs notification routes

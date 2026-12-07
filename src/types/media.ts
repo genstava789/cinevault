@@ -372,7 +372,10 @@ export interface VpsHealthInfo {
   uptimeSeconds: number;
   publicBaseUrl: string;
   activeJobs: number;
+  runningJobs?: number;
+  queuedJobs?: number;
   maxConcurrentJobs: number;
+  maxQueuedJobs?: number;
   disk: {
     totalBytes: number | null;
     freeBytes: number | null;
@@ -449,7 +452,7 @@ export interface VpsDeleteFilesResponse {
 export interface VpsUploadedSubtitle {
   id: string;
   fileName: string;
-  format: 'srt' | 'vtt' | 'ass';
+  format: 'srt' | 'vtt' | 'ass' | 'ssa';
   sizeBytes: number;
 }
 
@@ -482,6 +485,8 @@ export interface VpsJobResult {
   gdriveFileId?: string | null;
   s3Bucket?: string | null;
   s3Key?: string | null;
+  cropApplied?: string | null;
+  burnedSubtitle?: string | null;
   autoApplied?: boolean;
   autoApplyPostId?: number | null;
   autoApplyPostTitle?: string | null;
@@ -500,7 +505,12 @@ export interface VpsJobRecord {
   progress: number;
   subtitleCount?: number;
   optimizeStream?: boolean;
+  cropBlackBars?: boolean;
+  burnSubtitle?: boolean;
   outputDestination?: OutputUploadDestination;
+  queuePosition?: number | null;
+  etaSeconds?: number | null;
+  encodeSpeed?: number | null;
   read?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -512,6 +522,8 @@ export interface VpsJobRecord {
 export interface VpsJobsSummary {
   total: number;
   active: number;
+  running?: number;
+  queued?: number;
   completed: number;
   failed: number;
   unread: number;
@@ -595,7 +607,7 @@ export interface SubsourceSubtitleListResponse {
 export interface SubsourceArchiveEntry {
   entryName: string;
   fileName: string;
-  format: 'srt' | 'vtt' | 'ass';
+  format: 'srt' | 'vtt' | 'ass' | 'ssa';
   sizeBytes: number;
 }
 
