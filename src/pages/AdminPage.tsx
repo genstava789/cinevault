@@ -50,6 +50,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { PaginationBar } from '@/components/ui/pagination';
 import {
+  type AdminDashboardSnapshot,
+  type AdminSystemStatusSnapshotItem,
+  clearAdminDashboardSnapshot,
+  mergeAdminDashboardSnapshot,
+  readAdminDashboardSnapshot,
+} from '@/lib/adminDashboardCache';
+import {
   deleteAdminPost,
   fetchAdminPosts,
   fetchAuthSession,
@@ -138,6 +145,9 @@ export function AdminPage() {
   const [savingTmdbKey, setSavingTmdbKey] = useState(false);
   const [tmdbKeyError, setTmdbKeyError] = useState<string | null>(null);
   const [nowIso] = useState(() => new Date().toISOString());
+  const [cachedSnapshot, setCachedSnapshot] = useState<AdminDashboardSnapshot | null>(() =>
+    readAdminDashboardSnapshot()
+  );
 
   useEffect(() => {
     return subscribePendingPostDraft(setPendingDraft);
@@ -286,7 +296,144 @@ export function AdminPage() {
   const safePage = Math.min(page, totalPages);
   const stats = postsQuery.data?.stats;
 
+  // Derived system & config readiness (computed before early returns to obey Rules of Hooks)
+  const s3Configured = Boolean(s3StatusQuery.data?.configured);
+  const s3Reachable = Boolean(s3StatusQuery.data?.reachable);
+  const s3DefaultBucket = s3StatusQuery.data?.bucket ?? '';
+  const s3Buckets = s3StatusQuery.data?.buckets ?? [];
+  const s3UploadPrefix = s3StatusQuery.data?.uploadPrefix ?? '';
+  const s3Endpoint = s3StatusQuery.data?.endpoint ?? '';
+  const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled || s3Configured);
+  const gdriveConnected = Boolean(gdriveStatusQuery.data?.connected);
+  const gdriveCanUpload = Boolean(gdriveStatusQuery.data?.canUpload);
+  const gdriveAccountEmail = gdriveStatusQuery.data?.account?.email ?? null;
+  const vpsConfigured = Boolean(vpsStatusQuery.data?.configured);
+  const vpsReachable = Boolean(vpsStatusQuery.data?.reachable);
+  const vpsBaseUrl = vpsStatusQuery.data?.baseUrl ?? '';
+  const subsourceConfigured = Boolean(subsourceStatusQuery.data?.configured);
+  const liveTmdbReady = !configQuery.isPending;
+  const liveTmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
+  const dbActive = capabilitiesQuery.data?.dbConfigured !== false;
+  const s3Healthy = s3Configured ? s3Reachable : s3Enabled;
+  const s3Warning = s3Configured && !s3Reachable;
+  const gdriveWarning = Boolean(gdriveStatusQuery.data?.configured && !gdriveConnected);
+  const vpsHealthy = vpsConfigured && vpsReachable;
+  const vpsWarning = vpsConfigured && !vpsReachable;
+
+  const allSystemQueriesSettled =
+    isAdmin &&
+    !capabilitiesQuery.isPending &&
+    !s3StatusQuery.isPending &&
+    !gdriveStatusQuery.isPending &&
+    !vpsStatusQuery.isPending &&
+    !subsourceStatusQuery.isPending;
+
+  const liveSystemStatuses: AdminSystemStatusSnapshotItem[] = [
+    {
+      id: 'd1',
+      name: 'D1 Serverless',
+      state: capabilitiesQuery.isPending ? 'idle' : dbActive ? 'ok' : 'warn',
+      detail: capabilitiesQuery.isPending ? 'Memeriksa...' : dbActive ? 'Aktif' : 'Belum Diatur',
+    },
+    {
+      id: 's3',
+      name: 'S3 Bucket',
+      state: s3StatusQuery.isPending ? 'idle' : s3Warning ? 'warn' : s3Healthy ? 'ok' : 'idle',
+      detail: s3StatusQuery.isPending
+        ? 'Memeriksa...'
+        : s3Configured
+          ? s3Reachable
+            ? s3DefaultBucket || 'Terhubung'
+            : 'Perlu Cek'
+          : s3Enabled
+            ? 'Upload Aktif'
+            : 'URL CDN Mode',
+    },
+    {
+      id: 'gdrive',
+      name: 'Google Drive',
+      state: gdriveStatusQuery.isPending
+        ? 'idle'
+        : gdriveConnected
+          ? 'ok'
+          : gdriveWarning
+            ? 'warn'
+            : 'idle',
+      detail: gdriveStatusQuery.isPending
+        ? 'Memeriksa...'
+        : gdriveConnected
+          ? gdriveAccountEmail || 'Terhubung'
+          : gdriveWarning
+            ? 'JSON Siap'
+            : 'Belum Diatur',
+    },
+    {
+      id: 'vps',
+      name: 'Backend VPS',
+      state: vpsStatusQuery.isPending ? 'idle' : vpsWarning ? 'warn' : vpsHealthy ? 'ok' : 'idle',
+      detail: vpsStatusQuery.isPending
+        ? 'Memeriksa...'
+        : vpsConfigured
+          ? vpsReachable
+            ? 'Online'
+            : 'Offline'
+          : 'Belum Diatur',
+    },
+    {
+      id: 'subsource',
+      name: 'SubSource API',
+      state: subsourceStatusQuery.isPending ? 'idle' : subsourceConfigured ? 'ok' : 'idle',
+      detail: subsourceStatusQuery.isPending
+        ? 'Memeriksa...'
+        : subsourceConfigured
+          ? 'Aktif'
+          : 'Belum Diatur',
+    },
+  ];
+
+  // Stale-While-Revalidate localStorage persistence for zero-flicker refresh
+  useEffect(() => {
+    if (!isAdmin || !liveTmdbReady) return;
+    mergeAdminDashboardSnapshot({ tmdbConfigured: liveTmdbConfigured });
+  }, [isAdmin, liveTmdbReady, liveTmdbConfigured]);
+
+  const serializedLiveStatuses = allSystemQueriesSettled ? JSON.stringify(liveSystemStatuses) : '';
+  useEffect(() => {
+    if (!allSystemQueriesSettled || !serializedLiveStatuses) return;
+    const parsedStatuses = JSON.parse(serializedLiveStatuses) as AdminSystemStatusSnapshotItem[];
+    mergeAdminDashboardSnapshot({ systemStatuses: parsedStatuses });
+  }, [allSystemQueriesSettled, serializedLiveStatuses]);
+
+  const statsAll = stats?.totalAll;
+  const statsMovies = stats?.totalMovies;
+  const statsTv = stats?.totalTv;
+  const statsPublished = stats?.totalPublished;
+  const statsDraft = stats?.totalDraft;
+  useEffect(() => {
+    if (
+      !isAdmin ||
+      statsAll === undefined ||
+      statsMovies === undefined ||
+      statsTv === undefined ||
+      statsPublished === undefined ||
+      statsDraft === undefined
+    ) {
+      return;
+    }
+    mergeAdminDashboardSnapshot({
+      stats: {
+        totalAll: statsAll,
+        totalMovies: statsMovies,
+        totalTv: statsTv,
+        totalPublished: statsPublished,
+        totalDraft: statsDraft,
+      },
+    });
+  }, [isAdmin, statsAll, statsMovies, statsTv, statsPublished, statsDraft]);
+
   const handleLogout = async () => {
+    clearAdminDashboardSnapshot();
+    setCachedSnapshot(null);
     await logoutAccount();
     await queryClient.invalidateQueries({ queryKey: ['auth'] });
   };
@@ -335,6 +482,10 @@ export function AdminPage() {
         donation_note: donationNoteInput,
       });
       setTmdbCredentialOverride(saved.tmdb_api_key);
+      const updatedSnap = mergeAdminDashboardSnapshot({
+        tmdbConfigured: Boolean(saved.tmdb_api_key.trim()),
+      });
+      if (updatedSnap) setCachedSnapshot(updatedSnap);
       setSettingsOpen(false);
       showToast('Pengaturan global CMS berhasil disimpan', 'success');
       await Promise.all([
@@ -432,75 +583,14 @@ export function AdminPage() {
     );
   }
 
-  const s3Configured = Boolean(s3StatusQuery.data?.configured);
-  const s3Reachable = Boolean(s3StatusQuery.data?.reachable);
-  const s3DefaultBucket = s3StatusQuery.data?.bucket ?? '';
-  const s3Buckets = s3StatusQuery.data?.buckets ?? [];
-  const s3UploadPrefix = s3StatusQuery.data?.uploadPrefix ?? '';
-  const s3Endpoint = s3StatusQuery.data?.endpoint ?? '';
-  const s3Enabled = Boolean(capabilitiesQuery.data?.s3Enabled || s3Configured);
-  const gdriveConnected = Boolean(gdriveStatusQuery.data?.connected);
-  const gdriveCanUpload = Boolean(gdriveStatusQuery.data?.canUpload);
-  const gdriveAccountEmail = gdriveStatusQuery.data?.account?.email ?? null;
-  const vpsConfigured = Boolean(vpsStatusQuery.data?.configured);
-  const vpsReachable = Boolean(vpsStatusQuery.data?.reachable);
-  const vpsBaseUrl = vpsStatusQuery.data?.baseUrl ?? '';
-  const subsourceConfigured = Boolean(subsourceStatusQuery.data?.configured);
-  const tmdbConfigured = Boolean(configQuery.data?.trim()) || isTmdbConfigured();
-  const dbActive = capabilitiesQuery.data?.dbConfigured !== false;
-  const s3Healthy = s3Configured ? s3Reachable : s3Enabled;
-  const s3Warning = s3Configured && !s3Reachable;
-  const gdriveWarning = Boolean(gdriveStatusQuery.data?.configured && !gdriveConnected);
-  const vpsHealthy = vpsConfigured && vpsReachable;
-  const vpsWarning = vpsConfigured && !vpsReachable;
-
-  const systemStatuses: {
-    id: string;
-    name: string;
-    state: 'ok' | 'warn' | 'idle';
-    detail: string;
-  }[] = [
-    {
-      id: 'd1',
-      name: 'D1 Serverless',
-      state: dbActive ? 'ok' : 'warn',
-      detail: dbActive ? 'Aktif' : 'Belum Diatur',
-    },
-    {
-      id: 's3',
-      name: 'S3 Bucket',
-      state: s3Warning ? 'warn' : s3Healthy ? 'ok' : 'idle',
-      detail: s3Configured
-        ? s3Reachable
-          ? s3DefaultBucket || 'Terhubung'
-          : 'Perlu Cek'
-        : s3Enabled
-          ? 'Upload Aktif'
-          : 'URL CDN Mode',
-    },
-    {
-      id: 'gdrive',
-      name: 'Google Drive',
-      state: gdriveConnected ? 'ok' : gdriveWarning ? 'warn' : 'idle',
-      detail: gdriveConnected
-        ? gdriveAccountEmail || 'Terhubung'
-        : gdriveWarning
-          ? 'JSON Siap'
-          : 'Belum Diatur',
-    },
-    {
-      id: 'vps',
-      name: 'Backend VPS',
-      state: vpsWarning ? 'warn' : vpsHealthy ? 'ok' : 'idle',
-      detail: vpsConfigured ? (vpsReachable ? 'Online' : 'Offline') : 'Belum Diatur',
-    },
-    {
-      id: 'subsource',
-      name: 'SubSource API',
-      state: subsourceConfigured ? 'ok' : 'idle',
-      detail: subsourceConfigured ? 'Aktif' : 'Belum Diatur',
-    },
-  ];
+  const displayStats = stats ?? cachedSnapshot?.stats ?? null;
+  const showTmdbUnconfiguredBanner = liveTmdbReady
+    ? !liveTmdbConfigured
+    : cachedSnapshot?.tmdbConfigured === false;
+  const isSystemStatusLoading = !allSystemQueriesSettled && !cachedSnapshot?.systemStatuses;
+  const systemStatuses: AdminSystemStatusSnapshotItem[] = allSystemQueriesSettled
+    ? liveSystemStatuses
+    : (cachedSnapshot?.systemStatuses ?? liveSystemStatuses);
 
   const activeSystemsCount = systemStatuses.filter((s) => s.state === 'ok').length;
   const hasSystemWarning = systemStatuses.some((s) => s.state === 'warn');
@@ -519,10 +609,10 @@ export function AdminPage() {
       label: 'Semua Konten',
       shortLabel: 'Semua',
       icon: Layers,
-      count: stats?.totalAll,
+      count: displayStats?.totalAll,
     },
-    { value: 'movie', label: 'Movie', icon: Film, count: stats?.totalMovies },
-    { value: 'tv', label: 'TV Series', icon: Tv, count: stats?.totalTv },
+    { value: 'movie', label: 'Movie', icon: Film, count: displayStats?.totalMovies },
+    { value: 'tv', label: 'TV Series', icon: Tv, count: displayStats?.totalTv },
   ];
 
   const statusOptions: {
@@ -531,14 +621,24 @@ export function AdminPage() {
     dotClass: string;
     count?: number;
   }[] = [
-    { value: 'all', label: 'Semua Status', dotClass: 'bg-indigo-400', count: stats?.totalAll },
+    {
+      value: 'all',
+      label: 'Semua Status',
+      dotClass: 'bg-indigo-400',
+      count: displayStats?.totalAll,
+    },
     {
       value: 'published',
       label: 'Published',
       dotClass: 'bg-emerald-400',
-      count: stats?.totalPublished,
+      count: displayStats?.totalPublished,
     },
-    { value: 'draft', label: 'Draft', dotClass: 'bg-amber-400', count: stats?.totalDraft },
+    {
+      value: 'draft',
+      label: 'Draft',
+      dotClass: 'bg-amber-400',
+      count: displayStats?.totalDraft,
+    },
   ];
 
   const openCreateModal = () => {
@@ -595,8 +695,8 @@ export function AdminPage() {
         </div>
       ) : null}
 
-      {/* TMDB Unconfigured Banner */}
-      {!tmdbConfigured ? (
+      {/* TMDB Unconfigured Banner (held until D1 config resolves to avoid initial flicker) */}
+      {showTmdbUnconfiguredBanner ? (
         <div className="mb-6 flex flex-col items-start justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/8 p-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
             <div className="mt-0.5 rounded-xl bg-amber-500/15 p-2 text-amber-300">
@@ -631,23 +731,31 @@ export function AdminPage() {
                   aria-label="Lihat detail status layanan sistem"
                   className={cn(
                     'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] leading-none font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
-                    hasSystemWarning
-                      ? 'border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                      : 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
+                    isSystemStatusLoading
+                      ? 'border-line bg-elevated/80 text-zinc-400 hover:bg-white/6'
+                      : hasSystemWarning
+                        ? 'border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                        : 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
                   )}
                 >
                   <span
                     className={cn(
                       'size-1.5 shrink-0 rounded-full',
-                      hasSystemWarning ? 'bg-amber-400' : 'bg-emerald-400'
+                      isSystemStatusLoading
+                        ? 'animate-pulse bg-zinc-400'
+                        : hasSystemWarning
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-400'
                     )}
                   />
                   <span>
-                    {hasSystemWarning
-                      ? `Perlu Cek Sistem (${activeSystemsCount}/${systemStatuses.length})`
-                      : activeSystemsCount === systemStatuses.length
-                        ? `Semua Sistem Normal (${activeSystemsCount}/${systemStatuses.length})`
-                        : `Sistem Aktif (${activeSystemsCount}/${systemStatuses.length})`}
+                    {isSystemStatusLoading
+                      ? 'Memeriksa sistem...'
+                      : hasSystemWarning
+                        ? `Perlu Cek Sistem (${activeSystemsCount}/${systemStatuses.length})`
+                        : activeSystemsCount === systemStatuses.length
+                          ? `Semua Sistem Normal (${activeSystemsCount}/${systemStatuses.length})`
+                          : `Sistem Aktif (${activeSystemsCount}/${systemStatuses.length})`}
                   </span>
                   <ChevronDown className="size-3 opacity-70" />
                 </button>
@@ -747,48 +855,82 @@ export function AdminPage() {
         </div>
       </header>
 
-      {/* Quick Summary Metrics (compact ~30% reduced height) */}
-      {stats ? (
-        <section
-          aria-label="Ringkasan katalog"
-          className="mb-3.5 grid grid-cols-2 gap-2 sm:mb-4 sm:grid-cols-4 sm:gap-2.5"
-        >
-          <div className="rounded-xl border border-line bg-card px-3 py-2">
-            <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-              Total Konten
-            </p>
-            <p className="mt-1 font-mono text-base leading-none font-semibold text-white sm:text-lg">
-              {stats.totalAll}
-            </p>
+      {/* Quick Summary Metrics (always mounted with fixed value height to prevent layout shift) */}
+      <section
+        aria-label="Ringkasan katalog"
+        className="mb-3.5 grid grid-cols-2 gap-2 sm:mb-4 sm:grid-cols-4 sm:gap-2.5"
+      >
+        <div className="rounded-xl border border-line bg-card px-3 py-2">
+          <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
+            Total Konten
+          </p>
+          <div className="mt-1 flex h-6 items-center sm:h-7">
+            {displayStats ? (
+              <p className="font-mono text-base leading-none font-semibold text-white sm:text-lg">
+                {displayStats.totalAll}
+              </p>
+            ) : (
+              <span
+                aria-hidden="true"
+                className="inline-block h-5 w-10 animate-pulse rounded bg-white/10 sm:h-6"
+              />
+            )}
           </div>
-          <div className="rounded-xl border border-line bg-card px-3 py-2">
-            <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-              Movie / Film
-            </p>
-            <p className="mt-1 font-mono text-base leading-none font-semibold text-indigo-300 sm:text-lg">
-              {stats.totalMovies}
-            </p>
+        </div>
+        <div className="rounded-xl border border-line bg-card px-3 py-2">
+          <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
+            Movie / Film
+          </p>
+          <div className="mt-1 flex h-6 items-center sm:h-7">
+            {displayStats ? (
+              <p className="font-mono text-base leading-none font-semibold text-indigo-300 sm:text-lg">
+                {displayStats.totalMovies}
+              </p>
+            ) : (
+              <span
+                aria-hidden="true"
+                className="inline-block h-5 w-10 animate-pulse rounded bg-white/10 sm:h-6"
+              />
+            )}
           </div>
-          <div className="rounded-xl border border-line bg-card px-3 py-2">
-            <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-              TV Series
-            </p>
-            <p className="mt-1 font-mono text-base leading-none font-semibold text-sky-300 sm:text-lg">
-              {stats.totalTv}
-            </p>
+        </div>
+        <div className="rounded-xl border border-line bg-card px-3 py-2">
+          <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
+            TV Series
+          </p>
+          <div className="mt-1 flex h-6 items-center sm:h-7">
+            {displayStats ? (
+              <p className="font-mono text-base leading-none font-semibold text-sky-300 sm:text-lg">
+                {displayStats.totalTv}
+              </p>
+            ) : (
+              <span
+                aria-hidden="true"
+                className="inline-block h-5 w-10 animate-pulse rounded bg-white/10 sm:h-6"
+              />
+            )}
           </div>
-          <div className="rounded-xl border border-line bg-card px-3 py-2">
-            <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-              Published / Draft
-            </p>
-            <p className="mt-1 font-mono text-base leading-none font-semibold text-emerald-300 sm:text-lg">
-              {stats.totalPublished}
-              <span className="mx-1 text-xs text-zinc-600 sm:text-sm">/</span>
-              <span className="text-xs text-amber-300 sm:text-sm">{stats.totalDraft}</span>
-            </p>
+        </div>
+        <div className="rounded-xl border border-line bg-card px-3 py-2">
+          <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
+            Published / Draft
+          </p>
+          <div className="mt-1 flex h-6 items-center sm:h-7">
+            {displayStats ? (
+              <p className="font-mono text-base leading-none font-semibold text-emerald-300 sm:text-lg">
+                {displayStats.totalPublished}
+                <span className="mx-1 text-xs text-zinc-600 sm:text-sm">/</span>
+                <span className="text-xs text-amber-300 sm:text-sm">{displayStats.totalDraft}</span>
+              </p>
+            ) : (
+              <span
+                aria-hidden="true"
+                className="inline-block h-5 w-14 animate-pulse rounded bg-white/10 sm:h-6"
+              />
+            )}
           </div>
-        </section>
-      ) : null}
+        </div>
+      </section>
 
       {/* Category Tabs (All / Movie / TV) + Search + Status Dropdown + List/Grid Switcher */}
       <section className="mb-4 space-y-2.5 sm:mb-5">
@@ -831,13 +973,21 @@ export function AdminPage() {
                   {typeof tab.count === 'number' ? (
                     <span
                       className={cn(
-                        'rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
+                        'min-w-5 rounded-full px-1.5 py-0.5 text-center font-mono text-[10px] leading-none',
                         active ? 'bg-black/30 text-white' : 'bg-elevated text-zinc-400'
                       )}
                     >
                       {tab.count}
                     </span>
-                  ) : null}
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'inline-block h-4 w-5 animate-pulse rounded-full',
+                        active ? 'bg-black/30' : 'bg-white/10'
+                      )}
+                    />
+                  )}
                 </button>
               );
             })}
@@ -975,22 +1125,29 @@ export function AdminPage() {
           </div>
         </div>
 
-        {/* Active Filter & Result Counter Bar */}
-        {!postsQuery.isLoading && totalItems > 0 ? (
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        {/* Active Filter & Result Counter Bar (fixed h-5 slot prevents ~24px shift on load) */}
+        <div className="flex h-5 items-center justify-between text-xs text-muted-foreground">
+          {postsQuery.isLoading ? (
+            <span
+              aria-hidden="true"
+              className="inline-block h-3.5 w-44 animate-pulse rounded bg-white/10"
+            />
+          ) : totalItems > 0 ? (
             <span>
               Menampilkan <strong className="font-mono text-zinc-200">{rangeStart}</strong>–
               <strong className="font-mono text-zinc-200">{rangeEnd}</strong> dari{' '}
               <strong className="font-mono text-zinc-200">{totalItems}</strong> konten
             </span>
-            {postsQuery.isFetching ? (
-              <span className="inline-flex items-center gap-1.5 text-indigo-300">
-                <Loader2 className="size-3.5 animate-spin" />
-                Memperbarui...
-              </span>
-            ) : null}
-          </div>
-        ) : null}
+          ) : (
+            <span className="text-zinc-500">Menampilkan 0 konten</span>
+          )}
+          {!postsQuery.isLoading && postsQuery.isFetching ? (
+            <span className="inline-flex items-center gap-1.5 text-indigo-300">
+              <Loader2 className="size-3.5 animate-spin" />
+              Memperbarui...
+            </span>
+          ) : null}
+        </div>
       </section>
 
       {/* Content List / Grid */}

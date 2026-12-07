@@ -30,6 +30,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { AuthModalMode } from '@/components/AuthModal';
 import { Badge } from '@/components/ui/badge';
+import { clearAdminDashboardSnapshot } from '@/lib/adminDashboardCache';
 import { fetchAuthSession, fetchCommunityRequests, logoutAccount } from '@/lib/api';
 import { showToast, subscribeAuthPrompt } from '@/lib/uiPrompt';
 import { cn, formatDisplayUsername } from '@/lib/utils';
@@ -148,6 +149,7 @@ export function Navbar() {
   };
 
   const handleLogout = async () => {
+    clearAdminDashboardSnapshot();
     await logoutAccount();
     queryClient.removeQueries({ queryKey: ['admin-vps-jobs'] });
     await Promise.all([
