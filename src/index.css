@@ -135,6 +135,7 @@
 
 @layer base {
   html {
+    color-scheme: dark;
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
@@ -165,6 +166,34 @@
     border-radius: 0.75rem;
     overflow: hidden;
   }
+}
+
+/* Preserve dark-mode input aesthetics when Chrome/Android/Safari password autofill activates */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:active,
+input:autofill,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--color-foreground) !important;
+  caret-color: var(--color-foreground) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--color-card) inset !important;
+  box-shadow: 0 0 0 1000px var(--color-card) inset !important;
+  background-color: var(--color-card) !important;
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+input:-webkit-autofill:focus,
+input:autofill:focus {
+  -webkit-text-fill-color: var(--color-foreground) !important;
+  caret-color: var(--color-foreground) !important;
+  -webkit-box-shadow:
+    0 0 0 1000px var(--color-card) inset,
+    0 0 0 2px rgba(124, 92, 255, 0.25) !important;
+  box-shadow:
+    0 0 0 1000px var(--color-card) inset,
+    0 0 0 2px rgba(124, 92, 255, 0.25) !important;
+  background-color: var(--color-card) !important;
 }
 
 /* Unlayered overrides so Plyr layout & menu rules beat plyr/dist/plyr.css regardless of chunk order */

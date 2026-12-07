@@ -305,6 +305,7 @@ export function AdminPage() {
         queryClient.invalidateQueries({ queryKey: ['admin-posts'] }),
         queryClient.invalidateQueries({ queryKey: ['public-posts'] }),
         queryClient.invalidateQueries({ queryKey: ['catalog-cms'] }),
+        queryClient.invalidateQueries({ queryKey: ['community-requests'] }),
       ]);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menghapus postingan.', 'error');
@@ -1353,6 +1354,7 @@ export function AdminPage() {
           void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
           void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
           void queryClient.invalidateQueries({ queryKey: ['catalog-cms'] });
+          void queryClient.invalidateQueries({ queryKey: ['community-requests'] });
         }}
       />
 

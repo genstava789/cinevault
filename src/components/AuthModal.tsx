@@ -136,13 +136,22 @@ export function AuthForm({
 
   return (
     <Tabs value={mode} onValueChange={handleTabChange} className="w-full">
-      <TabsList className={cn('mb-4 grid w-full grid-cols-2', tabsListClassName)}>
-        <TabsTrigger value="login" className="w-full">
-          <LogIn className="size-3.5" />
+      <TabsList
+        className={cn(
+          'mb-4 grid w-full grid-cols-2 gap-1 rounded-xl border border-line bg-zinc-950/90 p-1 backdrop-blur-none',
+          tabsListClassName
+        )}
+      >
+        <TabsTrigger
+          value="login"
+          className="w-full rounded-lg border border-transparent py-2 text-xs font-medium text-zinc-400 transition-all hover:text-zinc-200 data-[state=active]:border-white/10 data-[state=active]:bg-zinc-800 data-[state=active]:text-white data-[state=active]:shadow-sm sm:text-sm"
+        >
           Masuk
         </TabsTrigger>
-        <TabsTrigger value="register" className="w-full">
-          <UserPlus className="size-3.5" />
+        <TabsTrigger
+          value="register"
+          className="w-full rounded-lg border border-transparent py-2 text-xs font-medium text-zinc-400 transition-all hover:text-zinc-200 data-[state=active]:border-white/10 data-[state=active]:bg-zinc-800 data-[state=active]:text-white data-[state=active]:shadow-sm sm:text-sm"
+        >
           Daftar
         </TabsTrigger>
       </TabsList>
@@ -341,17 +350,30 @@ export function AuthModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-w-sm px-5 pt-4 pb-5 sm:px-6 sm:pb-6"
+        className="max-w-sm px-5 pt-4 pb-5 sm:px-6 sm:pt-5 sm:pb-6"
       >
-        <DialogTitle className="sr-only">
-          {activeMode === 'login' ? 'Masuk' : 'Daftar Akun'}
-        </DialogTitle>
+        {/* Brand Header aligned symmetrically with top-right close button */}
+        <div className="mb-4 flex items-center gap-3 pr-9">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-linear-to-br from-primary-strong to-signal-cyan font-sans text-base font-semibold tracking-[-0.06em] text-white shadow-md shadow-primary/25">
+            L
+          </span>
+          <div className="min-w-0">
+            <DialogTitle className="flex items-center text-[17px] leading-tight font-semibold tracking-[-0.03em]">
+              <span className="text-foreground">Levi</span>
+              <span className="text-signal">Stream</span>
+            </DialogTitle>
+            <p className="mt-0.5 truncate text-xs text-zinc-400">
+              {activeMode === 'login'
+                ? 'Masuk untuk sinkronisasi bookmark & riwayat'
+                : 'Buat akun gratis untuk mulai menyimpan favorit'}
+            </p>
+          </div>
+        </div>
 
         <AuthForm
           mode={activeMode}
           onModeChange={handleModeChange}
           reason={reason}
-          tabsListClassName="mr-10 mb-5 w-auto"
           onSuccess={(user) => {
             onOpenChange(false);
             onSuccess?.(user);

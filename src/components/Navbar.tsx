@@ -4,8 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
   Bookmark,
+  Calendar,
   ChevronRight,
   Film,
+  Globe,
   Heart,
   History,
   House,
@@ -19,6 +21,7 @@ import {
   Shapes,
   ShieldCheck,
   SlidersHorizontal,
+  Star,
   Tv,
   User,
   X,
@@ -27,7 +30,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { AuthModalMode } from '@/components/AuthModal';
 import { Badge } from '@/components/ui/badge';
-import { fetchAuthSession, logoutAccount } from '@/lib/api';
+import { fetchAuthSession, fetchCommunityRequests, logoutAccount } from '@/lib/api';
 import { showToast, subscribeAuthPrompt } from '@/lib/uiPrompt';
 import { cn, formatDisplayUsername } from '@/lib/utils';
 import type { AuthUser } from '@/types/media';
@@ -111,6 +114,31 @@ export function Navbar() {
   const isAdmin = sessionUser?.role === 'admin';
   const isAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
 
+  const adminRequestsQuery = useQuery({
+    queryKey: ['community-requests', 'admin-pending-badge'],
+    queryFn: () => fetchCommunityRequests({ sort: 'newest' }),
+    enabled: isAdmin,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const pendingRequestCount = isAdmin
+    ? (adminRequestsQuery.data ?? []).filter(
+        (req) => !req.available_post_slug && req.status === 'pending'
+      ).length
+    : 0;
+
+  const displayUsername = sessionUser ? formatDisplayUsername(sessionUser.username) : '';
+  const roleLabel = isAdmin ? 'Admin' : 'User';
+  const isRoleNameRedundant = displayUsername.trim().toLowerCase() === roleLabel.toLowerCase();
+  const accountIdentitySubtitle = sessionUser
+    ? sessionUser.email
+      ? sessionUser.email
+      : isAdmin
+        ? `@${sessionUser.username} • Administrator`
+        : `@${sessionUser.username} • Akun Pengguna`
+    : '';
+
   const openAuthModal = (mode: AuthModalMode) => {
     setAuthMounted(true);
     setAuthModalMode(mode);
@@ -131,17 +159,28 @@ export function Navbar() {
     showToast('Anda telah keluar dari akun');
   };
 
-  const desktopNavItems = [
-    { to: '/', label: 'Beranda', icon: House },
-    { to: '/movies', label: 'Film', icon: Film },
-    { to: '/tv', label: 'Serial TV', icon: Tv },
-    { to: '/genre', label: 'Genre', icon: Shapes },
-  ];
-
   const drawerLibraryItems = [
     { to: '/bookmark', label: 'Bookmark', icon: Bookmark },
     { to: '/history', label: 'Riwayat', icon: History },
-    { to: '/request', label: 'Request', icon: MessageSquarePlus },
+    {
+      to: '/request',
+      label: 'Request',
+      icon: MessageSquarePlus,
+      badgeCount: isAdmin ? pendingRequestCount : 0,
+    },
+  ];
+
+  // Complementary mobile drawer discovery shortcuts (non-duplicating Bottom Bar)
+  const drawerQuickExploreItems = [
+    { to: '/movies?sort=release_desc', label: 'Tahun Rilis', icon: Calendar },
+    { to: '/movies?sort=rating_desc', label: 'Rating Tertinggi', icon: Star },
+  ];
+
+  const drawerRegionChips = [
+    { to: '/movies?lang=id', label: 'Indonesia' },
+    { to: '/movies?lang=ko', label: 'Korea' },
+    { to: '/movies?lang=ja', label: 'Jepang' },
+    { to: '/movies?lang=zh', label: 'Mandarin' },
   ];
 
   // Desktop: floating top tabs (browse) + left icon rail (utility / personal)
@@ -154,7 +193,12 @@ export function Navbar() {
 
   const railNavItems = [
     { to: '/', label: 'Beranda', icon: House },
-    { to: '/request', label: 'Request', icon: MessageSquarePlus },
+    {
+      to: '/request',
+      label: 'Request',
+      icon: MessageSquarePlus,
+      badgeCount: isAdmin ? pendingRequestCount : 0,
+    },
     { to: '/bookmark', label: 'Bookmark', icon: Bookmark },
     { to: '/history', label: 'Riwayat', icon: History },
     ...(isAdmin ? [{ to: '/admin', label: 'CMS Studio', icon: LayoutDashboard }] : []),
@@ -168,6 +212,16 @@ export function Navbar() {
   ];
 
   const isNavActive = (to: string) => {
+    const [pathPart, queryPart] = to.split('?');
+    if (queryPart) {
+      if (location.pathname !== pathPart) return false;
+      const targetParams = new URLSearchParams(queryPart);
+      const currentParams = new URLSearchParams(location.search);
+      for (const [k, v] of targetParams.entries()) {
+        if (currentParams.get(k) !== v) return false;
+      }
+      return true;
+    }
     if (to === '/') return location.pathname === '/';
     return location.pathname === to;
   };
@@ -184,22 +238,34 @@ export function Navbar() {
           {isAuthenticated && sessionUser ? (
             <div className="mb-0.5 rounded-xl border border-line bg-white/[0.03] px-3 py-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-semibold text-white">
-                  {formatDisplayUsername(sessionUser.username)}
-                </span>
-                <Badge variant={isAdmin ? 'accent' : 'emerald'}>
-                  {isAdmin ? (
-                    <span className="inline-flex items-center gap-1">
-                      <ShieldCheck className="size-3" />
-                      Admin
-                    </span>
-                  ) : (
-                    'User'
-                  )}
-                </Badge>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-sm font-semibold text-white">
+                    {displayUsername}
+                  </span>
+                  {isAdmin && isRoleNameRedundant ? (
+                    <ShieldCheck
+                      className="size-3.5 shrink-0 text-indigo-400"
+                      aria-label="Administrator"
+                    />
+                  ) : null}
+                </div>
+                {!isRoleNameRedundant ? (
+                  <Badge variant={isAdmin ? 'accent' : 'emerald'}>
+                    {isAdmin ? (
+                      <span className="inline-flex items-center gap-1">
+                        <ShieldCheck className="size-3" />
+                        Admin
+                      </span>
+                    ) : (
+                      'User'
+                    )}
+                  </Badge>
+                ) : null}
               </div>
-              {sessionUser.email ? (
-                <p className="mt-0.5 truncate text-xs text-zinc-400">{sessionUser.email}</p>
+              {accountIdentitySubtitle ? (
+                <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                  {accountIdentitySubtitle}
+                </p>
               ) : null}
             </div>
           ) : (
@@ -246,7 +312,13 @@ export function Navbar() {
                 <MessageSquarePlus className="size-4 shrink-0 text-indigo-400" />
                 <span>Request</span>
               </span>
-              <ChevronRight className="size-3.5 text-zinc-500" />
+              {isAdmin && pendingRequestCount > 0 ? (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-amber-400/40 bg-amber-500/20 px-1.5 font-mono text-[10px] font-semibold text-amber-200">
+                  {pendingRequestCount > 99 ? '99+' : pendingRequestCount}
+                </span>
+              ) : (
+                <ChevronRight className="size-3.5 text-zinc-500" />
+              )}
             </Link>
           </DropdownMenuPrimitive.Item>
 
@@ -301,11 +373,17 @@ export function Navbar() {
   const railTip =
     'pointer-events-none absolute left-full z-50 ml-3 -translate-x-1 rounded-md border border-line bg-card px-2 py-1.5 font-mono text-[10px] leading-none font-medium tracking-wider whitespace-nowrap text-foreground uppercase opacity-0 shadow-xl transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100';
 
-  const avatarInitial = sessionUser ? formatDisplayUsername(sessionUser.username).charAt(0) : '';
+  const avatarInitial = sessionUser ? displayUsername.charAt(0) : '';
 
-  const renderDrawerNavItem = (item: { to: string; label: string; icon: typeof House }) => {
+  const renderDrawerNavItem = (item: {
+    to: string;
+    label: string;
+    icon: typeof House;
+    badgeCount?: number;
+  }) => {
     const Icon = item.icon;
     const active = isNavActive(item.to);
+    const hasBadge = typeof item.badgeCount === 'number' && item.badgeCount > 0;
     return (
       <Link
         key={item.to}
@@ -313,18 +391,36 @@ export function Navbar() {
         onClick={() => setDrawerOpen(false)}
         aria-current={active ? 'page' : undefined}
         className={cn(
-          'group flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors',
-          active ? 'bg-primary/15 text-white' : 'text-zinc-300 hover:bg-white/6 hover:text-white'
+          'group relative flex items-center gap-3 overflow-hidden rounded-xl border px-3 py-2.5 text-sm transition-all',
+          active
+            ? 'border-indigo-400/35 bg-indigo-500/18 font-semibold text-white shadow-sm shadow-indigo-950/50'
+            : 'border-transparent font-medium text-zinc-300 hover:bg-white/6 hover:text-white'
         )}
       >
+        {active ? (
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-indigo-400 shadow-[0_0_8px_rgba(124,92,255,0.85)]"
+          />
+        ) : null}
         <Icon
           className={cn(
             'size-[18px] shrink-0 transition-colors',
             active ? 'text-indigo-300' : 'text-zinc-400 group-hover:text-zinc-200'
           )}
-          strokeWidth={1.75}
+          strokeWidth={active ? 2 : 1.75}
         />
-        <span>{item.label}</span>
+        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        {hasBadge ? (
+          <span
+            aria-label={`${item.badgeCount} permintaan menunggu diproses`}
+            className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border border-amber-400/45 bg-amber-500/20 px-1.5 font-mono text-[10px] font-semibold text-amber-200"
+          >
+            {item.badgeCount! > 99 ? '99+' : item.badgeCount}
+          </span>
+        ) : active ? (
+          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-indigo-400" />
+        ) : null}
       </Link>
     );
   };
@@ -401,6 +497,10 @@ export function Navbar() {
           {railNavItems.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.to);
+            const railBadge =
+              'badgeCount' in item && typeof item.badgeCount === 'number' && item.badgeCount > 0
+                ? item.badgeCount
+                : 0;
             return (
               <Link
                 key={item.to}
@@ -413,7 +513,14 @@ export function Navbar() {
                   <span className="absolute -left-[14px] h-5 w-[3px] rounded-r-full bg-primary" />
                 ) : null}
                 <Icon className={cn('size-5', active && 'fill-current')} strokeWidth={1.75} />
-                <span className={railTip}>{item.label}</span>
+                {railBadge > 0 ? (
+                  <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-bold text-black ring-2 ring-background">
+                    {railBadge > 9 ? '9+' : railBadge}
+                  </span>
+                ) : null}
+                <span className={railTip}>
+                  {railBadge > 0 ? `${item.label} (${railBadge})` : item.label}
+                </span>
               </Link>
             );
           })}
@@ -550,27 +657,44 @@ export function Navbar() {
             aria-describedby={undefined}
             className="fixed inset-y-0 right-0 z-50 flex h-dvh w-[min(19rem,84vw)] flex-col overflow-hidden rounded-l-2xl border-l border-line bg-card/95 text-zinc-100 shadow-2xl shadow-black/80 backdrop-blur-2xl focus:outline-none"
           >
-            {/* Account / Login Header (replaces LeviStream wordmark) */}
-            <div className="shrink-0 border-b border-line px-4 py-3">
+            {/* Account / Login Header */}
+            <div className="shrink-0 border-b border-line px-4 py-3.5">
               {isAuthenticated && sessionUser ? (
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="relative grid size-9 shrink-0 place-items-center rounded-full border border-line bg-elevated font-mono text-xs font-semibold text-foreground uppercase">
+                    <span
+                      className={cn(
+                        'relative grid size-10 shrink-0 place-items-center rounded-full border font-mono text-xs font-semibold uppercase',
+                        isAdmin
+                          ? 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200'
+                          : 'border-line bg-elevated text-foreground'
+                      )}
+                    >
                       {avatarInitial}
                       <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-400" />
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <DialogPrimitive.Title className="truncate text-sm font-semibold text-white">
-                          {formatDisplayUsername(sessionUser.username)}
+                          {displayUsername}
                         </DialogPrimitive.Title>
-                        <Badge variant={isAdmin ? 'accent' : 'emerald'}>
-                          {isAdmin ? 'Admin' : 'User'}
-                        </Badge>
+                        {isAdmin && isRoleNameRedundant ? (
+                          <ShieldCheck
+                            className="size-3.5 shrink-0 text-indigo-400"
+                            aria-label="Administrator"
+                          />
+                        ) : !isRoleNameRedundant ? (
+                          <Badge
+                            variant={isAdmin ? 'accent' : 'emerald'}
+                            className="px-1.5 py-0 text-[10px]"
+                          >
+                            {roleLabel}
+                          </Badge>
+                        ) : null}
                       </div>
-                      {sessionUser.email ? (
-                        <p className="truncate text-[11px] text-zinc-400">{sessionUser.email}</p>
-                      ) : null}
+                      <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                        {accountIdentitySubtitle}
+                      </p>
                     </div>
                   </div>
                   <DialogPrimitive.Close
@@ -581,11 +705,17 @@ export function Navbar() {
                   </DialogPrimitive.Close>
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <DialogPrimitive.Title className="text-sm font-semibold text-white">
-                      Masuk Akun
-                    </DialogPrimitive.Title>
+                    <div className="flex items-center gap-2">
+                      <span className="grid size-7 place-items-center rounded-lg bg-linear-to-br from-primary-strong to-signal-cyan font-sans text-xs font-semibold tracking-[-0.06em] text-white">
+                        L
+                      </span>
+                      <DialogPrimitive.Title className="text-sm font-semibold text-white">
+                        <span>Levi</span>
+                        <span className="text-signal">Stream</span>
+                      </DialogPrimitive.Title>
+                    </div>
                     <DialogPrimitive.Close
                       aria-label="Tutup menu"
                       className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/8 hover:text-white"
@@ -600,7 +730,7 @@ export function Navbar() {
                         setDrawerOpen(false);
                         openAuthModal('login');
                       }}
-                      className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary-strong px-3 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
+                      className="inline-flex h-8.5 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary-strong px-3 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
                     >
                       <LogIn className="size-3.5" />
                       Masuk
@@ -611,7 +741,7 @@ export function Navbar() {
                         setDrawerOpen(false);
                         openAuthModal('register');
                       }}
-                      className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-line bg-white/4 px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:bg-white/8 hover:text-white"
+                      className="inline-flex h-8.5 cursor-pointer items-center justify-center rounded-lg border border-line bg-white/4 px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:bg-white/8 hover:text-white"
                     >
                       Daftar
                     </button>
@@ -620,16 +750,9 @@ export function Navbar() {
               )}
             </div>
 
-            <div className="flex-1 overflow-y-auto px-3 py-2.5">
+            <div className="flex-1 overflow-y-auto px-3 py-3">
               <section className="space-y-0.5">
-                <p className="px-3 pb-1 eyebrow">Jelajahi</p>
-                {desktopNavItems.map(renderDrawerNavItem)}
-              </section>
-
-              <div className="my-2 h-px bg-line" />
-
-              <section className="space-y-0.5">
-                <p className="px-3 pb-1 eyebrow">Pustaka &amp; Aktivitas</p>
+                <p className="px-3 pb-1.5 eyebrow">Pustaka &amp; Aktivitas</p>
                 {drawerLibraryItems.map(renderDrawerNavItem)}
                 <button
                   type="button"
@@ -637,10 +760,10 @@ export function Navbar() {
                     setDrawerOpen(false);
                     openDonate(true);
                   }}
-                  className="group flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/6 hover:text-white"
+                  className="group flex w-full cursor-pointer items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/6 hover:text-white"
                 >
                   <Heart
-                    className="size-[18px] shrink-0 text-zinc-400 transition-colors group-hover:text-zinc-200"
+                    className="size-[18px] shrink-0 text-zinc-400 transition-colors group-hover:text-rose-300"
                     strokeWidth={1.75}
                   />
                   <span>Donasi</span>
@@ -649,9 +772,9 @@ export function Navbar() {
 
               {isAdmin ? (
                 <>
-                  <div className="my-2 h-px bg-line" />
+                  <div className="my-2.5 h-px bg-line" />
                   <section className="space-y-0.5">
-                    <p className="px-3 pb-1 eyebrow">Pengelolaan</p>
+                    <p className="px-3 pb-1.5 eyebrow">Pengelolaan</p>
                     {renderDrawerNavItem({
                       to: '/admin',
                       label: 'CMS Studio',
@@ -660,6 +783,42 @@ export function Navbar() {
                   </section>
                 </>
               ) : null}
+
+              <div className="my-2.5 h-px bg-line" />
+
+              <section className="space-y-1">
+                <p className="px-3 pb-1 eyebrow">Jelajahi Cepat</p>
+                <div className="space-y-0.5">
+                  {drawerQuickExploreItems.map(renderDrawerNavItem)}
+                </div>
+
+                <div className="px-3 pt-2">
+                  <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                    <Globe className="size-3.5 text-zinc-500" />
+                    Negara &amp; Bahasa
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {drawerRegionChips.map((chip) => {
+                      const active = isNavActive(chip.to);
+                      return (
+                        <Link
+                          key={chip.to}
+                          to={chip.to}
+                          onClick={() => setDrawerOpen(false)}
+                          className={cn(
+                            'rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition-colors',
+                            active
+                              ? 'border-indigo-400/45 bg-indigo-500/18 text-white'
+                              : 'border-line bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:bg-white/6 hover:text-white'
+                          )}
+                        >
+                          {chip.label}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
             </div>
 
             {isAuthenticated && sessionUser ? (
