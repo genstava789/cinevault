@@ -475,6 +475,23 @@ export interface VpsMediaProbe {
   }[];
 }
 
+export interface VpsCropdetectResult {
+  recommendedCrop: string | null;
+  hasBlackBars: boolean;
+  sourceWidth: number | null;
+  sourceHeight: number | null;
+  durationSec: number | null;
+  sampleStartSec: number;
+  sampleDurationSec: number;
+  sampleWindowLabel: string;
+  windowAdjusted: boolean;
+  windowNote: string | null;
+  samplesCount: number;
+  rawLines: string[];
+  outputText: string;
+  summary: string;
+}
+
 export interface VpsJobResult {
   relPath: string;
   name: string;
@@ -486,6 +503,7 @@ export interface VpsJobResult {
   s3Bucket?: string | null;
   s3Key?: string | null;
   cropApplied?: string | null;
+  cropdetect?: VpsCropdetectResult | null;
   burnedSubtitle?: string | null;
   autoApplied?: boolean;
   autoApplyPostId?: number | null;
@@ -498,7 +516,13 @@ export interface VpsJobResult {
 
 export interface VpsJobRecord {
   id: string;
-  kind: 'import_url' | 'import_gdrive' | 'import_s3' | 'process_video' | string;
+  kind:
+    | 'import_url'
+    | 'import_gdrive'
+    | 'import_s3'
+    | 'process_video'
+    | 'cropdetect_check'
+    | string;
   title?: string;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   stage: string;

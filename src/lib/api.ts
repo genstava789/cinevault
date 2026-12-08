@@ -1449,6 +1449,33 @@ export async function startVpsEncodeProcess(input: StartVpsEncodeInput): Promise
   return data.job;
 }
 
+export interface StartVpsCropdetectInput {
+  source: StartVpsEncodeInput['source'];
+  startSeconds?: number;
+  durationSeconds?: number;
+  label?: string;
+}
+
+export async function startVpsCropdetectCheck(
+  input: StartVpsCropdetectInput
+): Promise<VpsJobRecord> {
+  const res = await fetch(buildUrl('/api/admin/vps/process/cropdetect'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    job?: VpsJobRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.job) {
+    throw new Error(data.error || 'Gagal memulai pemeriksaan cropdetect di VPS.');
+  }
+  return data.job;
+}
+
 export async function fetchVpsJobStatus(jobId: string): Promise<VpsJobRecord> {
   const res = await fetch(buildUrl(`/api/admin/vps/jobs/${encodeURIComponent(jobId)}`), {
     credentials: 'include',

@@ -23,15 +23,18 @@ from pydantic import BaseModel, Field
 
 from .job_store import JobStore, TrackedJob
 from .media_tools import (
+    assert_public_hostname,
     detect_tools,
     download_from_google_drive,
     download_url_with_aria2c,
     get_disk_stats,
     probe_media_file,
     process_video_with_tools,
+    run_manual_cropdetect,
     upload_file_to_google_drive,
 )
 from .s3_client import (
+    build_s3_presigned_get_url,
     download_from_s3,
     encode_s3_key,
     is_valid_s3_bucket_name,
@@ -55,6 +58,7 @@ from .validators import (
     resolve_safe_media_path,
     sanitize_base_filename,
     summarize_media_dir,
+    validate_external_download_url,
     validate_subtitle_content,
 )
 
@@ -484,6 +488,15 @@ class ProcessEncodeRequest(BaseModel):
 
 class ProbeRequest(BaseModel):
     relPath: str = Field(..., min_length=1, max_length=512)
+
+
+class ProcessCropdetectRequest(BaseModel):
+    source: ProcessSource
+    startSeconds: float = Field(default=240.0, ge=0.0, le=36000.0)
+    durationSeconds: float = Field(default=10.0, ge=1.0, le=30.0)
+    label: str | None = Field(default=None, max_length=180)
+    gdriveRefreshUrl: str | None = None
+    callbackToken: str | None = None
 
 
 class DeleteVpsFilesRequest(BaseModel):
@@ -1588,6 +1601,297 @@ async def vps_process_encode(payload: ProcessEncodeRequest, request: Request) ->
             else None
         ),
     )
+    return {"ok": True, "jobId": job.id, "job": job.to_dict()}
+
+
+@app.post("/api/vps/process/cropdetect", status_code=202, dependencies=[Depends(require_vps_auth)])
+async def vps_process_cropdetect(
+    payload: ProcessCropdetectRequest, request: Request
+) -> dict[str, Any]:
+    if job_store.count_queued() >= MAX_QUEUED_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Antrian tugas VPS penuh (maksimal {MAX_QUEUED_JOBS} tugas menunggu). Mohon tunggu beberapa tugas selesai.",
+        )
+
+    public_base = _get_public_base(request)
+    src = payload.source
+    src_type = src.type
+    src_rel_path = (src.relPath or "").strip()
+    src_url = (src.url or "").strip()
+
+    if src_type == "url" and src_url:
+        local_rel = parse_vps_stream_rel_path(src_url, public_base)
+        if local_rel:
+            src_type = "vps"
+            src_rel_path = local_rel
+
+    if src_type == "vps":
+        ok, check_path, err_or_rel = resolve_safe_media_path(MEDIA_DIR, src_rel_path)
+        if not ok or check_path is None or not err_or_rel or not check_path.is_file():
+            raise HTTPException(
+                status_code=400,
+                detail=err_or_rel if not ok else "File lokal VPS tidak ditemukan.",
+            )
+    elif src_type == "gdrive":
+        if not src.fileId or not src.accessToken:
+            raise HTTPException(
+                status_code=400,
+                detail="Parameter fileId dan accessToken Google Drive tidak lengkap.",
+            )
+    elif src_type == "s3":
+        if not src.bucket or not src.key or not src.s3Config:
+            raise HTTPException(
+                status_code=400,
+                detail="Parameter bucket, key, dan s3Config sumber S3 tidak lengkap.",
+            )
+        if not is_valid_s3_bucket_name(src.bucket) or not sanitize_s3_key(src.key):
+            raise HTTPException(status_code=400, detail="Bucket atau key sumber S3 tidak valid.")
+    elif src_type == "url":
+        if not src_url:
+            raise HTTPException(status_code=400, detail="URL sumber video wajib diisi.")
+        url_ok, url_or_err, _ = validate_external_download_url(src_url)
+        if not url_ok:
+            raise HTTPException(status_code=400, detail=url_or_err)
+
+    raw_target_name = (
+        (payload.label or "").strip()
+        or (src.fileName or "").strip()
+        or (Path(src.key).name if src.key else "")
+        or (Path(src_rel_path).name if src_rel_path else "")
+        or (Path(unquote(src_url.split("?")[0])).name if src_url else "")
+        or "Video"
+    )
+    job = _create_job(
+        "cropdetect_check",
+        "Menyiapkan pemeriksaan cropdetect manual...",
+        title=f"Cek Cropdetect • {raw_target_name[:85]}",
+        crop_black_bars=True,
+        output_destination="vps",
+    )
+
+    async def _fetch_fresh_gdrive_token(fallback_token: str | None = None) -> str:
+        fallback = (fallback_token or "").strip()
+        if payload.gdriveRefreshUrl and payload.callbackToken:
+            try:
+                import httpx
+
+                async with httpx.AsyncClient(timeout=12.0) as client:
+                    resp = await client.post(
+                        payload.gdriveRefreshUrl,
+                        headers={"Authorization": f"Bearer {payload.callbackToken}"},
+                    )
+                    if resp.status_code == 200:
+                        data = resp.json() or {}
+                        fresh = str(data.get("accessToken") or "").strip()
+                        if fresh:
+                            return fresh
+            except Exception:
+                pass
+        return fallback
+
+    async def _run() -> None:
+        temp_work_dir: Path | None = None
+        try:
+            probe: dict[str, Any] | None = None
+            crop_res: dict[str, Any] | None = None
+            resolved_name = raw_target_name
+
+            if src_type == "vps":
+                _, resolved_abs, _ = resolve_safe_media_path(MEDIA_DIR, src_rel_path)
+                assert resolved_abs is not None
+                resolved_name = resolved_abs.name
+                _update_job(job, stage="Membaca metadata video (ffprobe)...", progress=15)
+                probe = await probe_media_file(resolved_abs)
+                crop_res = await run_manual_cropdetect(
+                    source_input=resolved_abs,
+                    probe=probe,
+                    cancel_event=job.cancel_event,
+                    start_sec=payload.startSeconds,
+                    sample_duration_sec=payload.durationSeconds,
+                    on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+                )
+            elif src_type == "gdrive":
+                gdrive_token = await _fetch_fresh_gdrive_token(src.accessToken)
+                drive_url = (
+                    f"https://www.googleapis.com/drive/v3/files/{quote((src.fileId or '').strip(), safe='')}"
+                    "?alt=media&acknowledgeAbuse=true&supportsAllDrives=true"
+                )
+                auth_headers = {"Authorization": f"Bearer {gdrive_token}"}
+                try:
+                    _update_job(job, stage="Memeriksa metadata Google Drive (remote seek)...", progress=15)
+                    probe = await probe_media_file(drive_url, headers=auth_headers, timeout_sec=25.0)
+                    crop_res = await run_manual_cropdetect(
+                        source_input=drive_url,
+                        probe=probe,
+                        cancel_event=job.cancel_event,
+                        start_sec=payload.startSeconds,
+                        sample_duration_sec=payload.durationSeconds,
+                        headers=auth_headers,
+                        timeout_sec=45.0,
+                        on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+                    )
+                except Exception:
+                    if job.cancel_event.is_set():
+                        raise
+                    temp_work_dir = WORK_DIR / job.id
+                    dl_cb = _make_phase_progress_updater(job, lambda pct: int(pct * 0.65))
+                    copied = await download_from_google_drive(
+                        file_id=(src.fileId or "").strip(),
+                        file_name=(src.fileName or "gdrive-video").strip(),
+                        extension=src.extension or "mp4",
+                        access_token=gdrive_token,
+                        target_dir=temp_work_dir,
+                        cancel_event=job.cancel_event,
+                        on_progress=dl_cb,
+                    )
+                    probe = copied["probe"]
+                    crop_res = await run_manual_cropdetect(
+                        source_input=copied["absPath"],
+                        probe=probe,
+                        cancel_event=job.cancel_event,
+                        start_sec=payload.startSeconds,
+                        sample_duration_sec=payload.durationSeconds,
+                        on_progress=lambda st, pct: _update_job(
+                            job,
+                            stage=st,
+                            progress=65 + int((pct or 50) * 0.3),
+                        ),
+                    )
+            elif src_type == "s3":
+                assert src.s3Config is not None
+                clean_s3_key = sanitize_s3_key(src.key or "")
+                assert clean_s3_key is not None
+                presigned_url = build_s3_presigned_get_url(
+                    endpoint=src.s3Config.endpoint,
+                    region=src.s3Config.region,
+                    bucket=(src.bucket or "").strip(),
+                    key=clean_s3_key,
+                    access_key_id=src.s3Config.accessKeyId,
+                    secret_access_key=src.s3Config.secretAccessKey,
+                    force_path_style=src.s3Config.forcePathStyle,
+                    expires_seconds=600,
+                )
+                try:
+                    _update_job(job, stage="Memeriksa metadata S3 Bucket (remote seek)...", progress=15)
+                    probe = await probe_media_file(presigned_url, timeout_sec=25.0)
+                    crop_res = await run_manual_cropdetect(
+                        source_input=presigned_url,
+                        probe=probe,
+                        cancel_event=job.cancel_event,
+                        start_sec=payload.startSeconds,
+                        sample_duration_sec=payload.durationSeconds,
+                        timeout_sec=45.0,
+                        on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+                    )
+                except Exception:
+                    if job.cancel_event.is_set():
+                        raise
+                    temp_work_dir = WORK_DIR / job.id
+                    dl_cb = _make_phase_progress_updater(job, lambda pct: int(pct * 0.65))
+                    copied = await download_from_s3(
+                        endpoint=src.s3Config.endpoint,
+                        region=src.s3Config.region,
+                        access_key_id=src.s3Config.accessKeyId,
+                        secret_access_key=src.s3Config.secretAccessKey,
+                        bucket=(src.bucket or "").strip(),
+                        key=clean_s3_key,
+                        file_name=(src.fileName or Path(clean_s3_key).name).strip(),
+                        extension=src.extension or "mp4",
+                        force_path_style=src.s3Config.forcePathStyle,
+                        target_dir=temp_work_dir,
+                        cancel_event=job.cancel_event,
+                        on_progress=dl_cb,
+                    )
+                    probe = copied["probe"]
+                    crop_res = await run_manual_cropdetect(
+                        source_input=copied["absPath"],
+                        probe=probe,
+                        cancel_event=job.cancel_event,
+                        start_sec=payload.startSeconds,
+                        sample_duration_sec=payload.durationSeconds,
+                        on_progress=lambda st, pct: _update_job(
+                            job,
+                            stage=st,
+                            progress=65 + int((pct or 50) * 0.3),
+                        ),
+                    )
+            else:
+                ok_url, normalized_url, hostname = validate_external_download_url(src_url)
+                if not ok_url:
+                    raise ValueError(normalized_url)
+                await assert_public_hostname(hostname)
+                try:
+                    _update_job(job, stage="Memeriksa metadata URL video (remote seek)...", progress=15)
+                    probe = await probe_media_file(normalized_url, timeout_sec=25.0)
+                    crop_res = await run_manual_cropdetect(
+                        source_input=normalized_url,
+                        probe=probe,
+                        cancel_event=job.cancel_event,
+                        start_sec=payload.startSeconds,
+                        sample_duration_sec=payload.durationSeconds,
+                        timeout_sec=45.0,
+                        on_progress=lambda st, pct: _update_job(job, stage=st, progress=pct),
+                    )
+                except Exception:
+                    if job.cancel_event.is_set():
+                        raise
+                    temp_work_dir = WORK_DIR / job.id
+                    dl_cb = _make_phase_progress_updater(job, lambda pct: int(pct * 0.65))
+                    downloaded = await download_url_with_aria2c(
+                        url=normalized_url,
+                        target_dir=temp_work_dir,
+                        preferred_name=None,
+                        cancel_event=job.cancel_event,
+                        on_progress=dl_cb,
+                    )
+                    probe = downloaded["probe"]
+                    crop_res = await run_manual_cropdetect(
+                        source_input=downloaded["absPath"],
+                        probe=probe,
+                        cancel_event=job.cancel_event,
+                        start_sec=payload.startSeconds,
+                        sample_duration_sec=payload.durationSeconds,
+                        on_progress=lambda st, pct: _update_job(
+                            job,
+                            stage=st,
+                            progress=65 + int((pct or 50) * 0.3),
+                        ),
+                    )
+
+            assert probe is not None and crop_res is not None
+            detected_ext = "mkv" if "matroska" in probe.get("formatName", "") else "mp4"
+            done_stage = f"Cropdetect selesai: {crop_res['summary']}"
+            _update_job(
+                job,
+                status="completed",
+                stage=done_stage,
+                progress=100,
+                completed_at=datetime.now(UTC).isoformat(),
+                result={
+                    "relPath": src_rel_path if src_type == "vps" else "",
+                    "name": resolved_name,
+                    "extension": detected_ext,
+                    "sizeBytes": int(probe.get("sizeBytes") or 0),
+                    "streamUrl": "",
+                    "cropApplied": crop_res["recommendedCrop"],
+                    "cropdetect": crop_res,
+                    "probe": probe,
+                },
+            )
+        except Exception as exc:
+            _update_job(
+                job,
+                status="cancelled" if job.cancel_event.is_set() else "failed",
+                stage="Dibatalkan" if job.cancel_event.is_set() else "Pemeriksaan cropdetect gagal",
+                completed_at=datetime.now(UTC).isoformat(),
+                error=str(exc) or "Gagal memeriksa cropdetect video di VPS.",
+            )
+        finally:
+            if temp_work_dir:
+                shutil.rmtree(temp_work_dir, ignore_errors=True)
+
+    _enqueue_job(job, _run)
     return {"ok": True, "jobId": job.id, "job": job.to_dict()}
 
 

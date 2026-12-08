@@ -4578,6 +4578,147 @@ app.post('/api/admin/vps/process/encode', async (c) => {
   return c.json(res.data, 202);
 });
 
+app.post('/api/admin/vps/process/cropdetect', async (c) => {
+  if (!isAllowedOrigin(c)) {
+    return c.json({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  const auth = await requireAdminSession(c);
+  if (!auth.ok) {
+    return c.json({ error: auth.error }, auth.status);
+  }
+
+  const rawBody = await c.req
+    .json<Record<string, unknown>>()
+    .catch((): Record<string, unknown> => ({}));
+  const rawSource =
+    rawBody.source && typeof rawBody.source === 'object'
+      ? ({ ...(rawBody.source as Record<string, unknown>) } as Record<string, unknown>)
+      : null;
+
+  if (!rawSource || !['vps', 'gdrive', 's3', 'url'].includes(String(rawSource.type || ''))) {
+    return c.json({ error: 'Sumber video tidak valid (pilih vps, gdrive, s3, atau url).' }, 400);
+  }
+
+  if (rawSource.type === 'url' && typeof rawSource.url === 'string') {
+    const gdriveDetected = extractGdriveInfoFromStreamUrl(rawSource.url);
+    const s3Detected = !gdriveDetected ? extractS3InfoFromStreamUrl(rawSource.url) : null;
+    if (gdriveDetected) {
+      rawSource.type = 'gdrive';
+      rawSource.fileId = gdriveDetected.fileId;
+      rawSource.fileName = gdriveDetected.fileName;
+      rawSource.extension = gdriveDetected.extension;
+      delete rawSource.url;
+    } else if (s3Detected) {
+      rawSource.type = 's3';
+      rawSource.bucket = s3Detected.bucket;
+      rawSource.key = s3Detected.key;
+      rawSource.fileName = s3Detected.fileName;
+      rawSource.extension = s3Detected.extension;
+      delete rawSource.url;
+    } else {
+      const cleanUrl = rawSource.url.trim();
+      if (!isSafeHttpUrl(cleanUrl)) {
+        return c.json({ error: 'URL sumber video harus berupa URL http/https yang valid.' }, 400);
+      }
+      if (isBlockedInternalHostname(new URL(cleanUrl).hostname)) {
+        return c.json({ error: 'Host internal/lokal tidak diizinkan.' }, 403);
+      }
+      rawSource.url = cleanUrl;
+    }
+  }
+
+  let allowGdriveRefresh = false;
+  if (rawSource.type === 'gdrive') {
+    const fileId = typeof rawSource.fileId === 'string' ? rawSource.fileId.trim() : '';
+    if (!isValidDriveFileId(fileId)) {
+      return c.json({ error: 'ID file Google Drive tidak valid.' }, 400);
+    }
+    const tokenResult = await getValidGdriveAccessToken(c.env);
+    if (!tokenResult.ok) {
+      return c.json({ ok: false, code: tokenResult.code, error: tokenResult.error }, 401);
+    }
+    rawSource.accessToken = tokenResult.accessToken;
+    allowGdriveRefresh = hasGdriveUploadScope(tokenResult.tokens.scope);
+  }
+
+  if (rawSource.type === 's3') {
+    const bucket = typeof rawSource.bucket === 'string' ? rawSource.bucket.trim() : '';
+    const cleanKey = sanitizeS3Key(typeof rawSource.key === 'string' ? rawSource.key : '');
+    if (!isValidS3BucketName(bucket)) {
+      return c.json({ error: 'Nama bucket S3 sumber tidak valid.' }, 400);
+    }
+    if (!cleanKey) {
+      return c.json({ error: 'Key file S3 sumber tidak valid.' }, 400);
+    }
+    const ext = extractS3VideoExtension(cleanKey);
+    if (!ext) {
+      return c.json({ error: 'Hanya file video .mp4 dan .mkv dari S3 yang dapat diproses.' }, 400);
+    }
+    const s3Cfg = await getResolvedS3Config(c.env);
+    if (!isS3ConfigReady(s3Cfg)) {
+      return c.json(
+        { ok: false, error: 'S3 Bucket belum dikonfigurasi di Pengaturan Global CMS.' },
+        503
+      );
+    }
+    rawSource.bucket = bucket;
+    rawSource.key = cleanKey;
+    rawSource.fileName =
+      typeof rawSource.fileName === 'string' && rawSource.fileName.trim()
+        ? rawSource.fileName.trim()
+        : cleanKey.split('/').pop() || `s3-video.${ext}`;
+    rawSource.extension = ext;
+    rawSource.s3Config = {
+      endpoint: s3Cfg.endpoint,
+      region: s3Cfg.region,
+      accessKeyId: s3Cfg.accessKeyId,
+      secretAccessKey: s3Cfg.secretAccessKey,
+      forcePathStyle: s3Cfg.forcePathStyle,
+    };
+  }
+
+  const rawStart = Number(rawBody.startSeconds);
+  const startSeconds =
+    Number.isFinite(rawStart) && rawStart >= 0 && rawStart <= 36_000 ? rawStart : 240;
+  const rawDuration = Number(rawBody.durationSeconds);
+  const durationSeconds =
+    Number.isFinite(rawDuration) && rawDuration >= 1 && rawDuration <= 30 ? rawDuration : 10;
+  const label =
+    typeof rawBody.label === 'string' && rawBody.label.trim()
+      ? rawBody.label.trim().slice(0, 180)
+      : undefined;
+
+  const config = await getResolvedVpsConfig(c.env);
+  const requestOrigin = new URL(c.req.url).origin;
+  const callbackSecret = getJwtSecret(c.env) || config.apiKey;
+  let callbackToken: string | undefined;
+  let gdriveRefreshUrl: string | undefined;
+
+  if (callbackSecret && allowGdriveRefresh) {
+    callbackToken = await signVpsCallbackToken({ allowGdriveRefresh: true }, callbackSecret);
+    gdriveRefreshUrl = `${requestOrigin}/api/internal/vps/gdrive-token`;
+  }
+
+  const res = await callVpsApi(config, '/api/vps/process/cropdetect', {
+    method: 'POST',
+    body: {
+      source: rawSource,
+      startSeconds,
+      durationSeconds,
+      ...(label ? { label } : {}),
+      ...(callbackToken ? { callbackToken } : {}),
+      ...(gdriveRefreshUrl ? { gdriveRefreshUrl } : {}),
+    },
+    timeoutMs: 20_000,
+  });
+
+  c.header('Cache-Control', 'no-store');
+  if (!res.ok) {
+    return c.json({ ok: false, code: res.code, error: res.error }, res.status);
+  }
+  return c.json(res.data, 202);
+});
+
 // ---------- Internal Signed Callbacks from VPS Backend (Auto-Apply URL & Drive Token Refresh) ----------
 
 app.post('/api/internal/vps/gdrive-token', async (c) => {

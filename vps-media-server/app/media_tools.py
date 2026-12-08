@@ -19,10 +19,12 @@ from .validators import (
     ALLOWED_AUDIO_BITRATES,
     BURNABLE_SUBTITLE_EXTENSIONS,
     compute_encode_eta,
+    format_media_timestamp,
     is_blocked_internal_host,
     is_valid_drive_file_id,
     normalize_subtitle_lang,
     parse_ffmpeg_speed,
+    resolve_cropdetect_window,
     sanitize_base_filename,
     select_safe_crop_filter,
     validate_external_download_url,
@@ -93,21 +95,46 @@ async def assert_public_hostname(hostname: str) -> None:
             )
 
 
-async def probe_media_file(abs_path: Path) -> dict[str, Any]:
+def _format_ffmpeg_headers_arg(headers: dict[str, str] | None) -> str | None:
+    if not headers:
+        return None
+    lines: list[str] = []
+    for k, v in headers.items():
+        clean_k = re.sub(r"[\r\n:]+", "", str(k)).strip()
+        clean_v = re.sub(r"[\r\n]+", "", str(v)).strip()
+        if clean_k and clean_v:
+            lines.append(f"{clean_k}: {clean_v}")
+    if not lines:
+        return None
+    return "\r\n".join(lines) + "\r\n"
+
+
+async def probe_media_file(
+    abs_path: Path | str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout_sec: float = 30.0,
+) -> dict[str, Any]:
+    cmd = ["ffprobe", "-v", "error"]
+    hdr_arg = _format_ffmpeg_headers_arg(headers)
+    if hdr_arg:
+        cmd.extend(["-headers", hdr_arg])
+    cmd.extend(
+        [
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            str(abs_path),
+        ]
+    )
     proc = await asyncio.create_subprocess_exec(
-        "ffprobe",
-        "-v",
-        "error",
-        "-print_format",
-        "json",
-        "-show_format",
-        "-show_streams",
-        str(abs_path),
+        *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
     except TimeoutError as exc:
         proc.kill()
         await proc.wait()
@@ -529,6 +556,178 @@ async def download_from_google_drive(
 _CROPDETECT_RE = re.compile(r"crop=(\d+):(\d+):(\d+):(\d+)")
 
 
+def _pick_representative_crop_lines(lines: list[str], limit: int = 8) -> list[str]:
+    if len(lines) <= limit:
+        return lines
+    # Keep first, evenly spaced middle samples, and last line for readable diagnostic output
+    step = (len(lines) - 1) / float(limit - 1)
+    indices = sorted({int(round(i * step)) for i in range(limit)})
+    return [lines[idx] for idx in indices]
+
+
+async def run_manual_cropdetect(
+    *,
+    source_input: Path | str,
+    probe: dict[str, Any],
+    cancel_event: asyncio.Event,
+    start_sec: float = 240.0,
+    sample_duration_sec: float = 10.0,
+    headers: dict[str, str] | None = None,
+    timeout_sec: float | None = None,
+    on_progress: ProgressCallback | None = None,
+) -> dict[str, Any]:
+    """Run FFmpeg cropdetect from default minute 4 (240s) for 10s (safely adjusted for <4 min videos)
+    and return both the recommended safe crop filter and printable raw FFmpeg output."""
+    src_w = probe["video"].get("width")
+    src_h = probe["video"].get("height")
+    duration = probe.get("durationSec")
+    if not src_w or not src_h:
+        raise ValueError("Resolusi video tidak terbaca dari metadata ffprobe.")
+
+    window = resolve_cropdetect_window(
+        duration,
+        requested_start_sec=start_sec,
+        requested_duration_sec=sample_duration_sec,
+    )
+    actual_start = float(window["startSec"])
+    actual_dur = float(window["sampleDurationSec"])
+    window_adjusted = bool(window["adjusted"])
+    window_note = str(window["reason"]) if window["reason"] else None
+
+    hdr_arg = _format_ffmpeg_headers_arg(headers)
+
+    async def _sample_window(seek_sec: float, dur_sec: float) -> tuple[list[tuple[int, int, int, int]], list[str]]:
+        crops: list[tuple[int, int, int, int]] = []
+        raw_lines: list[str] = []
+
+        def _collect_crop(line: str) -> None:
+            m = _CROPDETECT_RE.search(line)
+            if m:
+                crops.append(
+                    (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)))
+                )
+                raw_lines.append(line.strip())
+
+        cmd = ["ffmpeg", "-hide_banner", "-nostats"]
+        if hdr_arg:
+            cmd.extend(["-headers", hdr_arg])
+        cmd.extend(
+            [
+                "-ss",
+                f"{max(0.0, seek_sec):.2f}",
+                "-i",
+                str(source_input),
+                "-t",
+                f"{max(0.5, dur_sec):.2f}",
+                "-vf",
+                "cropdetect=limit=24:round=2:reset=0",
+                "-an",
+                "-sn",
+                "-dn",
+                "-f",
+                "null",
+                "-",
+            ]
+        )
+
+        coro = _run_subproc_with_cancel(cmd, cancel_event, on_stderr_line=_collect_crop)
+        if timeout_sec is not None:
+            await asyncio.wait_for(coro, timeout=timeout_sec)
+        else:
+            await coro
+        if cancel_event.is_set():
+            raise ValueError("Proses cek cropdetect dibatalkan.")
+        return crops, raw_lines
+
+    if on_progress:
+        on_progress(
+            f"Memeriksa cropdetect ({window['startFormatted']}–{window['endFormatted']}, {actual_dur:g} dtk)...",
+            35,
+        )
+
+    raw_crops, raw_lines = await _sample_window(actual_start, actual_dur)
+
+    # Safety fallback if seek produced zero frames (e.g. broken index or short stream)
+    if not raw_crops and actual_start > 0.0:
+        fallback_dur = round(min(actual_dur, duration if duration and duration > 0 else 5.0), 2)
+        if on_progress:
+            on_progress(
+                f"Fallback cek cropdetect dari 00:00 ({fallback_dur:g} dtk)...",
+                65,
+            )
+        raw_crops, raw_lines = await _sample_window(0.0, fallback_dur)
+        actual_start = 0.0
+        actual_dur = fallback_dur
+        window_adjusted = True
+        window_note = (
+            f"Frame pada posisi awal tidak terbaca; pemeriksaan dialihkan aman ke 00:00 selama {fallback_dur:g} detik."
+        )
+
+    if on_progress:
+        on_progress("Menghitung area crop aman dari hasil FFmpeg...", 88)
+
+    recommended = select_safe_crop_filter(raw_crops, src_w, src_h)
+    sample_window_label = (
+        f"{format_media_timestamp(actual_start)}–{format_media_timestamp(actual_start + actual_dur)} "
+        f"({actual_dur:g} dtk)"
+    )
+    selected_lines = _pick_representative_crop_lines(raw_lines, limit=8)
+
+    crop_detail = f"Tidak ada black bar signifikan (pertahankan {src_w}x{src_h})"
+    if recommended:
+        cm = _CROPDETECT_RE.match(recommended)
+        if cm:
+            cw, ch = int(cm.group(1)), int(cm.group(2))
+            trim_parts: list[str] = []
+            if src_h - ch > 0:
+                trim_parts.append(f"-{src_h - ch}px tinggi")
+            if src_w - cw > 0:
+                trim_parts.append(f"-{src_w - cw}px lebar")
+            trim_desc = f", {', '.join(trim_parts)}" if trim_parts else ""
+            crop_detail = f"{recommended} (output {cw}x{ch}{trim_desc})"
+        else:
+            crop_detail = recommended
+
+    dur_txt = format_media_timestamp(duration) if duration else "Tidak diketahui"
+    output_lines = [
+        f"Resolusi Asli : {src_w}x{src_h} • Durasi: {dur_txt}",
+        f"Jendela Cek   : {sample_window_label}",
+    ]
+    if window_note:
+        output_lines.append(f"Catatan Aman  : {window_note}")
+    output_lines.append(f"Rekomendasi   : {crop_detail}")
+    if selected_lines:
+        output_lines.append(
+            f"--- Output FFmpeg cropdetect ({len(raw_crops)} frame, sampel {len(selected_lines)}) ---"
+        )
+        output_lines.extend(selected_lines)
+    else:
+        output_lines.append("--- Output FFmpeg cropdetect: tidak ada sampel frame yang terdeteksi ---")
+
+    summary = (
+        f"{recommended} ({sample_window_label})"
+        if recommended
+        else f"Tidak ada black bar ({sample_window_label})"
+    )
+
+    return {
+        "recommendedCrop": recommended,
+        "hasBlackBars": bool(recommended),
+        "sourceWidth": src_w,
+        "sourceHeight": src_h,
+        "durationSec": duration,
+        "sampleStartSec": actual_start,
+        "sampleDurationSec": actual_dur,
+        "sampleWindowLabel": sample_window_label,
+        "windowAdjusted": window_adjusted,
+        "windowNote": window_note,
+        "samplesCount": len(raw_crops),
+        "rawLines": selected_lines,
+        "outputText": "\n".join(output_lines),
+        "summary": summary,
+    }
+
+
 async def detect_black_bars_crop(
     *,
     input_abs_path: Path,
@@ -536,62 +735,21 @@ async def detect_black_bars_crop(
     cancel_event: asyncio.Event,
     on_progress: ProgressCallback | None = None,
 ) -> str | None:
-    """Sample representative frames with FFmpeg cropdetect to trim persistent black bars
-    without changing active picture resolution or quality."""
+    """Sample frames from default minute 4 for 10s (safely adjusted for <4 min videos)
+    with FFmpeg cropdetect to trim persistent black bars without changing active picture quality."""
     src_w = probe["video"].get("width")
     src_h = probe["video"].get("height")
-    duration = probe.get("durationSec")
     if not src_w or not src_h:
         return None
-
-    if duration and duration > 15:
-        timestamps = [duration * r for r in (0.15, 0.35, 0.55, 0.75)]
-    elif duration and duration > 3:
-        timestamps = [duration * 0.25, duration * 0.65]
-    else:
-        timestamps = [0.0]
-
-    raw_crops: list[tuple[int, int, int, int]] = []
-
-    def _collect_crop(line: str) -> None:
-        m = _CROPDETECT_RE.search(line)
-        if m:
-            raw_crops.append(
-                (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)))
-            )
-
-    for idx, ts in enumerate(timestamps):
-        if cancel_event.is_set():
-            raise ValueError("Proses deteksi black bar dibatalkan.")
-        if on_progress:
-            on_progress(
-                f"Mendeteksi black bar otomatis (cropdetect {idx + 1}/{len(timestamps)})...",
-                5 + idx * 2,
-            )
-        cmd = [
-            "ffmpeg",
-            "-hide_banner",
-            "-nostats",
-            "-ss",
-            f"{max(0.0, ts):.2f}",
-            "-i",
-            str(input_abs_path),
-            "-t",
-            "1.5",
-            "-vf",
-            "cropdetect=limit=24:round=2:reset=0",
-            "-an",
-            "-sn",
-            "-dn",
-            "-f",
-            "null",
-            "-",
-        ]
-        await _run_subproc_with_cancel(cmd, cancel_event, on_stderr_line=_collect_crop)
-        if cancel_event.is_set():
-            raise ValueError("Proses deteksi black bar dibatalkan.")
-
-    return select_safe_crop_filter(raw_crops, src_w, src_h)
+    details = await run_manual_cropdetect(
+        source_input=input_abs_path,
+        probe=probe,
+        cancel_event=cancel_event,
+        start_sec=240.0,
+        sample_duration_sec=10.0,
+        on_progress=lambda st, _pct: on_progress(st, 8) if on_progress else None,
+    )
+    return details["recommendedCrop"]
 
 
 async def _run_ffmpeg_progress(

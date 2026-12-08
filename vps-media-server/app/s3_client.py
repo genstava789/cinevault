@@ -166,6 +166,73 @@ def sign_s3_request_headers(
     return full_url, out_headers
 
 
+def build_s3_presigned_get_url(
+    *,
+    endpoint: str,
+    region: str,
+    bucket: str,
+    key: str,
+    access_key_id: str,
+    secret_access_key: str,
+    force_path_style: bool = True,
+    expires_seconds: int = 600,
+    now_utc: datetime | None = None,
+) -> str:
+    """Create a short-lived AWS SigV4 presigned GET URL so FFmpeg can seek directly via HTTP Range."""
+    object_url = build_s3_object_url(
+        endpoint,
+        bucket,
+        key,
+        force_path_style=force_path_style,
+    )
+    parsed = urlparse(object_url)
+    dt = now_utc or datetime.now(UTC)
+    amz_date = dt.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = dt.strftime("%Y%m%d")
+    safe_region = (region or "us-east-1").strip() or "us-east-1"
+    safe_expires = max(60, min(3600, int(expires_seconds)))
+    credential_scope = f"{date_stamp}/{safe_region}/s3/aws4_request"
+
+    query_params = [
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+        ("X-Amz-Credential", f"{access_key_id}/{credential_scope}"),
+        ("X-Amz-Date", amz_date),
+        ("X-Amz-Expires", str(safe_expires)),
+        ("X-Amz-SignedHeaders", "host"),
+    ]
+    encoded_params = sorted(
+        (encode_rfc3986_segment(k), encode_rfc3986_segment(v)) for k, v in query_params
+    )
+    canonical_query = "&".join(f"{k}={v}" for k, v in encoded_params)
+    canonical_uri = parsed.path or "/"
+    canonical_headers = f"host:{parsed.netloc}\n"
+    canonical_request = "\n".join(
+        [
+            "GET",
+            canonical_uri,
+            canonical_query,
+            canonical_headers,
+            "host",
+            "UNSIGNED-PAYLOAD",
+        ]
+    )
+    string_to_sign = "\n".join(
+        [
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            credential_scope,
+            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+        ]
+    )
+    k_date = _hmac_sha256(f"AWS4{secret_access_key}".encode("utf-8"), date_stamp)
+    k_region = _hmac_sha256(k_date, safe_region)
+    k_service = _hmac_sha256(k_region, "s3")
+    k_signing = _hmac_sha256(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    return f"{object_url}?{canonical_query}&X-Amz-Signature={signature}"
+
+
 def _xml_escape(text: str) -> str:
     return (
         text.replace("&", "&amp;")

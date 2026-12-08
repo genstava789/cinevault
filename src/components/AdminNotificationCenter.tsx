@@ -110,6 +110,7 @@ function formatEtaIndonesian(seconds: number | null | undefined): string {
 }
 
 function getJobKindMeta(job: VpsJobRecord): { label: string; isSubtitleOnly: boolean } {
+  if (job.kind === 'cropdetect_check') return { label: 'Cropdetect', isSubtitleOnly: false };
   if (job.kind === 'import_url') return { label: 'aria2c URL', isSubtitleOnly: false };
   if (job.kind === 'import_gdrive') return { label: 'Google Drive', isSubtitleOnly: false };
   if (job.kind === 'import_s3') return { label: 'S3 Bucket', isSubtitleOnly: false };
@@ -132,6 +133,7 @@ function getJobKindMeta(job: VpsJobRecord): { label: string; isSubtitleOnly: boo
 function getJobDisplayTitle(job: VpsJobRecord): string {
   if (job.title && job.title.trim()) return job.title.trim();
   if (job.result?.name) return job.result.name;
+  if (job.kind === 'cropdetect_check') return 'Cek Cropdetect Manual';
   if (job.kind === 'import_url') return 'Download URL (aria2c)';
   if (job.kind === 'import_gdrive') return 'Salin Google Drive';
   if (job.kind === 'import_s3') return 'Salin S3 Bucket';
@@ -181,6 +183,11 @@ export function AdminJobsWatcher() {
       if (prevStatus && ACTIVE_STATUSES.has(prevStatus) && !ACTIVE_STATUSES.has(job.status)) {
         const label = job.result?.name || getJobDisplayTitle(job);
         if (job.status === 'completed') {
+          if (job.kind === 'cropdetect_check' && job.result?.cropdetect) {
+            showToast(`Cropdetect selesai (${label}): ${job.result.cropdetect.summary}`, 'success');
+            prevMap.set(job.id, job.status);
+            continue;
+          }
           const destLabel =
             job.result?.destination === 'gdrive'
               ? 'Google Drive'
@@ -457,36 +464,25 @@ function JobNotificationCard({
 
       {/* Completed Result Actions */}
       {isCompleted && job.result ? (
-        <div className="mt-2 space-y-1.5">
-          {job.result.autoApplied ? (
-            <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-2 py-1 text-[10px] font-medium text-emerald-200">
-              <CheckCircle2 className="size-3 shrink-0 text-emerald-400" />
-              <span className="truncate">
-                URL {job.result.autoApplyLabel || 'video'} otomatis diperbarui di konten
-                {job.result.autoApplyPostTitle ? ` "${job.result.autoApplyPostTitle}"` : ''}
-              </span>
-            </div>
-          ) : job.result.autoApplyError ? (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
-              Auto-update gagal ({job.result.autoApplyError}). Gunakan Salin URL di bawah.
-            </div>
-          ) : null}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5">
-            <p
-              className={cn(
-                'min-w-0 flex-1 font-mono text-[10px] text-emerald-200',
-                compact ? 'truncate' : 'break-all'
-              )}
-              title={job.result.name}
-            >
-              {job.result.name}
-            </p>
-            <div className="flex shrink-0 items-center gap-1">
+        job.kind === 'cropdetect_check' && job.result.cropdetect ? (
+          <div className="mt-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge
+                  variant={job.result.cropdetect.hasBlackBars ? 'sky' : 'muted'}
+                  className="font-mono text-[9px] normal-case"
+                >
+                  {job.result.cropdetect.recommendedCrop || 'Tidak ada black bar'}
+                </Badge>
+                <span className="font-mono text-[10px] text-zinc-400">
+                  {job.result.cropdetect.sourceWidth}×{job.result.cropdetect.sourceHeight} •{' '}
+                  {job.result.cropdetect.sampleWindowLabel}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => onCopyUrl(job)}
-                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 text-[10px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25"
+                className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/15 px-2 text-[10px] font-medium text-sky-100 transition-colors hover:bg-sky-500/25"
               >
                 {copiedJobId === job.id ? (
                   <>
@@ -496,22 +492,84 @@ function JobNotificationCard({
                 ) : (
                   <>
                     <ClipboardCopy className="size-2.5" />
-                    Salin URL
+                    Salin Output
                   </>
                 )}
               </button>
-              <a
-                href={job.result.streamUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Buka stream di tab baru"
-                className="flex size-6 items-center justify-center rounded-md border border-line bg-card text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+            </div>
+
+            {job.result.cropdetect.windowAdjusted && job.result.cropdetect.windowNote ? (
+              <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+                {job.result.cropdetect.windowNote}
+              </p>
+            ) : null}
+
+            <pre
+              className={cn(
+                'overflow-x-auto rounded-lg border border-white/8 bg-black/45 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-zinc-200',
+                compact && 'max-h-32 overflow-y-auto'
+              )}
+            >
+              {job.result.cropdetect.outputText}
+            </pre>
+          </div>
+        ) : (
+          <div className="mt-2 space-y-1.5">
+            {job.result.autoApplied ? (
+              <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-2 py-1 text-[10px] font-medium text-emerald-200">
+                <CheckCircle2 className="size-3 shrink-0 text-emerald-400" />
+                <span className="truncate">
+                  URL {job.result.autoApplyLabel || 'video'} otomatis diperbarui di konten
+                  {job.result.autoApplyPostTitle ? ` "${job.result.autoApplyPostTitle}"` : ''}
+                </span>
+              </div>
+            ) : job.result.autoApplyError ? (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+                Auto-update gagal ({job.result.autoApplyError}). Gunakan Salin URL di bawah.
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5">
+              <p
+                className={cn(
+                  'min-w-0 flex-1 font-mono text-[10px] text-emerald-200',
+                  compact ? 'truncate' : 'break-all'
+                )}
+                title={job.result.name}
               >
-                <ExternalLink className="size-2.5" />
-              </a>
+                {job.result.name}
+              </p>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onCopyUrl(job)}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 text-[10px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25"
+                >
+                  {copiedJobId === job.id ? (
+                    <>
+                      <Check className="size-2.5" />
+                      Disalin
+                    </>
+                  ) : (
+                    <>
+                      <ClipboardCopy className="size-2.5" />
+                      Salin URL
+                    </>
+                  )}
+                </button>
+                <a
+                  href={job.result.streamUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Buka stream di tab baru"
+                  className="flex size-6 items-center justify-center rounded-md border border-line bg-card text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <ExternalLink className="size-2.5" />
+                </a>
+              </div>
             </div>
           </div>
-        </div>
+        )
       ) : null}
 
       {/* Failure / Cancellation Reason */}
@@ -708,17 +766,27 @@ export function AdminNotificationBell({ variant }: AdminNotificationBellProps) {
   };
 
   const handleCopyUrl = async (job: VpsJobRecord) => {
-    const url = job.result?.streamUrl;
-    if (!url) return;
+    const isCropJob =
+      job.kind === 'cropdetect_check' && Boolean(job.result?.cropdetect?.outputText);
+    const textToCopy = isCropJob ? job.result?.cropdetect?.outputText : job.result?.streamUrl;
+    if (!textToCopy) return;
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(textToCopy);
       setCopiedJobId(job.id);
-      showToast('URL stream hasil proses disalin ke clipboard', 'success');
+      showToast(
+        isCropJob
+          ? 'Output cropdetect disalin ke clipboard'
+          : 'URL stream hasil proses disalin ke clipboard',
+        'success'
+      );
       window.setTimeout(() => {
         setCopiedJobId((curr) => (curr === job.id ? null : curr));
       }, 2000);
     } catch {
-      showToast('Gagal menyalin URL ke clipboard', 'error');
+      showToast(
+        isCropJob ? 'Gagal menyalin output cropdetect' : 'Gagal menyalin URL ke clipboard',
+        'error'
+      );
     }
   };
 

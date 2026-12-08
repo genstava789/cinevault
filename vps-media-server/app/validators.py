@@ -381,6 +381,87 @@ def select_safe_crop_filter(
     return f"crop={even_w}:{even_h}:{even_x}:{even_y}"
 
 
+def format_media_timestamp(seconds: float | None) -> str:
+    if seconds is None or seconds < 0:
+        return "00:00"
+    total = int(round(seconds))
+    hrs, rem = divmod(total, 3600)
+    mins, secs = divmod(rem, 60)
+    if hrs > 0:
+        return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+def resolve_cropdetect_window(
+    duration_sec: float | None,
+    requested_start_sec: float = 240.0,
+    requested_duration_sec: float = 10.0,
+) -> dict[str, object]:
+    """Compute a safe (startSec, sampleDurationSec) window for FFmpeg cropdetect.
+
+    Defaults to starting at minute 4 (240s) for 10 seconds, and gracefully adjusts
+    when the video duration is unknown or shorter than 4 minutes so FFmpeg never
+    seeks past EOF or misses active frames.
+    """
+    req_start = max(0.0, float(requested_start_sec))
+    req_dur = min(30.0, max(1.0, float(requested_duration_sec)))
+
+    if duration_sec is None or duration_sec <= 0:
+        start_sec = 0.0
+        sample_dur = round(req_dur, 2)
+        adjusted = req_start > 0.0
+        reason = (
+            f"Durasi video tidak terdeteksi; pemeriksaan dimulai aman dari 00:00 selama {sample_dur:g} detik."
+            if adjusted
+            else None
+        )
+    elif duration_sec >= req_start + req_dur:
+        start_sec = round(req_start, 2)
+        sample_dur = round(req_dur, 2)
+        adjusted = False
+        reason = None
+    elif duration_sec <= req_dur:
+        start_sec = 0.0
+        sample_dur = round(max(0.5, duration_sec), 2)
+        adjusted = True
+        reason = (
+            f"Video berdurasi singkat ({format_media_timestamp(duration_sec)}); "
+            f"memeriksa seluruh durasi mulai 00:00 ({sample_dur:g} detik)."
+        )
+    elif duration_sec >= req_start:
+        sample_dur = round(min(req_dur, duration_sec), 2)
+        start_sec = round(max(0.0, duration_sec - sample_dur), 2)
+        adjusted = True
+        reason = (
+            f"Durasi video ({format_media_timestamp(duration_sec)}) mendekati batas "
+            f"{format_media_timestamp(req_start)}; pemeriksaan digeser aman ke "
+            f"{format_media_timestamp(start_sec)} selama {sample_dur:g} detik."
+        )
+    else:
+        # Strictly shorter than requested start (e.g. < 4 minutes): sample at ~25% to avoid dark intro
+        sample_dur = round(min(req_dur, duration_sec), 2)
+        max_safe_start = max(0.0, duration_sec - sample_dur)
+        start_sec = round(min(duration_sec * 0.25, max_safe_start), 2)
+        adjusted = True
+        reason = (
+            f"Video berdurasi kurang dari {format_media_timestamp(req_start)} "
+            f"({format_media_timestamp(duration_sec)}); pemeriksaan dialihkan aman ke "
+            f"{format_media_timestamp(start_sec)} selama {sample_dur:g} detik."
+        )
+
+    end_sec = start_sec + sample_dur
+    return {
+        "startSec": start_sec,
+        "sampleDurationSec": sample_dur,
+        "endSec": round(end_sec, 2),
+        "startFormatted": format_media_timestamp(start_sec),
+        "endFormatted": format_media_timestamp(end_sec),
+        "durationFormatted": format_media_timestamp(duration_sec) if duration_sec else None,
+        "adjusted": adjusted,
+        "reason": reason,
+    }
+
+
 def parse_ffmpeg_speed(raw_speed: str | None) -> float | None:
     if not raw_speed:
         return None

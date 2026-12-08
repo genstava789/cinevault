@@ -127,6 +127,9 @@ describe('Worker VPS Admin Proxy Integration', () => {
     expect(
       (await app.request('/api/admin/vps/process/encode', { method: 'POST' }, baseEnv)).status
     ).toBe(401);
+    expect(
+      (await app.request('/api/admin/vps/process/cropdetect', { method: 'POST' }, baseEnv)).status
+    ).toBe(401);
   });
 
   it('handles unconfigured VPS gracefully, blocks SSRF hosts, and validates subtitle extensions', async () => {
@@ -179,6 +182,38 @@ describe('Worker VPS Admin Proxy Integration', () => {
       env
     );
     expect(ssrfImport.status).toBe(403);
+
+    // Blocks SSRF host on manual cropdetect check
+    const ssrfCrop = await app.request(
+      '/api/admin/vps/process/cropdetect',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          source: { type: 'url', url: 'http://127.0.0.1/internal.mp4' },
+          startSeconds: 240,
+          durationSeconds: 10,
+        }),
+      },
+      env
+    );
+    expect(ssrfCrop.status).toBe(403);
+
+    // Unconfigured VPS returns 503 for valid manual cropdetect check
+    const uncfgCrop = await app.request(
+      '/api/admin/vps/process/cropdetect',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          source: { type: 'vps', relPath: 'downloads/movie.mp4' },
+          startSeconds: 240,
+          durationSeconds: 10,
+        }),
+      },
+      env
+    );
+    expect(uncfgCrop.status).toBe(503);
 
     // Rejects invalid subtitle extension before even reaching VPS
     const badSub = await app.request(

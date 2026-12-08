@@ -10,10 +10,12 @@ from app.validators import (
     compute_encode_eta,
     encode_rel_path_for_stream,
     extract_video_extension,
+    format_media_timestamp,
     is_blocked_internal_host,
     normalize_subtitle_lang,
     parse_ffmpeg_speed,
     parse_vps_stream_rel_path,
+    resolve_cropdetect_window,
     resolve_safe_media_path,
     select_safe_crop_filter,
     validate_external_download_url,
@@ -109,6 +111,43 @@ class TestVpsValidators(unittest.TestCase):
         )
         self.assertEqual(eta, 240)
         self.assertAlmostEqual(ema or 0.0, 2.0)
+
+    def test_resolve_cropdetect_window_handles_default_and_short_videos(self) -> None:
+        # Standard full movie (>= 4m10s): exact 04:00 for 10s
+        normal = resolve_cropdetect_window(5400.0, 240.0, 10.0)
+        self.assertEqual(normal["startSec"], 240.0)
+        self.assertEqual(normal["sampleDurationSec"], 10.0)
+        self.assertEqual(normal["startFormatted"], "04:00")
+        self.assertEqual(normal["endFormatted"], "04:10")
+        self.assertFalse(normal["adjusted"])
+        self.assertIsNone(normal["reason"])
+
+        # Video just over 4 minutes (4m04s = 244s): shifted back slightly to fit full 10s
+        near_edge = resolve_cropdetect_window(244.0, 240.0, 10.0)
+        self.assertEqual(near_edge["startSec"], 234.0)
+        self.assertEqual(near_edge["sampleDurationSec"], 10.0)
+        self.assertTrue(near_edge["adjusted"])
+        self.assertIsNotNone(near_edge["reason"])
+
+        # Video shorter than 4 minutes (3m00s = 180s): safely moved to 25% (00:45) for 10s
+        short_3m = resolve_cropdetect_window(180.0, 240.0, 10.0)
+        self.assertEqual(short_3m["startSec"], 45.0)
+        self.assertEqual(short_3m["sampleDurationSec"], 10.0)
+        self.assertEqual(short_3m["startFormatted"], "00:45")
+        self.assertTrue(short_3m["adjusted"])
+
+        # Very short clip (6s <= 10s): start at 00:00 for full 6s
+        tiny_6s = resolve_cropdetect_window(6.0, 240.0, 10.0)
+        self.assertEqual(tiny_6s["startSec"], 0.0)
+        self.assertEqual(tiny_6s["sampleDurationSec"], 6.0)
+        self.assertTrue(tiny_6s["adjusted"])
+
+        # Unknown duration: safe start at 00:00 for 10s
+        unknown = resolve_cropdetect_window(None, 240.0, 10.0)
+        self.assertEqual(unknown["startSec"], 0.0)
+        self.assertEqual(unknown["sampleDurationSec"], 10.0)
+        self.assertTrue(unknown["adjusted"])
+        self.assertEqual(format_media_timestamp(3665), "01:01:05")
 
     def test_video_ext_and_stream_url_roundtrip(self) -> None:
         self.assertEqual(extract_video_extension("Film.2025.MKV"), "mkv")
@@ -363,6 +402,7 @@ class TestS3ClientHelpers(unittest.TestCase):
 
         from app.s3_client import (
             build_s3_object_url,
+            build_s3_presigned_get_url,
             is_valid_s3_bucket_name,
             sanitize_s3_key,
             sanitize_s3_prefix,
@@ -399,6 +439,21 @@ class TestS3ClientHelpers(unittest.TestCase):
         self.assertTrue(full_url.endswith("?uploads="))
         self.assertIn("AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20261206/us-east-1/s3/aws4_request", headers["Authorization"])
         self.assertEqual(headers["x-amz-date"], "20261206T120000Z")
+
+        presigned = build_s3_presigned_get_url(
+            endpoint="https://nexus49rd.s3.hf.co",
+            region="us-east-1",
+            bucket="cloud",
+            key="movies/Film (2025).mp4",
+            access_key_id="AKIAEXAMPLE",
+            secret_access_key="SECRETEXAMPLE",
+            force_path_style=True,
+            expires_seconds=600,
+            now_utc=datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC),
+        )
+        self.assertIn("X-Amz-Algorithm=AWS4-HMAC-SHA256", presigned)
+        self.assertIn("X-Amz-Expires=600", presigned)
+        self.assertIn("X-Amz-Signature=", presigned)
 
 
 class TestVpsMediaFileDeletion(unittest.TestCase):
