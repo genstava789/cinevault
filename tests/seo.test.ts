@@ -179,6 +179,30 @@ describe('Google SEO: robots.txt, sitemap.xml, SSR meta & JSON-LD', () => {
     expect(searchHtml).toContain(
       '<link rel="canonical" href="https://cinevault.example.com/movies" />'
     );
+
+    const kdramaRes = await app.request(
+      'https://cinevault.example.com/tv?category=kdrama',
+      {},
+      seoEnv
+    );
+    expect(kdramaRes.status).toBe(200);
+    const kdramaHtml = await kdramaRes.text();
+    expect(kdramaHtml).toContain('<title>Katalog K-Drama Terbaru — LeviStream</title>');
+    expect(kdramaHtml).toContain(
+      '<link rel="canonical" href="https://cinevault.example.com/tv?category=kdrama" />'
+    );
+
+    const animeRes = await app.request(
+      'https://cinevault.example.com/tv?category=anime',
+      {},
+      seoEnv
+    );
+    expect(animeRes.status).toBe(200);
+    const animeHtml = await animeRes.text();
+    expect(animeHtml).toContain('<title>Katalog Anime Terbaru — LeviStream</title>');
+    expect(animeHtml).toContain(
+      '<link rel="canonical" href="https://cinevault.example.com/tv?category=anime" />'
+    );
   });
 
   it('marks private utility and admin routes with noindex, nofollow headers and meta tags', async () => {

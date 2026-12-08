@@ -182,7 +182,15 @@ export function buildStaticRouteSeoMetadata(
 
   if (normalizedPath === '/movies' || normalizedPath === '/tv') {
     const isTv = normalizedPath === '/tv';
-    const typeLabel = isTv ? 'Serial TV' : 'Film';
+    const rawCategory = isTv ? searchParams.get('category')?.trim().toLowerCase() || '' : '';
+    const tvCategoryLabels: Record<string, string> = {
+      kdrama: 'K-Drama',
+      cdrama: 'C-Drama',
+      jdrama: 'J-Drama',
+      anime: 'Anime',
+    };
+    const matchedCategoryLabel = rawCategory ? (tvCategoryLabels[rawCategory] ?? null) : null;
+    const typeLabel = matchedCategoryLabel || (isTv ? 'Serial TV' : 'Film');
     const searchQuery = searchParams.get('q')?.trim() || '';
     const rawPage = Number.parseInt(searchParams.get('page') || '1', 10);
     const page = Number.isInteger(rawPage) && rawPage > 1 ? rawPage : 1;
@@ -199,10 +207,16 @@ export function buildStaticRouteSeoMetadata(
     }
 
     const pageSuffix = page > 1 ? ` — Halaman ${page}` : '';
-    const canonicalUrl = `${cleanOrigin}${normalizedPath}${page > 1 ? `?page=${page}` : ''}`;
-    const description = isTv
-      ? `Jelajahi katalog serial TV, drama, dan anime terbaru lengkap dengan daftar episode di ${SITE_NAME}.`
-      : `Jelajahi katalog film terbaru dan populer kualitas HD dengan sinopsis lengkap di ${SITE_NAME}.`;
+    const canonicalParams = new URLSearchParams();
+    if (matchedCategoryLabel) canonicalParams.set('category', rawCategory);
+    if (page > 1) canonicalParams.set('page', String(page));
+    const canonicalQuery = canonicalParams.toString() ? `?${canonicalParams.toString()}` : '';
+    const canonicalUrl = `${cleanOrigin}${normalizedPath}${canonicalQuery}`;
+    const description = matchedCategoryLabel
+      ? `Jelajahi katalog ${matchedCategoryLabel} terbaru dan populer lengkap dengan daftar episode di ${SITE_NAME}.`
+      : isTv
+        ? `Jelajahi katalog serial TV, drama, dan anime terbaru lengkap dengan daftar episode di ${SITE_NAME}.`
+        : `Jelajahi katalog film terbaru dan populer kualitas HD dengan sinopsis lengkap di ${SITE_NAME}.`;
 
     return {
       title: `Katalog ${typeLabel} Terbaru${pageSuffix} — ${SITE_NAME}`,

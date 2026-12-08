@@ -7,6 +7,7 @@ import {
   ChevronsRight,
   Globe,
   Shapes,
+  Tv,
   X,
 } from 'lucide-react';
 import { useMemo } from 'react';
@@ -16,9 +17,16 @@ import { MovieCard } from '@/components/MovieCard';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
 import { SITE_NAME, usePageSeo } from '@/lib/seo';
 import {
+  getSeriesCategoryConfig,
+  parseSeriesCategory,
+  SERIES_CATEGORIES,
+} from '@/lib/seriesCategories';
+import {
   CATALOG_GENRES,
   type CatalogSortOption,
   fetchDiscoverByType,
+  fetchTvGenreIdsMap,
+  filterJapaneseCmsSeries,
   searchTmdb,
 } from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
@@ -69,33 +77,78 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const sort = parseSortParam(searchParams.get('sort'));
+  const rawCategoryParam = searchParams.get('category');
+  const seriesCategory = mediaType === 'tv' ? parseSeriesCategory(rawCategoryParam) : 'all';
+  const activeSeriesCategory = getSeriesCategoryConfig(seriesCategory);
+  const isSeriesCategoryActive = mediaType === 'tv' && seriesCategory !== 'all';
+
   const genre = searchParams.get('genre')?.trim() || 'all';
-  const language = searchParams.get('lang')?.trim() || 'all';
-  const searchQuery = searchParams.get('q')?.trim() || '';
+  const rawLanguage = searchParams.get('lang')?.trim() || 'all';
+  const language = isSeriesCategoryActive
+    ? `${activeSeriesCategory.originalLanguage ?? 'all'}`
+    : `${rawLanguage}`;
+  const searchQuery = `${searchParams.get('q')?.trim() || ''}`;
   const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
 
-  const updateParams = (updates: Record<string, string | null>) => {
-    const next = new URLSearchParams(searchParams);
-    for (const [k, v] of Object.entries(updates)) {
-      if (!v || v === 'all' || (k === 'page' && v === '1') || (k === 'sort' && v === 'newest')) {
-        next.delete(k);
-      } else {
-        next.set(k, v);
-      }
-    }
-    setSearchParams(next);
-  };
-
   const cmsQuery = useQuery({
-    queryKey: ['catalog-cms', mediaType, searchQuery],
-    queryFn: () => fetchPublicPosts({ page: 1, limit: 50, mediaType, q: searchQuery || undefined }),
+    queryKey: ['catalog-cms', mediaType, language, searchQuery],
+    queryFn: () =>
+      fetchPublicPosts({
+        page: 1,
+        limit: 50,
+        mediaType,
+        lang: language !== 'all' ? language : undefined,
+        q: searchQuery || undefined,
+      }),
     staleTime: 60_000,
   });
 
+  const rawCmsCards = useMemo(
+    () => (cmsQuery.data?.items ?? []).map(postRecordToCard),
+    [cmsQuery.data]
+  );
+
+  const isJdramaCategory = isSeriesCategoryActive && seriesCategory === 'jdrama';
+  const isAnimeCategory = isSeriesCategoryActive && seriesCategory === 'anime';
+  const isJapaneseSeriesCategory = isJdramaCategory || isAnimeCategory;
+  const japaneseCmsTmdbIds = useMemo(
+    () =>
+      isJapaneseSeriesCategory
+        ? rawCmsCards
+            .filter(
+              (item) =>
+                item.mediaType === 'tv' && item.originalLanguage?.trim().toLowerCase() === 'ja'
+            )
+            .map((item) => item.tmdbId)
+            .filter((id) => Number.isInteger(id) && id > 0)
+        : [],
+    [isJapaneseSeriesCategory, rawCmsCards]
+  );
+  const japaneseCmsTmdbIdsKey = japaneseCmsTmdbIds.join(',');
+
+  const japaneseCmsGenresQuery = useQuery({
+    queryKey: ['tmdb', 'tv-genre-ids', japaneseCmsTmdbIdsKey],
+    queryFn: () => fetchTvGenreIdsMap(japaneseCmsTmdbIds),
+    enabled: isJapaneseSeriesCategory && japaneseCmsTmdbIds.length > 0,
+    staleTime: 24 * 60 * 60 * 1000,
+  });
+
+  const isResolvingJapaneseGenres =
+    isJapaneseSeriesCategory && japaneseCmsTmdbIds.length > 0 && japaneseCmsGenresQuery.isLoading;
+
+  const japaneseCmsGenreMap = japaneseCmsGenresQuery.data;
+
   const cmsFiltered = useMemo(() => {
-    let cards = (cmsQuery.data?.items ?? []).map(postRecordToCard);
+    let cards = rawCmsCards;
     if (language !== 'all') {
-      cards = cards.filter((item) => item.originalLanguage === language);
+      cards = cards.filter((item) => item.originalLanguage?.trim().toLowerCase() === language);
+    }
+    if (isJdramaCategory || isAnimeCategory) {
+      cards = filterJapaneseCmsSeries(
+        cards,
+        isAnimeCategory ? 'anime' : 'jdrama',
+        japaneseCmsGenreMap ?? {}
+      );
     }
     if (genre !== 'all') {
       const selectedGenre = CATALOG_GENRES.find((g) => String(g.id) === genre);
@@ -118,7 +171,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
       return [...cards].sort((a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0));
     }
     return [...cards].sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));
-  }, [cmsQuery.data, language, genre, sort]);
+  }, [rawCmsCards, language, isJdramaCategory, isAnimeCategory, japaneseCmsGenreMap, genre, sort]);
 
   // Search mode via ?q=
   const tmdbSearchQuery = useQuery({
@@ -131,11 +184,13 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
   // Full TMDB Discover catalog whenever CMS < 10 items, genre filter active, or page > 1
   const needsTmdbDiscover =
     !searchQuery &&
-    (page > 1 || genre !== 'all' || (!cmsQuery.isLoading && cmsFiltered.length < 10));
+    (page > 1 ||
+      genre !== 'all' ||
+      (!cmsQuery.isLoading && !isResolvingJapaneseGenres && cmsFiltered.length < 10));
 
   const tmdbDiscoverQuery = useQuery({
-    queryKey: ['catalog-discover', mediaType, sort, language, genre, page],
-    queryFn: () => fetchDiscoverByType(mediaType, { sort, language, genre, page }),
+    queryKey: ['catalog-discover', mediaType, seriesCategory, sort, language, genre, page],
+    queryFn: () => fetchDiscoverByType(mediaType, { sort, language, genre, seriesCategory, page }),
     enabled: needsTmdbDiscover,
     staleTime: 15 * 60_000,
   });
@@ -180,22 +235,31 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
   const pageNumbers = getVisiblePageNumbers(page, totalPages);
   const isLoading =
     cmsQuery.isLoading ||
+    isResolvingJapaneseGenres ||
     (Boolean(searchQuery) && tmdbSearchQuery.isLoading) ||
     (needsTmdbDiscover && tmdbDiscoverQuery.isLoading);
 
   const basePath = mediaType === 'tv' ? '/tv' : '/movies';
-  const typeLabel = mediaType === 'tv' ? 'Serial TV' : 'Film';
-  const catalogCanonicalPath = searchQuery
-    ? basePath
-    : `${basePath}${page > 1 ? `?page=${page}` : ''}`;
+  const typeLabel = isSeriesCategoryActive
+    ? activeSeriesCategory.catalogHeading
+    : mediaType === 'tv'
+      ? 'Serial TV'
+      : 'Film';
+  const canonicalQuery = new URLSearchParams();
+  if (isSeriesCategoryActive) canonicalQuery.set('category', seriesCategory);
+  if (page > 1) canonicalQuery.set('page', String(page));
+  const canonicalSuffix = canonicalQuery.toString() ? `?${canonicalQuery.toString()}` : '';
+  const catalogCanonicalPath = searchQuery ? basePath : `${basePath}${canonicalSuffix}`;
   const catalogTitle = searchQuery
     ? `Pencarian ${typeLabel}: "${searchQuery}" — ${SITE_NAME}`
     : `Katalog ${typeLabel} Terbaru${page > 1 ? ` — Halaman ${page}` : ''} — ${SITE_NAME}`;
   const catalogDescription = searchQuery
     ? `Hasil pencarian ${typeLabel.toLowerCase()} untuk "${searchQuery}" di ${SITE_NAME}.`
-    : mediaType === 'tv'
-      ? `Jelajahi katalog serial TV, drama, dan anime terbaru lengkap dengan daftar episode di ${SITE_NAME}.`
-      : `Jelajahi katalog film terbaru dan populer kualitas HD dengan sinopsis lengkap di ${SITE_NAME}.`;
+    : isSeriesCategoryActive
+      ? `Jelajahi katalog ${activeSeriesCategory.catalogHeading} terbaru dan populer lengkap dengan daftar episode di ${SITE_NAME}.`
+      : mediaType === 'tv'
+        ? `Jelajahi katalog serial TV, drama, dan anime terbaru lengkap dengan daftar episode di ${SITE_NAME}.`
+        : `Jelajahi katalog film terbaru dan populer kualitas HD dengan sinopsis lengkap di ${SITE_NAME}.`;
   const catalogOrigin = typeof window !== 'undefined' ? window.location.origin : '';
 
   usePageSeo({
@@ -216,6 +280,24 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
         : null,
   });
 
+  const updateParams = (updates: Record<string, string | null>) => {
+    const next = new URLSearchParams(searchParams.toString());
+    for (const [k, v] of Object.entries(updates)) {
+      if (
+        !v ||
+        v === 'all' ||
+        (k === 'page' && v === '1') ||
+        (k === 'sort' && v === 'newest') ||
+        (k === 'category' && v === 'all')
+      ) {
+        next.delete(k);
+      } else {
+        next.set(k, v);
+      }
+    }
+    setSearchParams(next);
+  };
+
   const handlePageChange = (nextPage: number) => {
     if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
     updateParams({ page: String(nextPage) });
@@ -226,13 +308,38 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-12 sm:px-6 md:px-10 md:pt-28 lg:px-14">
       {/* Page heading */}
       <div className="mb-6 md:mb-8">
-        <p className="eyebrow">Katalog</p>
+        <p className="eyebrow">{isSeriesCategoryActive ? 'Katalog • Serial TV' : 'Katalog'}</p>
         <h1 className="mt-2 text-[2rem] leading-[1.05] font-medium tracking-[-0.045em] text-foreground md:text-5xl">
-          {mediaType === 'tv' ? 'Serial TV' : 'Film'}
+          {typeLabel}
         </h1>
       </div>
-      {/* Filter & Sorting Bar */}{' '}
+      {/* Filter & Sorting Bar */}
       <div className="mb-5 flex flex-wrap items-center gap-2 pb-1">
+        {mediaType === 'tv' ? (
+          <div
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-xs transition-colors',
+              isSeriesCategoryActive
+                ? 'border-primary/45 bg-primary/15 text-indigo-100'
+                : 'border-line bg-card text-zinc-300'
+            )}
+          >
+            <Tv className="size-3.5 text-indigo-400" />
+            <select
+              aria-label="Filter kategori serial"
+              value={seriesCategory}
+              onChange={(e) => updateParams({ category: e.target.value, lang: null, page: '1' })}
+              className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
+            >
+              {SERIES_CATEGORIES.map((cat) => (
+                <option key={cat.key} value={cat.key} className="bg-card text-zinc-100">
+                  {cat.key === 'all' ? 'Semua Kategori' : cat.dropdownLabel}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+
         <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-2 text-xs text-zinc-300">
           <ArrowUpDown className="size-3.5 text-indigo-400" />
           <select
@@ -273,7 +380,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           <select
             aria-label="Filter bahasa atau negara"
             value={language}
-            onChange={(e) => updateParams({ lang: e.target.value, page: '1' })}
+            onChange={(e) => updateParams({ lang: e.target.value, category: null, page: '1' })}
             className="cursor-pointer bg-transparent font-medium text-zinc-100 focus:outline-none"
           >
             {LANGUAGE_OPTIONS.map((opt) => (
@@ -302,8 +409,21 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-line bg-card p-12 text-center">
-          <p className="text-sm font-medium text-zinc-200">Tidak ada judul untuk filter ini</p>
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-line bg-card p-12 text-center">
+          <p className="text-sm font-medium text-zinc-200">
+            {isSeriesCategoryActive
+              ? activeSeriesCategory.emptyMessage
+              : 'Tidak ada judul untuk filter ini'}
+          </p>
+          {isSeriesCategoryActive ? (
+            <button
+              type="button"
+              onClick={() => updateParams({ category: null, genre: null, page: '1' })}
+              className="cursor-pointer rounded-full border border-line bg-elevated px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-primary/50 hover:bg-primary/15 hover:text-white"
+            >
+              Lihat Semua Serial TV
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-8 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">

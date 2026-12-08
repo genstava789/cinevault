@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Film } from 'lucide-react';
 import type * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MovieCardSkeleton } from '@/components/DetailSkeleton';
@@ -9,18 +9,30 @@ import type { MediaCardItem } from '@/types/media';
 
 interface MediaCarouselProps {
   title: string;
+  titleExtra?: React.ReactNode;
   items: MediaCardItem[];
   viewAllTo?: string;
   headerExtra?: React.ReactNode;
   loading?: boolean;
+  resetScrollKey?: string | number;
+  emptyIcon?: React.ReactNode;
+  emptyTitle?: string;
+  emptyMessage?: string;
+  emptyAction?: React.ReactNode;
 }
 
 export function MediaCarousel({
   title,
+  titleExtra,
   items,
   viewAllTo,
   headerExtra,
   loading,
+  resetScrollKey,
+  emptyIcon,
+  emptyTitle,
+  emptyMessage,
+  emptyAction,
 }: MediaCarouselProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -39,10 +51,18 @@ export function MediaCarousel({
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
+    if (resetScrollKey !== undefined) {
+      el.scrollLeft = 0;
+    }
+    updateScrollState();
+  }, [resetScrollKey, updateScrollState]);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
     updateScrollState();
 
-    const ro =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollState) : null;
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollState) : null;
     ro?.observe(el);
     return () => {
       ro?.disconnect();
@@ -58,7 +78,12 @@ export function MediaCarousel({
 
   return (
     <section>
-      <SectionHeader title={title} actionHref={viewAllTo} rightSlot={headerExtra} />
+      <SectionHeader
+        title={title}
+        titleExtra={titleExtra}
+        actionHref={viewAllTo}
+        rightSlot={headerExtra}
+      />
 
       {loading ? (
         <div className="flex gap-3 overflow-hidden pb-1 md:gap-4">
@@ -69,8 +94,19 @@ export function MediaCarousel({
           ))}
         </div>
       ) : cappedItems.length === 0 ? (
-        <div className="rounded-xl border border-line bg-card p-6 text-center text-sm text-muted-foreground">
-          Belum ada konten untuk kategori ini.
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-line bg-card/85 px-6 py-10 text-center">
+          <div className="grid size-10 place-items-center rounded-full border border-line bg-elevated text-indigo-300">
+            {emptyIcon ?? <Film className="size-4.5" />}
+          </div>
+          <div className="space-y-1">
+            {emptyTitle ? (
+              <p className="text-sm font-medium text-foreground">{emptyTitle}</p>
+            ) : null}
+            <p className="max-w-md text-xs text-muted-foreground sm:text-sm">
+              {emptyMessage || 'Belum ada konten untuk kategori ini.'}
+            </p>
+          </div>
+          {emptyAction}
         </div>
       ) : (
         <div className="group/carousel relative">

@@ -243,6 +243,7 @@ export async function fetchPublicPosts(params?: {
   mediaType?: MediaType | 'all';
   featured?: boolean;
   trending?: boolean;
+  lang?: string;
   q?: string;
 }): Promise<PublicPostsResponse> {
   const url = new URL(
@@ -256,6 +257,9 @@ export async function fetchPublicPosts(params?: {
   }
   if (params?.featured) url.searchParams.set('featured', '1');
   if (params?.trending) url.searchParams.set('trending', '1');
+  if (params?.lang?.trim() && params.lang !== 'all') {
+    url.searchParams.set('lang', params.lang.trim().toLowerCase());
+  }
   if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
 
   try {
@@ -273,6 +277,10 @@ export async function fetchPublicPosts(params?: {
     }
     if (params?.mediaType && params.mediaType !== 'all') {
       items = items.filter((p) => p.media_type === params.mediaType);
+    }
+    if (params?.lang?.trim() && params.lang !== 'all') {
+      const targetLang = params.lang.trim().toLowerCase();
+      items = items.filter((p) => p.original_language?.trim().toLowerCase() === targetLang);
     }
     if (params?.q?.trim()) {
       const q = params.q.trim().toLowerCase();

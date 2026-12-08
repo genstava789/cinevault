@@ -44,10 +44,7 @@ export function CarouselRowSkeleton({
 
       <div className="flex gap-3 overflow-hidden pb-1 md:gap-4">
         {Array.from({ length: 7 }).map((_, idx) => (
-          <div
-            key={idx}
-            className="w-36 shrink-0 sm:w-42 md:w-48 lg:w-52 xl:w-56 2xl:w-60"
-          >
+          <div key={idx} className="w-36 shrink-0 sm:w-42 md:w-48 lg:w-52 xl:w-56 2xl:w-60">
             <MovieCardSkeleton />
           </div>
         ))}
@@ -111,6 +108,7 @@ export function HomeSkeleton() {
       <HeroBannerSkeleton />
       <div className="mt-8 space-y-10 px-4 sm:px-6 md:mt-2 md:space-y-12 md:px-14 lg:px-16">
         <CarouselRowSkeleton showFilterPills />
+        <CarouselRowSkeleton showViewAll />
         <CarouselRowSkeleton showViewAll />
         <CarouselRowSkeleton showViewAll />
       </div>
@@ -244,10 +242,7 @@ export function GenreSkeleton() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5">
         {Array.from({ length: 15 }).map((_, idx) => (
-          <div
-            key={idx}
-            className="h-16 rounded-xl border border-line bg-card px-5 py-5"
-          >
+          <div key={idx} className="h-16 rounded-xl border border-line bg-card px-5 py-5">
             <div className="h-4 w-24 skeleton-block rounded" />
           </div>
         ))}

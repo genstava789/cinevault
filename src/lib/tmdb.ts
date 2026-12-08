@@ -5,6 +5,7 @@ import {
   FALLBACK_TRENDING,
   getFallbackDetail,
 } from '@/lib/fallbackData';
+import { getSeriesCategoryConfig, type SeriesCategoryKey } from '@/lib/seriesCategories';
 import type {
   CastMember,
   MediaCardItem,
@@ -728,6 +729,170 @@ export async function fetchIndonesianMovies(limit = 20): Promise<{
   return { items: FALLBACK_INDONESIAN_MOVIES.slice(0, targetPoolSize), isFallback: true };
 }
 
+export const TMDB_ANIMATION_GENRE_ID = 16;
+
+export function mergeSeriesItems(
+  cmsItems: MediaCardItem[],
+  apiItems: MediaCardItem[],
+  limit = 20
+): MediaCardItem[] {
+  const safeLimit = Math.max(0, Math.floor(limit));
+  if (safeLimit === 0) return [];
+
+  const merged: MediaCardItem[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushIfUnique = (item: MediaCardItem): boolean => {
+    if (merged.length >= safeLimit) return false;
+    if (item.mediaType !== 'tv') return false;
+
+    const dedupeKey = item.tmdbId > 0 ? `tmdb:${item.tmdbId}` : `id:${item.id}`;
+    if (seenKeys.has(dedupeKey)) return false;
+    seenKeys.add(dedupeKey);
+    merged.push(item);
+    return true;
+  };
+
+  for (const cmsItem of cmsItems) {
+    pushIfUnique(cmsItem);
+    if (merged.length >= safeLimit) return merged;
+  }
+
+  for (const apiItem of apiItems) {
+    pushIfUnique(apiItem);
+    if (merged.length >= safeLimit) return merged;
+  }
+
+  return merged;
+}
+
+export function filterJapaneseCmsSeries(
+  items: MediaCardItem[],
+  category: 'jdrama' | 'anime',
+  genreIdsByTmdbId: Readonly<Record<number, readonly number[]>>
+): MediaCardItem[] {
+  return items.filter((item) => {
+    if (item.mediaType !== 'tv') return false;
+    if (item.originalLanguage?.trim().toLowerCase() !== 'ja') return false;
+
+    const knownGenreIds = genreIdsByTmdbId[item.tmdbId];
+    if (Array.isArray(knownGenreIds)) {
+      const isAnimation = knownGenreIds.includes(TMDB_ANIMATION_GENRE_ID);
+      return category === 'anime' ? isAnimation : !isAnimation;
+    }
+
+    const isPrimaryAnimation = item.primaryGenre?.trim().toLowerCase() === 'animation';
+    return category === 'anime' ? isPrimaryAnimation : !isPrimaryAnimation;
+  });
+}
+
+export async function fetchTvGenreIdsMap(tmdbIds: number[]): Promise<Record<number, number[]>> {
+  const uniqueIds = Array.from(
+    new Set(tmdbIds.filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 30);
+  if (uniqueIds.length === 0) return {};
+
+  const results = await Promise.allSettled(
+    uniqueIds.map(async (tmdbId) => {
+      const res = await tmdbFetch<{ genres?: { id: number }[] }>(
+        `/tv/${tmdbId}`,
+        {},
+        24 * 60 * 60 * 1000
+      );
+      const ids = (res.genres ?? [])
+        .map((g) => g.id)
+        .filter((id): id is number => Number.isInteger(id));
+      return [tmdbId, ids] as const;
+    })
+  );
+
+  const map: Record<number, number[]> = {};
+  for (const entry of results) {
+    if (entry.status === 'fulfilled') {
+      map[entry.value[0]] = entry.value[1];
+    }
+  }
+  return map;
+}
+
+export async function fetchSeriesByCategory(
+  category: SeriesCategoryKey,
+  limit = 20
+): Promise<{ items: MediaCardItem[]; isFallback: boolean }> {
+  const config = getSeriesCategoryConfig(category);
+  const targetPoolSize = Math.max(limit, 30);
+  const today = new Date().toISOString().slice(0, 10);
+
+  const baseParams: Record<string, string | number> = {
+    sort_by: 'popularity.desc',
+    include_adult: 'false',
+    'first_air_date.lte': today,
+  };
+  if (config.originalLanguage) {
+    baseParams.with_original_language = config.originalLanguage;
+  }
+  if (config.withGenres) {
+    baseParams.with_genres = config.withGenres;
+  }
+  if (config.withoutGenres) {
+    baseParams.without_genres = config.withoutGenres;
+  }
+
+  try {
+    const [page1Res, page2Res] = await Promise.allSettled([
+      tmdbFetch<RawTmdbListResponse>('/discover/tv', { ...baseParams, page: 1 }, 30 * 60 * 1000),
+      tmdbFetch<RawTmdbListResponse>('/discover/tv', { ...baseParams, page: 2 }, 30 * 60 * 1000),
+    ]);
+
+    const rawResults: RawTmdbListItem[] = [
+      ...(page1Res.status === 'fulfilled' ? page1Res.value.results : []),
+      ...(page2Res.status === 'fulfilled' ? page2Res.value.results : []),
+    ];
+
+    const seen = new Set<number>();
+    const items: MediaCardItem[] = [];
+    for (const raw of rawResults) {
+      const mapped = mapTmdbItem(raw, 'tv');
+      if (!mapped) continue;
+
+      if (
+        config.originalLanguage &&
+        mapped.originalLanguage &&
+        mapped.originalLanguage.toLowerCase() !== config.originalLanguage
+      ) {
+        continue;
+      }
+
+      if (Array.isArray(raw.genre_ids) && raw.genre_ids.length > 0) {
+        if (category === 'anime' && !raw.genre_ids.includes(TMDB_ANIMATION_GENRE_ID)) {
+          continue;
+        }
+        if (
+          (category === 'kdrama' || category === 'cdrama' || category === 'jdrama') &&
+          raw.genre_ids.includes(TMDB_ANIMATION_GENRE_ID)
+        ) {
+          continue;
+        }
+      }
+
+      if (seen.has(mapped.tmdbId)) continue;
+      seen.add(mapped.tmdbId);
+      items.push(
+        config.originalLanguage ? { ...mapped, originalLanguage: config.originalLanguage } : mapped
+      );
+      if (items.length >= targetPoolSize) break;
+    }
+
+    if (items.length > 0) {
+      return { items, isFallback: false };
+    }
+  } catch {
+    // Graceful empty fallback so the UI can show a clean empty state
+  }
+
+  return { items: [], isFallback: true };
+}
+
 export async function fetchCatalogByType(
   mediaType: MediaType,
   category: 'popular' | 'top_rated' = 'popular',
@@ -781,9 +946,25 @@ export type CatalogSortOption = 'newest' | 'oldest' | 'title_asc' | 'rating_desc
 
 export async function fetchDiscoverByType(
   mediaType: MediaType,
-  options: { sort?: CatalogSortOption; language?: string; genre?: string; page?: number } = {}
+  options: {
+    sort?: CatalogSortOption;
+    language?: string;
+    genre?: string;
+    seriesCategory?: SeriesCategoryKey;
+    page?: number;
+  } = {}
 ): Promise<{ items: MediaCardItem[]; totalPages: number; isFallback: boolean }> {
-  const { sort = 'newest', language = 'all', genre = 'all', page = 1 } = options;
+  const {
+    sort = 'newest',
+    language = 'all',
+    genre = 'all',
+    seriesCategory = 'all',
+    page = 1,
+  } = options;
+  const categoryConfig =
+    mediaType === 'tv' && seriesCategory !== 'all' ? getSeriesCategoryConfig(seriesCategory) : null;
+  const effectiveLanguage = categoryConfig?.originalLanguage ?? language;
+
   const dateFieldDesc = mediaType === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc';
   const dateFieldAsc = mediaType === 'movie' ? 'primary_release_date.asc' : 'first_air_date.asc';
   const titleFieldAsc = mediaType === 'movie' ? 'original_title.asc' : 'name.asc';
@@ -799,18 +980,31 @@ export async function fetchDiscoverByType(
             ? titleFieldAsc
             : 'popularity.desc';
 
+  const minVoteCount = categoryConfig
+    ? sort === 'rating_desc'
+      ? 50
+      : 5
+    : sort === 'rating_desc'
+      ? 150
+      : 20;
+
   const params: Record<string, string | number> = {
     page,
     sort_by: sortBy,
     include_adult: 'false',
-    'vote_count.gte': sort === 'rating_desc' ? 150 : 20,
+    'vote_count.gte': minVoteCount,
   };
-  if (sort === 'release_desc') {
+  if (sort === 'release_desc' || categoryConfig) {
     const today = new Date().toISOString().slice(0, 10);
     params[mediaType === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte'] = today;
   }
-  if (language && language !== 'all') {
-    params.with_original_language = language;
+  if (effectiveLanguage && effectiveLanguage !== 'all') {
+    params.with_original_language = effectiveLanguage;
+  }
+
+  const genreFilters: string[] = [];
+  if (categoryConfig?.withGenres) {
+    genreFilters.push(categoryConfig.withGenres);
   }
   if (genre && genre !== 'all') {
     const genreId = Number.parseInt(genre, 10);
@@ -818,8 +1012,16 @@ export async function fetchDiscoverByType(
       const matchedGenre = CATALOG_GENRES.find((g) => g.id === genreId);
       const resolvedGenreId =
         mediaType === 'tv' && matchedGenre?.tvGenreId ? matchedGenre.tvGenreId : genreId;
-      params.with_genres = resolvedGenreId;
+      if (!genreFilters.includes(String(resolvedGenreId))) {
+        genreFilters.push(String(resolvedGenreId));
+      }
     }
+  }
+  if (genreFilters.length > 0) {
+    params.with_genres = genreFilters.join(',');
+  }
+  if (categoryConfig?.withoutGenres) {
+    params.without_genres = categoryConfig.withoutGenres;
   }
 
   try {
@@ -838,11 +1040,20 @@ export async function fetchDiscoverByType(
   }
 
   let fallback =
-    mediaType === 'movie' && language === 'id'
+    mediaType === 'movie' && effectiveLanguage === 'id'
       ? [...FALLBACK_INDONESIAN_MOVIES]
       : FALLBACK_TRENDING.filter((item) => item.mediaType === mediaType);
-  if (language && language !== 'all') {
-    fallback = fallback.filter((item) => item.originalLanguage === language);
+  if (effectiveLanguage && effectiveLanguage !== 'all') {
+    fallback = fallback.filter((item) => item.originalLanguage === effectiveLanguage);
+  }
+  if (categoryConfig?.key === 'anime') {
+    fallback = fallback.filter((item) => item.primaryGenre === 'Animation');
+  } else if (
+    categoryConfig?.key === 'kdrama' ||
+    categoryConfig?.key === 'cdrama' ||
+    categoryConfig?.key === 'jdrama'
+  ) {
+    fallback = fallback.filter((item) => item.primaryGenre !== 'Animation');
   }
   if (genre && genre !== 'all') {
     const genreName = CATALOG_GENRES.find((g) => String(g.id) === genre)?.name;

@@ -1,20 +1,34 @@
 import { useQuery } from '@tanstack/react-query';
+import { Tv } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { HomeSkeleton } from '@/components/DetailSkeleton';
 import { HeroBanner } from '@/components/HeroBanner';
 import { MediaCarousel } from '@/components/MediaCarousel';
-import { fetchHomeFeed, postRecordToCard } from '@/lib/api';
+import { SeriesCategoryDropdown } from '@/components/SeriesCategoryDropdown';
+import { fetchHomeFeed, fetchPublicPosts, postRecordToCard } from '@/lib/api';
 import { DEFAULT_SITE_DESCRIPTION, SITE_NAME, usePageSeo } from '@/lib/seo';
-import { fetchIndonesianMovies, fetchTrendingAllDay, mergeIndonesianMovies } from '@/lib/tmdb';
+import { getSeriesCategoryConfig, type SeriesCategoryKey } from '@/lib/seriesCategories';
+import {
+  fetchIndonesianMovies,
+  fetchSeriesByCategory,
+  fetchTrendingAllDay,
+  fetchTvGenreIdsMap,
+  filterJapaneseCmsSeries,
+  mergeIndonesianMovies,
+  mergeSeriesItems,
+} from '@/lib/tmdb';
 import { cn } from '@/lib/utils';
 
 type TrendingFilter = 'all' | 'movie' | 'tv';
 
 const FEATURED_HERO_LIMIT = 12;
 const INDONESIAN_MOVIES_LIMIT = 20;
+const LATEST_SERIES_LIMIT = 20;
 
 export function HomePage() {
   const [trendingFilter, setTrendingFilter] = useState<TrendingFilter>('all');
+  const [seriesCategory, setSeriesCategory] = useState<SeriesCategoryKey>('all');
+  const activeSeriesCategory = getSeriesCategoryConfig(seriesCategory);
 
   const homeFeedQuery = useQuery({
     queryKey: ['home-feed'],
@@ -39,7 +53,11 @@ export function HomePage() {
   );
 
   const latestSeriesCards = useMemo(
-    () => (homeFeedQuery.data?.latestSeries ?? []).map(postRecordToCard).slice(0, 20),
+    () =>
+      (homeFeedQuery.data?.latestSeries ?? [])
+        .map(postRecordToCard)
+        .filter((item) => item.mediaType === 'tv')
+        .slice(0, LATEST_SERIES_LIMIT),
     [homeFeedQuery.data?.latestSeries]
   );
 
@@ -69,6 +87,101 @@ export function HomePage() {
     enabled: needsIndonesianApiFallback,
     staleTime: 30 * 60_000,
   });
+
+  const seriesCategoryCmsQuery = useQuery({
+    queryKey: ['home-series-cms', activeSeriesCategory.originalLanguage],
+    queryFn: () =>
+      fetchPublicPosts({
+        page: 1,
+        limit: LATEST_SERIES_LIMIT,
+        mediaType: 'tv',
+        lang: activeSeriesCategory.originalLanguage ?? undefined,
+      }),
+    enabled: !homeFeedQuery.isLoading && activeSeriesCategory.originalLanguage !== null,
+    staleTime: 60_000,
+  });
+
+  const rawCategoryCmsSeriesCards = useMemo(() => {
+    if (seriesCategory === 'all') return latestSeriesCards;
+    const lang = activeSeriesCategory.originalLanguage;
+    return (seriesCategoryCmsQuery.data?.items ?? [])
+      .map(postRecordToCard)
+      .filter(
+        (item) =>
+          item.mediaType === 'tv' && (!lang || item.originalLanguage?.trim().toLowerCase() === lang)
+      )
+      .slice(0, LATEST_SERIES_LIMIT);
+  }, [
+    seriesCategory,
+    latestSeriesCards,
+    activeSeriesCategory.originalLanguage,
+    seriesCategoryCmsQuery.data,
+  ]);
+
+  const isJapaneseSeriesCategory = seriesCategory === 'jdrama' || seriesCategory === 'anime';
+  const japaneseCmsTmdbIds = useMemo(
+    () =>
+      isJapaneseSeriesCategory
+        ? rawCategoryCmsSeriesCards
+            .map((item) => item.tmdbId)
+            .filter((id) => Number.isInteger(id) && id > 0)
+        : [],
+    [isJapaneseSeriesCategory, rawCategoryCmsSeriesCards]
+  );
+  const japaneseCmsTmdbIdsKey = japaneseCmsTmdbIds.join(',');
+
+  const japaneseCmsGenresQuery = useQuery({
+    queryKey: ['tmdb', 'tv-genre-ids', japaneseCmsTmdbIdsKey],
+    queryFn: () => fetchTvGenreIdsMap(japaneseCmsTmdbIds),
+    enabled: isJapaneseSeriesCategory && japaneseCmsTmdbIds.length > 0,
+    staleTime: 24 * 60 * 60 * 1000,
+  });
+
+  const cmsSeriesCategoryCards = useMemo(() => {
+    if (seriesCategory === 'jdrama' || seriesCategory === 'anime') {
+      return filterJapaneseCmsSeries(
+        rawCategoryCmsSeriesCards,
+        seriesCategory,
+        japaneseCmsGenresQuery.data ?? {}
+      ).slice(0, LATEST_SERIES_LIMIT);
+    }
+    return rawCategoryCmsSeriesCards.slice(0, LATEST_SERIES_LIMIT);
+  }, [seriesCategory, rawCategoryCmsSeriesCards, japaneseCmsGenresQuery.data]);
+
+  const isSeriesCmsReady =
+    seriesCategory === 'all'
+      ? !homeFeedQuery.isLoading
+      : !homeFeedQuery.isLoading &&
+        !seriesCategoryCmsQuery.isLoading &&
+        (!isJapaneseSeriesCategory ||
+          japaneseCmsTmdbIds.length === 0 ||
+          !japaneseCmsGenresQuery.isLoading);
+
+  const needsSeriesApiFallback =
+    isSeriesCmsReady && cmsSeriesCategoryCards.length < LATEST_SERIES_LIMIT;
+
+  const seriesCategoryApiQuery = useQuery({
+    queryKey: ['tmdb', 'series-category', seriesCategory],
+    queryFn: () => fetchSeriesByCategory(seriesCategory, LATEST_SERIES_LIMIT),
+    enabled: needsSeriesApiFallback,
+    staleTime: 30 * 60_000,
+  });
+
+  const visibleSeriesItems = useMemo(
+    () =>
+      mergeSeriesItems(
+        cmsSeriesCategoryCards,
+        seriesCategoryApiQuery.data?.items ?? [],
+        LATEST_SERIES_LIMIT
+      ),
+    [cmsSeriesCategoryCards, seriesCategoryApiQuery.data]
+  );
+
+  const isSeriesLoading =
+    !isSeriesCmsReady ||
+    (cmsSeriesCategoryCards.length === 0 &&
+      needsSeriesApiFallback &&
+      seriesCategoryApiQuery.isLoading);
 
   const tmdbTrendingItems = useMemo(
     () => (tmdbTrendingQuery.data?.items ?? []).slice(0, 20),
@@ -197,17 +310,7 @@ export function HomePage() {
           loading={homeFeedQuery.isLoading}
         />
 
-        {/* 4. Series Terbaru (otomatis tampil bila ada postingan TV di CMS) */}
-        {latestSeriesCards.length > 0 ? (
-          <MediaCarousel
-            title="Series Terbaru"
-            items={latestSeriesCards}
-            viewAllTo="/tv?sort=newest"
-            loading={homeFeedQuery.isLoading}
-          />
-        ) : null}
-
-        {/* 5. Film Indonesia (CMS /admin + fallback API TMDB hingga 20 item) */}
+        {/* 4. Film Indonesia (CMS /admin + fallback API TMDB hingga 20 item) */}
         <MediaCarousel
           title="Film Indonesia"
           items={indonesianMovieItems}
@@ -215,6 +318,36 @@ export function HomePage() {
           loading={
             cmsIndonesianMovieCards.length === 0 &&
             (homeFeedQuery.isLoading || indonesianMoviesApiQuery.isLoading)
+          }
+        />
+
+        {/* 5. Series Terbaru (CMS /admin + fallback API TMDB per kategori: Semua, K-Drama, C-Drama, J-Drama, Anime) */}
+        <MediaCarousel
+          title="Series Terbaru"
+          titleExtra={
+            <SeriesCategoryDropdown value={seriesCategory} onChange={setSeriesCategory} />
+          }
+          items={visibleSeriesItems}
+          viewAllTo={activeSeriesCategory.viewAllTo}
+          loading={isSeriesLoading}
+          resetScrollKey={seriesCategory}
+          emptyIcon={<Tv className="size-4.5" />}
+          emptyTitle={
+            seriesCategory === 'all'
+              ? 'Belum Ada Series Tersedia'
+              : `Belum Ada ${activeSeriesCategory.dropdownLabel}`
+          }
+          emptyMessage={activeSeriesCategory.emptyMessage}
+          emptyAction={
+            seriesCategory !== 'all' ? (
+              <button
+                type="button"
+                onClick={() => setSeriesCategory('all')}
+                className="cursor-pointer rounded-full border border-line bg-elevated px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-primary/50 hover:bg-primary/15 hover:text-white"
+              >
+                Tampilkan Semua Series
+              </button>
+            ) : null
           }
         />
       </div>
