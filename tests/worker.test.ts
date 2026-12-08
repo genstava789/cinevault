@@ -2561,6 +2561,449 @@ describe('Performance & Resilience Guards (/api/tmdb, /api/home, getFallbackDeta
     expect(changedJson.post.edited_at).toBeTruthy();
     expect(changedJson.post.updated_at).toBe(changedJson.post.edited_at);
   });
+
+  it('supports highlight (featured/trending), language filter, and sorting on GET /api/admin/posts', async () => {
+    const samplePosts = [
+      {
+        id: 1,
+        tmdb_id: 101,
+        media_type: 'movie',
+        title: 'Zeta Movie',
+        status: 'published',
+        original_language: 'id',
+        is_featured: 1,
+        is_trending: 0,
+        vote_average: 7.2,
+        release_year: '2024',
+        published_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 2,
+        tmdb_id: 102,
+        media_type: 'movie',
+        title: 'Alpha Movie',
+        status: 'published',
+        original_language: 'en',
+        is_featured: 1,
+        is_trending: 1,
+        vote_average: 9.1,
+        release_year: '2025',
+        published_at: '2026-02-01T00:00:00.000Z',
+        updated_at: '2026-02-01T00:00:00.000Z',
+      },
+      {
+        id: 3,
+        tmdb_id: 103,
+        media_type: 'tv',
+        title: 'Korean Drama',
+        status: 'published',
+        original_language: 'ko',
+        is_featured: 0,
+        is_trending: 1,
+        vote_average: 8.5,
+        release_year: '2026',
+        published_at: '2026-03-01T00:00:00.000Z',
+        updated_at: '2026-03-01T00:00:00.000Z',
+      },
+      {
+        id: 4,
+        tmdb_id: 104,
+        media_type: 'movie',
+        title: 'No Lang Film',
+        status: 'draft',
+        original_language: null as string | null,
+        is_featured: 0,
+        is_trending: 0,
+        vote_average: 6.0,
+        release_year: '2022',
+        published_at: '2026-04-01T00:00:00.000Z',
+        updated_at: '2026-04-01T00:00:00.000Z',
+      },
+    ];
+
+    const filterRows = (sql: string, bound: unknown[]) => {
+      let rows = [...samplePosts];
+      let argIdx = 0;
+      if (sql.includes('media_type = ?')) {
+        const mt = bound[argIdx++];
+        rows = rows.filter((p) => p.media_type === mt);
+      }
+      if (sql.includes('status = ?')) {
+        const st = bound[argIdx++];
+        rows = rows.filter((p) => p.status === st);
+      }
+      if (sql.includes('(is_featured = 1 AND is_trending = 1)')) {
+        rows = rows.filter((p) => p.is_featured === 1 && p.is_trending === 1);
+      } else if (sql.includes('is_featured = 1')) {
+        rows = rows.filter((p) => p.is_featured === 1);
+      } else if (sql.includes('is_trending = 1')) {
+        rows = rows.filter((p) => p.is_trending === 1);
+      }
+      if (sql.includes("original_language IS NULL OR TRIM(original_language) = ''")) {
+        rows = rows.filter((p) => !p.original_language || !p.original_language.trim());
+      } else if (sql.includes("LOWER(TRIM(COALESCE(original_language, ''))) = ?")) {
+        const lang = String(bound[argIdx++] ?? '').toLowerCase();
+        rows = rows.filter((p) => (p.original_language ?? '').trim().toLowerCase() === lang);
+      }
+      if (sql.includes('ORDER BY COALESCE(vote_average, -1) DESC')) {
+        rows.sort((a, b) => (b.vote_average ?? -1) - (a.vote_average ?? -1));
+      } else if (sql.includes('ORDER BY LOWER(title) ASC')) {
+        rows.sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
+      } else if (sql.includes('ORDER BY is_featured DESC, is_trending DESC')) {
+        rows.sort(
+          (a, b) =>
+            b.is_featured - a.is_featured ||
+            b.is_trending - a.is_trending ||
+            b.updated_at.localeCompare(a.updated_at)
+        );
+      } else {
+        rows.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      }
+      return { rows, nextArgIdx: argIdx };
+    };
+
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async all<T>() {
+            if (sql.includes('GROUP BY LOWER(TRIM(original_language))')) {
+              const counts = new Map<string, number>();
+              for (const p of samplePosts) {
+                const code = p.original_language?.trim().toLowerCase();
+                if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
+              }
+              return {
+                results: Array.from(counts.entries()).map(([code, count]) => ({
+                  code,
+                  count,
+                })) as T[],
+              };
+            }
+            const { rows, nextArgIdx } = filterRows(sql, bound);
+            const limit = Number(bound[nextArgIdx] ?? 12);
+            const offset = Number(bound[nextArgIdx + 1] ?? 0);
+            return { results: rows.slice(offset, offset + limit) as T[] };
+          },
+          async first<T>() {
+            if (sql.includes('total_featured')) {
+              return {
+                total_all: samplePosts.length,
+                total_movies: samplePosts.filter((p) => p.media_type === 'movie').length,
+                total_tv: samplePosts.filter((p) => p.media_type === 'tv').length,
+                total_published: samplePosts.filter((p) => p.status === 'published').length,
+                total_draft: samplePosts.filter((p) => p.status === 'draft').length,
+                total_featured: samplePosts.filter((p) => p.is_featured === 1).length,
+                total_trending: samplePosts.filter((p) => p.is_trending === 1).length,
+                total_missing_language: samplePosts.filter((p) => !p.original_language).length,
+              } as T;
+            }
+            const { rows } = filterRows(sql, bound);
+            return { total: rows.length } as T;
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const { token } = await signJwt('admin', baseEnv.JWT_SECRET!, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+
+    const featuredRes = await app.request(
+      '/api/admin/posts?highlight=featured&sort=rating_desc',
+      { headers: { Authorization: `Bearer ${token}` } },
+      { ...baseEnv, DB: mockDb }
+    );
+    expect(featuredRes.status).toBe(200);
+    const featuredJson = (await featuredRes.json()) as {
+      items: { title: string }[];
+      limits: { featured: number; trending: number };
+      languages: { code: string; count: number }[];
+      stats: { totalFeatured: number; totalTrending: number; totalMissingLanguage: number };
+    };
+    expect(featuredJson.items.map((p) => p.title)).toEqual(['Alpha Movie', 'Zeta Movie']);
+    expect(featuredJson.limits).toEqual({ featured: 12, trending: 20 });
+    expect(featuredJson.stats.totalFeatured).toBe(2);
+    expect(featuredJson.stats.totalTrending).toBe(2);
+    expect(featuredJson.stats.totalMissingLanguage).toBe(1);
+    expect(featuredJson.languages.map((l) => l.code).sort()).toEqual(['en', 'id', 'ko']);
+
+    const langRes = await app.request(
+      '/api/admin/posts?lang=ko&highlight=trending',
+      { headers: { Authorization: `Bearer ${token}` } },
+      { ...baseEnv, DB: mockDb }
+    );
+    expect(langRes.status).toBe(200);
+    const langJson = (await langRes.json()) as { items: { title: string }[] };
+    expect(langJson.items.map((p) => p.title)).toEqual(['Korean Drama']);
+
+    const titleSortRes = await app.request(
+      '/api/admin/posts?sort=title_asc',
+      { headers: { Authorization: `Bearer ${token}` } },
+      { ...baseEnv, DB: mockDb }
+    );
+    const titleSortJson = (await titleSortRes.json()) as { items: { title: string }[] };
+    expect(titleSortJson.items.map((p) => p.title)).toEqual([
+      'Alpha Movie',
+      'Korean Drama',
+      'No Lang Film',
+      'Zeta Movie',
+    ]);
+  });
+
+  it('caps Featured at 12 and Trending at 20 by automatically replacing the oldest checked posts', async () => {
+    interface StoredRow {
+      id: number;
+      tmdb_id: number;
+      media_type: 'movie' | 'tv';
+      title: string;
+      slug: string;
+      video_url: string;
+      video_servers: string | null;
+      thumbnail_url: string;
+      backdrop_url: string | null;
+      quality_label: string;
+      release_type: string;
+      resolution: string;
+      series_status: string | null;
+      release_year: string | null;
+      original_language: string | null;
+      vote_average: number | null;
+      markdown_content: string | null;
+      is_featured: number;
+      is_trending: number;
+      status: 'published' | 'draft';
+      published_at: string;
+      updated_at: string;
+      edited_at: string | null;
+    }
+
+    const posts: StoredRow[] = [];
+    for (let i = 1; i <= 20; i++) {
+      const day = String(i).padStart(2, '0');
+      const ts = `2026-01-${day}T00:00:00.000Z`;
+      posts.push({
+        id: i,
+        tmdb_id: 5000 + i,
+        media_type: 'movie',
+        title: `Post ${i}`,
+        slug: `post-${i}`,
+        video_url: `https://cdn.example.com/p${i}.mp4`,
+        video_servers: null,
+        thumbnail_url: `https://image.tmdb.org/t/p/w342/p${i}.jpg`,
+        backdrop_url: null,
+        quality_label: 'WEB-DL',
+        release_type: 'WEB-DL',
+        resolution: '1080p',
+        series_status: null,
+        release_year: '2026',
+        original_language: 'en',
+        vote_average: 7.5,
+        markdown_content: null,
+        // Posts 9..20 are the 12 Featured items (Post 9 is oldest featured)
+        is_featured: i >= 9 ? 1 : 0,
+        // Posts 1..20 are all 20 Trending items (Post 1 is oldest trending)
+        is_trending: 1,
+        status: 'published',
+        published_at: ts,
+        updated_at: ts,
+        edited_at: null,
+      });
+    }
+    let nextId = 21;
+
+    const mockDb = {
+      async batch(stmts: Array<{ all?: () => Promise<unknown> }>) {
+        const out = [];
+        for (const s of stmts) {
+          out.push(s.all ? await s.all() : { results: [] });
+        }
+        return out;
+      },
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        const stmt = {
+          bind(...args: unknown[]) {
+            bound = args;
+            return stmt;
+          },
+          async all<T>() {
+            if (sql.includes('SELECT id, title') && sql.includes('WHERE is_featured = 1')) {
+              const rows = posts
+                .filter((p) => p.is_featured === 1)
+                .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id)
+                .map((p) => ({ id: p.id, title: p.title }));
+              return { results: rows as T[] };
+            }
+            if (sql.includes('SELECT id, title') && sql.includes('WHERE is_trending = 1')) {
+              const rows = posts
+                .filter((p) => p.is_trending === 1)
+                .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id)
+                .map((p) => ({ id: p.id, title: p.title }));
+              return { results: rows as T[] };
+            }
+            if (sql.includes('FROM posts WHERE') && sql.includes('is_featured = 1')) {
+              const limit = Number(bound[1] ?? 12);
+              const rows = posts
+                .filter((p) => p.status === 'published' && p.is_featured === 1)
+                .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id)
+                .slice(0, limit);
+              return { results: rows as T[] };
+            }
+            return { results: [] as T[] };
+          },
+          async first<T>() {
+            if (sql.includes('SELECT id FROM posts WHERE slug = ?')) return null;
+            if (sql.includes('FROM posts WHERE id = ?')) {
+              const found = posts.find((p) => p.id === Number(bound[0]));
+              return (found ? { ...found } : null) as T | null;
+            }
+            if (sql.includes('INSERT INTO posts')) {
+              const row: StoredRow = {
+                id: nextId++,
+                tmdb_id: Number(bound[0]),
+                media_type: bound[1] as 'movie' | 'tv',
+                title: String(bound[2]),
+                slug: String(bound[3]),
+                video_url: String(bound[4]),
+                video_servers: (bound[5] as string | null) ?? null,
+                thumbnail_url: String(bound[6]),
+                backdrop_url: (bound[7] as string | null) ?? null,
+                quality_label: String(bound[8]),
+                release_type: String(bound[9]),
+                resolution: String(bound[10]),
+                series_status: (bound[11] as string | null) ?? null,
+                release_year: (bound[12] as string | null) ?? null,
+                original_language: (bound[13] as string | null) ?? null,
+                vote_average: (bound[14] as number | null) ?? null,
+                markdown_content: (bound[15] as string | null) ?? null,
+                is_featured: Number(bound[16]),
+                is_trending: Number(bound[17]),
+                status: bound[18] as 'published' | 'draft',
+                published_at: String(bound[19]),
+                updated_at: String(bound[20]),
+                edited_at: null,
+              };
+              posts.push(row);
+              return { ...row } as T;
+            }
+            if (sql.includes('UPDATE posts SET') && sql.includes('WHERE id = ?')) {
+              const targetId = Number(bound[22]);
+              const target = posts.find((p) => p.id === targetId);
+              if (!target) return null;
+              target.is_featured = Number(bound[16]);
+              target.is_trending = Number(bound[17]);
+              target.updated_at = String(bound[20]);
+              target.edited_at = String(bound[21]);
+              return { ...target } as T;
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes('UPDATE posts SET is_featured = 0 WHERE id IN')) {
+              const ids = new Set(bound.map(Number));
+              for (const p of posts) {
+                if (ids.has(p.id)) p.is_featured = 0;
+              }
+            }
+            if (sql.includes('UPDATE posts SET is_trending = 0 WHERE id IN')) {
+              const ids = new Set(bound.map(Number));
+              for (const p of posts) {
+                if (ids.has(p.id)) p.is_trending = 0;
+              }
+            }
+            return { success: true, meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+    } as unknown as D1Database;
+
+    const { token } = await signJwt('admin', baseEnv.JWT_SECRET!, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+
+    // 1. Creating Post 21 with Featured + Trending evicts Post 9 (oldest featured) & Post 1 (oldest trending)
+    const createRes = await app.request(
+      '/api/admin/posts',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          tmdb_id: 9999,
+          media_type: 'movie',
+          title: 'Post 21 New',
+          slug: 'post-21-new',
+          video_url: 'https://cdn.example.com/p21.mp4',
+          thumbnail_url: 'https://image.tmdb.org/t/p/w342/p21.jpg',
+          release_year: '2026',
+          original_language: 'id',
+          is_featured: true,
+          is_trending: true,
+          status: 'published',
+          published_at: '2026-02-01T00:00:00.000Z',
+        }),
+      },
+      { ...baseEnv, DB: mockDb }
+    );
+    expect(createRes.status).toBe(201);
+    const createJson = (await createRes.json()) as {
+      replaced: { featured: string[]; trending: string[] };
+    };
+    expect(createJson.replaced.featured).toEqual(['Post 9']);
+    expect(createJson.replaced.trending).toEqual(['Post 1']);
+    expect(posts.filter((p) => p.is_featured === 1)).toHaveLength(12);
+    expect(posts.filter((p) => p.is_trending === 1)).toHaveLength(20);
+    expect(posts.find((p) => p.id === 9)?.is_featured).toBe(0);
+    expect(posts.find((p) => p.id === 1)?.is_trending).toBe(0);
+
+    // 2. Re-enabling Featured on old Post 1 replaces Post 10 (now oldest featured) while keeping Post 1 featured
+    const editRes = await app.request(
+      '/api/admin/posts/1',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          tmdb_id: 5001,
+          media_type: 'movie',
+          title: 'Post 1',
+          slug: 'post-1',
+          video_url: 'https://cdn.example.com/p1.mp4',
+          thumbnail_url: 'https://image.tmdb.org/t/p/w342/p1.jpg',
+          release_year: '2026',
+          original_language: 'en',
+          vote_average: 7.5,
+          is_featured: true,
+          is_trending: false,
+          status: 'published',
+          published_at: '2026-01-01T00:00:00.000Z',
+        }),
+      },
+      { ...baseEnv, DB: mockDb }
+    );
+    expect(editRes.status).toBe(200);
+    const editJson = (await editRes.json()) as {
+      replaced: { featured: string[]; trending: string[] };
+    };
+    expect(editJson.replaced.featured).toEqual(['Post 10']);
+    expect(posts.find((p) => p.id === 1)?.is_featured).toBe(1);
+    expect(posts.find((p) => p.id === 10)?.is_featured).toBe(0);
+    expect(posts.filter((p) => p.is_featured === 1)).toHaveLength(12);
+
+    // 3. GET /api/home returns all 12 featured items with newly featured Post 1 first
+    const homeRes = await app.request('/api/home', {}, { ...baseEnv, DB: mockDb });
+    expect(homeRes.status).toBe(200);
+    const homeJson = (await homeRes.json()) as { featured: { id: number }[] };
+    expect(homeJson.featured).toHaveLength(12);
+    expect(homeJson.featured[0]?.id).toBe(1);
+  });
 });
 
 describe('Film Indonesia CMS + API Fallback Merging', () => {

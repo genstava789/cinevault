@@ -21,6 +21,8 @@ interface HeroBannerProps {
 }
 
 const AUTOPLAY_DELAY_MS = 6500;
+const MAX_CMS_FEATURED_SLIDES = 12;
+const MAX_FALLBACK_SLIDES = 6;
 
 function useHeroSlideAssets(
   item: MediaCardItem,
@@ -210,20 +212,10 @@ function HeroBottomControls({
     <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-30 flex items-center justify-between px-3.5 sm:bottom-4 sm:px-6 md:bottom-6 md:px-14 lg:px-16">
       {/* Bottom-Left Slide Navigation Chevrons (Mobile & Desktop) */}
       <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
-        <button
-          type="button"
-          onClick={onPrev}
-          aria-label="Slide sebelumnya"
-          className={arrowClass}
-        >
+        <button type="button" onClick={onPrev} aria-label="Slide sebelumnya" className={arrowClass}>
           <ChevronLeft className="size-4 sm:size-4.5 md:size-5" strokeWidth={2.25} />
         </button>
-        <button
-          type="button"
-          onClick={onNext}
-          aria-label="Slide berikutnya"
-          className={arrowClass}
-        >
+        <button type="button" onClick={onNext} aria-label="Slide berikutnya" className={arrowClass}>
           <ChevronRight className="size-4 sm:size-4.5 md:size-5" strokeWidth={2.25} />
         </button>
       </div>
@@ -236,6 +228,7 @@ function HeroBottomControls({
       >
         {slides.map((slide, index) => {
           const isActive = index === selectedIndex;
+          const compactDots = slides.length > 8;
           return (
             <button
               key={`${slide.id}-${index}`}
@@ -244,13 +237,18 @@ function HeroBottomControls({
               aria-selected={isActive}
               aria-label={`Slide ${index + 1} dari ${slides.length}: ${slide.title}`}
               onClick={() => onSelect(index)}
-              className="group/dot inline-flex cursor-pointer items-center justify-center rounded-full px-1 py-1.5 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none"
+              className={cn(
+                'group/dot inline-flex cursor-pointer items-center justify-center rounded-full py-1.5 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none',
+                compactDots ? 'px-0.5 sm:px-1' : 'px-1'
+              )}
             >
               <span
                 className={cn(
                   'block h-1.5 rounded-full transition-all duration-300 ease-out',
                   isActive
-                    ? 'w-5 bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)] sm:w-6'
+                    ? compactDots
+                      ? 'w-4 bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)] sm:w-6'
+                      : 'w-5 bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)] sm:w-6'
                     : 'w-1.5 bg-white/40 group-hover/dot:w-3 group-hover/dot:bg-white/85'
                 )}
               />
@@ -264,7 +262,9 @@ function HeroBottomControls({
 
 export function HeroBanner({ recentItems, trendingItems, loading = false }: HeroBannerProps) {
   const hasCmsRecent = recentItems.length > 0;
-  const slides = (hasCmsRecent ? recentItems : trendingItems).slice(0, 6);
+  const slides = hasCmsRecent
+    ? recentItems.slice(0, MAX_CMS_FEATURED_SLIDES)
+    : trendingItems.slice(0, MAX_FALLBACK_SLIDES);
   const hasMultipleSlides = slides.length > 1;
 
   const [selectedIndex, setSelectedIndex] = useState(0);

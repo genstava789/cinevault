@@ -121,6 +121,19 @@ import type {
 } from './types';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const MAX_FEATURED_POSTS = 12;
+const MAX_TRENDING_POSTS = 20;
+
+const ADMIN_POST_SORT_SQL: Record<string, string> = {
+  updated_desc: 'ORDER BY updated_at DESC, id DESC',
+  published_desc: 'ORDER BY published_at DESC, id DESC',
+  published_asc: 'ORDER BY published_at ASC, id ASC',
+  featured_first: 'ORDER BY is_featured DESC, is_trending DESC, updated_at DESC, id DESC',
+  rating_desc: 'ORDER BY COALESCE(vote_average, -1) DESC, published_at DESC, id DESC',
+  year_desc:
+    "ORDER BY COALESCE(NULLIF(TRIM(release_year), ''), '0000') DESC, published_at DESC, id DESC",
+  title_asc: 'ORDER BY LOWER(title) ASC, id DESC',
+};
 
 const POST_COLUMNS =
   'id, tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url, backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average, markdown_content, is_featured, is_trending, status, published_at, updated_at';
@@ -1339,13 +1352,14 @@ app.get('/api/home', async (c) => {
   const nowIso = new Date().toISOString();
   const baseWhere = "status = 'published' AND published_at <= ?";
   const orderLimit = 'ORDER BY published_at DESC, id DESC LIMIT ?';
+  const highlightOrderLimit = 'ORDER BY updated_at DESC, published_at DESC, id DESC LIMIT ?';
 
   try {
     const [featuredRes, moviesRes, seriesRes, trendingRes, indonesianMoviesRes] =
       await c.env.DB.batch<PostRecord>([
         c.env.DB.prepare(
-          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_featured = 1 ${orderLimit}`
-        ).bind(nowIso, 10),
+          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_featured = 1 ${highlightOrderLimit}`
+        ).bind(nowIso, MAX_FEATURED_POSTS),
         c.env.DB.prepare(
           `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'movie' ${orderLimit}`
         ).bind(nowIso, 20),
@@ -1353,8 +1367,8 @@ app.get('/api/home', async (c) => {
           `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'tv' ${orderLimit}`
         ).bind(nowIso, 20),
         c.env.DB.prepare(
-          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_trending = 1 ${orderLimit}`
-        ).bind(nowIso, 20),
+          `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND is_trending = 1 ${highlightOrderLimit}`
+        ).bind(nowIso, MAX_TRENDING_POSTS),
         c.env.DB.prepare(
           `SELECT ${POST_COLUMNS} FROM posts WHERE ${baseWhere} AND media_type = 'movie' AND LOWER(COALESCE(original_language, '')) = 'id' ${orderLimit}`
         ).bind(nowIso, 20),
@@ -2076,6 +2090,61 @@ app.use('/api/admin/*', async (c, next) => {
   await next();
 });
 
+async function enforceHighlightCap(
+  db: D1Database,
+  column: 'is_featured' | 'is_trending',
+  maxCount: number,
+  keepPostId?: number
+): Promise<Array<{ id: number; title: string }>> {
+  try {
+    const res = await db
+      .prepare(
+        `SELECT id, title
+         FROM posts
+         WHERE ${column} = 1
+         ORDER BY updated_at DESC, published_at DESC, id DESC`
+      )
+      .all<{ id: number; title: string }>();
+
+    const rows = (res.results ?? []).filter(
+      (r) => Number.isInteger(Number(r.id)) && Number(r.id) > 0
+    );
+    if (rows.length <= maxCount) {
+      return [];
+    }
+
+    const keptIds = new Set<number>();
+    if (typeof keepPostId === 'number' && rows.some((r) => Number(r.id) === keepPostId)) {
+      keptIds.add(keepPostId);
+    }
+    for (const row of rows) {
+      if (keptIds.size >= maxCount) break;
+      keptIds.add(Number(row.id));
+    }
+
+    const evicted = rows.filter((r) => !keptIds.has(Number(r.id)));
+    if (evicted.length === 0) {
+      return [];
+    }
+
+    const evictedIds = evicted.map((r) => Number(r.id));
+    const CHUNK_SIZE = 50;
+    for (let i = 0; i < evictedIds.length; i += CHUNK_SIZE) {
+      const chunk = evictedIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      await db
+        .prepare(`UPDATE posts SET ${column} = 0 WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .run();
+    }
+
+    return evicted.map((r) => ({ id: Number(r.id), title: String(r.title ?? '') }));
+  } catch (err) {
+    console.error(`Failed to enforce ${column} cap:`, err);
+    return [];
+  }
+}
+
 app.get('/api/admin/posts', async (c) => {
   if (!c.env.DB) {
     return c.json({ error: 'Database D1 belum terhubung.' }, 503);
@@ -2086,6 +2155,14 @@ app.get('/api/admin/posts', async (c) => {
   const offset = (page - 1) * limit;
   const statusFilter = c.req.query('status');
   const mediaTypeFilter = c.req.query('media_type');
+  const highlightFilter = c.req.query('highlight')?.trim().toLowerCase();
+  const featuredFlag = c.req.query('featured') === '1';
+  const trendingFlag = c.req.query('trending') === '1';
+  const langFilter = (c.req.query('lang') || c.req.query('original_language'))
+    ?.trim()
+    .toLowerCase();
+  const sortParam = c.req.query('sort')?.trim().toLowerCase() || 'updated_desc';
+  const orderClause = ADMIN_POST_SORT_SQL[sortParam] ?? ADMIN_POST_SORT_SQL.updated_desc;
   const search = c.req.query('q')?.trim();
 
   const conditions: string[] = [];
@@ -2098,6 +2175,23 @@ app.get('/api/admin/posts', async (c) => {
   if (statusFilter === 'draft' || statusFilter === 'published') {
     conditions.push('status = ?');
     params.push(statusFilter);
+  }
+  if (highlightFilter === 'featured' || (featuredFlag && !trendingFlag)) {
+    conditions.push('is_featured = 1');
+  } else if (highlightFilter === 'trending' || (trendingFlag && !featuredFlag)) {
+    conditions.push('is_trending = 1');
+  } else if (highlightFilter === 'both' || (featuredFlag && trendingFlag)) {
+    conditions.push('(is_featured = 1 AND is_trending = 1)');
+  }
+  if (langFilter === 'unknown' || langFilter === 'none') {
+    conditions.push("(original_language IS NULL OR TRIM(original_language) = '')");
+  } else if (
+    langFilter &&
+    langFilter !== 'all' &&
+    /^[a-z]{2,5}(?:-[a-z0-9]{2,4})?$/.test(langFilter)
+  ) {
+    conditions.push("LOWER(TRIM(COALESCE(original_language, ''))) = ?");
+    params.push(langFilter);
   }
   if (search) {
     conditions.push('(title LIKE ? OR CAST(tmdb_id AS TEXT) LIKE ?)');
@@ -2112,13 +2206,55 @@ app.get('/api/admin/posts', async (c) => {
         `SELECT ${ADMIN_POST_COLUMNS}
        FROM posts
        ${whereClause}
-       ORDER BY updated_at DESC, id DESC
+       ${orderClause}
        LIMIT ? OFFSET ?`
       )
       .bind(...params, limit, offset)
       .all<PostRecord>();
 
-  const [listRes, countRes, statsRes] = await Promise.all([
+  const fetchAdminStats = () =>
+    c.env
+      .DB!.prepare(
+        `SELECT
+           COUNT(*) AS total_all,
+           COALESCE(SUM(CASE WHEN media_type = 'movie' THEN 1 ELSE 0 END), 0) AS total_movies,
+           COALESCE(SUM(CASE WHEN media_type = 'tv' THEN 1 ELSE 0 END), 0) AS total_tv,
+           COALESCE(SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END), 0) AS total_published,
+           COALESCE(SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END), 0) AS total_draft,
+           COALESCE(SUM(CASE WHEN is_featured = 1 THEN 1 ELSE 0 END), 0) AS total_featured,
+           COALESCE(SUM(CASE WHEN is_trending = 1 THEN 1 ELSE 0 END), 0) AS total_trending,
+           COALESCE(SUM(CASE WHEN original_language IS NULL OR TRIM(original_language) = '' THEN 1 ELSE 0 END), 0) AS total_missing_language
+         FROM posts`
+      )
+      .first<{
+        total_all: number;
+        total_movies: number;
+        total_tv: number;
+        total_published: number;
+        total_draft: number;
+        total_featured: number;
+        total_trending: number;
+        total_missing_language: number;
+      }>();
+
+  const fetchCount = () =>
+    c.env
+      .DB!.prepare(`SELECT COUNT(*) AS total FROM posts ${whereClause}`)
+      .bind(...params)
+      .first<{ total: number }>();
+
+  const fetchLanguages = () =>
+    c.env
+      .DB!.prepare(
+        `SELECT LOWER(TRIM(original_language)) AS code, COUNT(*) AS count
+         FROM posts
+         WHERE original_language IS NOT NULL AND TRIM(original_language) != ''
+         GROUP BY LOWER(TRIM(original_language))
+         ORDER BY count DESC, code ASC`
+      )
+      .all<{ code: string; count: number }>();
+
+  let [listRes, countRes, statsRes, languagesRes] = await Promise.all([
     fetchAdminPostsList().catch(async (err) => {
       if (isMissingEditedAtColumnError(err)) {
         await ensurePostsEditedAtColumn(c.env.DB!);
@@ -2126,28 +2262,36 @@ app.get('/api/admin/posts', async (c) => {
       }
       throw err;
     }),
-    c.env.DB.prepare(`SELECT COUNT(*) AS total FROM posts ${whereClause}`)
-      .bind(...params)
-      .first<{ total: number }>(),
-    c.env.DB.prepare(
-      `SELECT
-         COUNT(*) AS total_all,
-         COALESCE(SUM(CASE WHEN media_type = 'movie' THEN 1 ELSE 0 END), 0) AS total_movies,
-         COALESCE(SUM(CASE WHEN media_type = 'tv' THEN 1 ELSE 0 END), 0) AS total_tv,
-         COALESCE(SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END), 0) AS total_published,
-         COALESCE(SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END), 0) AS total_draft
-       FROM posts`
-    ).first<{
-      total_all: number;
-      total_movies: number;
-      total_tv: number;
-      total_published: number;
-      total_draft: number;
-    }>(),
+    fetchCount(),
+    fetchAdminStats(),
+    fetchLanguages().catch(() => ({ results: [] as { code: string; count: number }[] })),
   ]);
+
+  // Self-heal legacy rows if Featured (> 12) or Trending (> 20) exceeded the rolling limit
+  const exceededFeatured = Number(statsRes?.total_featured ?? 0) > MAX_FEATURED_POSTS;
+  const exceededTrending = Number(statsRes?.total_trending ?? 0) > MAX_TRENDING_POSTS;
+  if (exceededFeatured || exceededTrending) {
+    if (exceededFeatured) {
+      await enforceHighlightCap(c.env.DB, 'is_featured', MAX_FEATURED_POSTS);
+    }
+    if (exceededTrending) {
+      await enforceHighlightCap(c.env.DB, 'is_trending', MAX_TRENDING_POSTS);
+    }
+    [listRes, countRes, statsRes] = await Promise.all([
+      fetchAdminPostsList(),
+      fetchCount(),
+      fetchAdminStats(),
+    ]);
+  }
 
   const total = Number(countRes?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / limit));
+  const languages = (languagesRes.results ?? [])
+    .filter((row) => typeof row.code === 'string' && row.code.trim().length > 0)
+    .map((row) => ({
+      code: row.code.trim().toLowerCase(),
+      count: Number(row.count ?? 0),
+    }));
 
   return c.json({
     items: listRes.results ?? [],
@@ -2155,12 +2299,20 @@ app.get('/api/admin/posts', async (c) => {
     limit,
     total,
     totalPages,
+    languages,
+    limits: {
+      featured: MAX_FEATURED_POSTS,
+      trending: MAX_TRENDING_POSTS,
+    },
     stats: {
       totalAll: Number(statsRes?.total_all ?? 0),
       totalMovies: Number(statsRes?.total_movies ?? 0),
       totalTv: Number(statsRes?.total_tv ?? 0),
       totalPublished: Number(statsRes?.total_published ?? 0),
       totalDraft: Number(statsRes?.total_draft ?? 0),
+      totalFeatured: Number(statsRes?.total_featured ?? 0),
+      totalTrending: Number(statsRes?.total_trending ?? 0),
+      totalMissingLanguage: Number(statsRes?.total_missing_language ?? 0),
     },
   });
 });
@@ -2244,7 +2396,25 @@ app.post('/api/admin/posts', async (c) => {
     });
   }
 
-  return c.json({ post: result }, 201);
+  const replacedFeatured =
+    result && data.is_featured === 1
+      ? await enforceHighlightCap(c.env.DB, 'is_featured', MAX_FEATURED_POSTS, result.id)
+      : [];
+  const replacedTrending =
+    result && data.is_trending === 1
+      ? await enforceHighlightCap(c.env.DB, 'is_trending', MAX_TRENDING_POSTS, result.id)
+      : [];
+
+  return c.json(
+    {
+      post: result,
+      replaced: {
+        featured: replacedFeatured.map((r) => r.title),
+        trending: replacedTrending.map((r) => r.title),
+      },
+    },
+    201
+  );
 });
 
 function normalizeNullableText(v: string | null | undefined): string | null {
@@ -2485,7 +2655,23 @@ app.put('/api/admin/posts/:id', async (c) => {
     });
   }
 
-  return c.json({ post: updated, unchanged: false });
+  const replacedFeatured =
+    data.is_featured === 1
+      ? await enforceHighlightCap(c.env.DB, 'is_featured', MAX_FEATURED_POSTS, updated.id)
+      : [];
+  const replacedTrending =
+    data.is_trending === 1
+      ? await enforceHighlightCap(c.env.DB, 'is_trending', MAX_TRENDING_POSTS, updated.id)
+      : [];
+
+  return c.json({
+    post: updated,
+    unchanged: false,
+    replaced: {
+      featured: replacedFeatured.map((r) => r.title),
+      trending: replacedTrending.map((r) => r.title),
+    },
+  });
 });
 
 app.delete('/api/admin/posts/:id', async (c) => {

@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 
 type TrendingFilter = 'all' | 'movie' | 'tv';
 
+const FEATURED_HERO_LIMIT = 12;
 const INDONESIAN_MOVIES_LIMIT = 20;
 
 export function HomePage() {
@@ -28,7 +29,7 @@ export function HomePage() {
   });
 
   const featuredCards = useMemo(
-    () => (homeFeedQuery.data?.featured ?? []).map(postRecordToCard).slice(0, 6),
+    () => (homeFeedQuery.data?.featured ?? []).map(postRecordToCard).slice(0, FEATURED_HERO_LIMIT),
     [homeFeedQuery.data?.featured]
   );
 

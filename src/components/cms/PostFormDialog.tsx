@@ -50,6 +50,7 @@ import { Input } from '@/components/ui/input';
 import {
   createAdminPost,
   fetchAdminPostEpisodes,
+  type HighlightReplacementSummary,
   parseVideoServers,
   type SavePostInput,
   updateAdminPost,
@@ -239,6 +240,28 @@ function UploadVideoDropdown({
       </DropdownMenuPrimitive.Portal>
     </DropdownMenuPrimitive.Root>
   );
+}
+
+function formatHighlightReplacementNote(replaced?: HighlightReplacementSummary): string {
+  if (!replaced) return '';
+  const parts: string[] = [];
+  if (replaced.featured.length > 0) {
+    const first = replaced.featured[0];
+    parts.push(
+      replaced.featured.length === 1 && first
+        ? `Featured terlama digantikan (${first})`
+        : `${replaced.featured.length} Featured terlama digantikan`
+    );
+  }
+  if (replaced.trending.length > 0) {
+    const first = replaced.trending[0];
+    parts.push(
+      replaced.trending.length === 1 && first
+        ? `Trending terlama digantikan (${first})`
+        : `${replaced.trending.length} Trending terlama digantikan`
+    );
+  }
+  return parts.length > 0 ? ` • ${parts.join(', ')}` : '';
 }
 
 export function PostFormDialog({
@@ -1037,13 +1060,15 @@ function PostFormDialogBody({
         if (res.unchanged) {
           showToast('Tidak ada perubahan — waktu konten tidak diubah');
         } else {
-          showToast(`Perubahan "${payload.title}" disimpan`, 'success');
+          const replaceNote = formatHighlightReplacementNote(res.replaced);
+          showToast(`Perubahan "${payload.title}" disimpan${replaceNote}`, 'success');
           onSaved();
         }
       } else {
-        await createAdminPost(payload);
+        const res = await createAdminPost(payload);
         clearPendingPostDraft();
-        showToast(`"${payload.title}" berhasil dipublikasikan`, 'success');
+        const replaceNote = formatHighlightReplacementNote(res.replaced);
+        showToast(`"${payload.title}" berhasil dipublikasikan${replaceNote}`, 'success');
         onSaved();
       }
       onClose();
@@ -2090,70 +2115,79 @@ function PostFormDialogBody({
         </div>
 
         {/* 6. Placement Highlights (Featured & Trending) */}
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isFeatured}
-            onClick={() => setIsFeatured((prev) => !prev)}
-            className={cn(
-              'flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors',
-              isFeatured
-                ? 'border-amber-400/45 bg-amber-500/12 text-white'
-                : 'border-line bg-card text-zinc-300 hover:border-white/20'
-            )}
-          >
-            <span className="inline-flex items-center gap-2 text-xs font-medium">
-              <Sparkles
-                className={cn('size-3.5', isFeatured ? 'text-amber-300' : 'text-zinc-500')}
-              />
-              Featured Hero
-            </span>
-            <span
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isFeatured}
+              onClick={() => setIsFeatured((prev) => !prev)}
               className={cn(
-                'flex h-5 w-9 items-center rounded-full p-0.5 transition-colors',
-                isFeatured ? 'bg-amber-400' : 'bg-zinc-700'
+                'flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors',
+                isFeatured
+                  ? 'border-amber-400/45 bg-amber-500/12 text-white'
+                  : 'border-line bg-card text-zinc-300 hover:border-white/20'
               )}
             >
+              <span className="inline-flex items-center gap-2 text-xs font-medium">
+                <Sparkles
+                  className={cn('size-3.5', isFeatured ? 'text-amber-300' : 'text-zinc-500')}
+                />
+                Featured Hero
+              </span>
               <span
                 className={cn(
-                  'size-4 rounded-full bg-white transition-transform',
-                  isFeatured ? 'translate-x-4' : 'translate-x-0'
+                  'flex h-5 w-9 items-center rounded-full p-0.5 transition-colors',
+                  isFeatured ? 'bg-amber-400' : 'bg-zinc-700'
                 )}
-              />
-            </span>
-          </button>
+              >
+                <span
+                  className={cn(
+                    'size-4 rounded-full bg-white transition-transform',
+                    isFeatured ? 'translate-x-4' : 'translate-x-0'
+                  )}
+                />
+              </span>
+            </button>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isTrending}
-            onClick={() => setIsTrending((prev) => !prev)}
-            className={cn(
-              'flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors',
-              isTrending
-                ? 'border-primary/50 bg-primary/14 text-white'
-                : 'border-line bg-card text-zinc-300 hover:border-white/20'
-            )}
-          >
-            <span className="inline-flex items-center gap-2 text-xs font-medium">
-              <Flame className={cn('size-3.5', isTrending ? 'text-indigo-300' : 'text-zinc-500')} />
-              Trending
-            </span>
-            <span
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isTrending}
+              onClick={() => setIsTrending((prev) => !prev)}
               className={cn(
-                'flex h-5 w-9 items-center rounded-full p-0.5 transition-colors',
-                isTrending ? 'bg-primary' : 'bg-zinc-700'
+                'flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors',
+                isTrending
+                  ? 'border-primary/50 bg-primary/14 text-white'
+                  : 'border-line bg-card text-zinc-300 hover:border-white/20'
               )}
             >
+              <span className="inline-flex items-center gap-2 text-xs font-medium">
+                <Flame
+                  className={cn('size-3.5', isTrending ? 'text-indigo-300' : 'text-zinc-500')}
+                />
+                Trending
+              </span>
               <span
                 className={cn(
-                  'size-4 rounded-full bg-white transition-transform',
-                  isTrending ? 'translate-x-4' : 'translate-x-0'
+                  'flex h-5 w-9 items-center rounded-full p-0.5 transition-colors',
+                  isTrending ? 'bg-primary' : 'bg-zinc-700'
                 )}
-              />
-            </span>
-          </button>
+              >
+                <span
+                  className={cn(
+                    'size-4 rounded-full bg-white transition-transform',
+                    isTrending ? 'translate-x-4' : 'translate-x-0'
+                  )}
+                />
+              </span>
+            </button>
+          </div>
+          <p className="text-[11px] leading-relaxed text-zinc-400">
+            Maksimal <strong className="text-zinc-200">12 Featured</strong> &amp;{' '}
+            <strong className="text-zinc-200">20 Trending</strong> di beranda. Jika melebihi batas,
+            centang konten terlama otomatis digantikan dengan yang baru.
+          </p>
         </div>
 
         {/* 7. Collapsible Optional Markdown Notes */}

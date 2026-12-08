@@ -415,12 +415,36 @@ export async function logoutAccount(): Promise<void> {
   }).catch(() => undefined);
 }
 
+export type AdminPostHighlightFilter = 'all' | 'featured' | 'trending' | 'both';
+
+export type AdminPostSortOption =
+  | 'updated_desc'
+  | 'published_desc'
+  | 'published_asc'
+  | 'featured_first'
+  | 'rating_desc'
+  | 'year_desc'
+  | 'title_asc';
+
+export interface AdminLanguageOptionStat {
+  code: string;
+  count: number;
+}
+
+export interface HighlightReplacementSummary {
+  featured: string[];
+  trending: string[];
+}
+
 export interface AdminPostsStats {
   totalAll: number;
   totalMovies: number;
   totalTv: number;
   totalPublished: number;
   totalDraft: number;
+  totalFeatured?: number;
+  totalTrending?: number;
+  totalMissingLanguage?: number;
 }
 
 export interface AdminPostsResponse {
@@ -429,6 +453,11 @@ export interface AdminPostsResponse {
   limit: number;
   total: number;
   totalPages: number;
+  languages?: AdminLanguageOptionStat[];
+  limits?: {
+    featured: number;
+    trending: number;
+  };
   stats?: AdminPostsStats;
 }
 
@@ -437,6 +466,9 @@ export async function fetchAdminPosts(params?: {
   limit?: number;
   mediaType?: MediaType | 'all';
   status?: PostStatus | 'all';
+  highlight?: AdminPostHighlightFilter;
+  lang?: string;
+  sort?: AdminPostSortOption;
   q?: string;
 }): Promise<AdminPostsResponse> {
   const url = new URL(
@@ -449,6 +481,15 @@ export async function fetchAdminPosts(params?: {
     url.searchParams.set('media_type', params.mediaType);
   }
   if (params?.status && params.status !== 'all') url.searchParams.set('status', params.status);
+  if (params?.highlight && params.highlight !== 'all') {
+    url.searchParams.set('highlight', params.highlight);
+  }
+  if (params?.lang && params.lang !== 'all') {
+    url.searchParams.set('lang', params.lang);
+  }
+  if (params?.sort && params.sort !== 'updated_desc') {
+    url.searchParams.set('sort', params.sort);
+  }
   if (params?.q?.trim()) url.searchParams.set('q', params.q.trim());
 
   const res = await fetch(url.pathname + url.search, {
@@ -476,6 +517,8 @@ export async function fetchAdminPosts(params?: {
     limit,
     total,
     totalPages,
+    languages: Array.isArray(data.languages) ? data.languages : undefined,
+    limits: data.limits,
     stats: data.stats,
   };
 }
@@ -514,24 +557,30 @@ export async function fetchAdminPostEpisodes(postId: number): Promise<EpisodeRec
   return data.episodes ?? [];
 }
 
-export async function createAdminPost(input: SavePostInput): Promise<PostRecord> {
+export async function createAdminPost(
+  input: SavePostInput
+): Promise<{ post: PostRecord; replaced?: HighlightReplacementSummary }> {
   const res = await fetch(buildUrl('/api/admin/posts'), {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
     body: JSON.stringify(input),
   });
-  const data = (await res.json().catch(() => ({}))) as { post?: PostRecord; error?: string };
+  const data = (await res.json().catch(() => ({}))) as {
+    post?: PostRecord;
+    replaced?: HighlightReplacementSummary;
+    error?: string;
+  };
   if (!res.ok || !data.post) {
     throw new Error(data.error || 'Gagal menyimpan postingan baru.');
   }
-  return data.post;
+  return { post: data.post, replaced: data.replaced };
 }
 
 export async function updateAdminPost(
   id: number,
   input: SavePostInput
-): Promise<{ post: PostRecord; unchanged: boolean }> {
+): Promise<{ post: PostRecord; unchanged: boolean; replaced?: HighlightReplacementSummary }> {
   const res = await fetch(buildUrl(`/api/admin/posts/${id}`), {
     method: 'PUT',
     credentials: 'include',
@@ -541,12 +590,13 @@ export async function updateAdminPost(
   const data = (await res.json().catch(() => ({}))) as {
     post?: PostRecord;
     unchanged?: boolean;
+    replaced?: HighlightReplacementSummary;
     error?: string;
   };
   if (!res.ok || !data.post) {
     throw new Error(data.error || 'Gagal memperbarui postingan.');
   }
-  return { post: data.post, unchanged: Boolean(data.unchanged) };
+  return { post: data.post, unchanged: Boolean(data.unchanged), replaced: data.replaced };
 }
 
 export async function deleteAdminPost(id: number): Promise<void> {

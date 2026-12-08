@@ -11,6 +11,9 @@ export interface AdminStatsSnapshot {
   totalTv: number;
   totalPublished: number;
   totalDraft: number;
+  totalFeatured?: number;
+  totalTrending?: number;
+  totalMissingLanguage?: number;
 }
 
 export interface AdminDashboardSnapshot {

@@ -2,6 +2,7 @@ import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  ArrowUpDown,
   ArrowUpRight,
   CalendarClock,
   Check,
@@ -11,6 +12,7 @@ import {
   ExternalLink,
   Film,
   Flame,
+  Globe,
   KeyRound,
   Layers,
   LayoutGrid,
@@ -28,7 +30,7 @@ import {
   Tv,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { AuthForm, type AuthModalMode } from '@/components/AuthModal';
 import { GoogleDriveAuthCard } from '@/components/cms/GoogleDriveAuthCard';
@@ -57,6 +59,8 @@ import {
   readAdminDashboardSnapshot,
 } from '@/lib/adminDashboardCache';
 import {
+  type AdminPostHighlightFilter,
+  type AdminPostSortOption,
   deleteAdminPost,
   fetchAdminPosts,
   fetchAuthSession,
@@ -91,6 +95,58 @@ type CategoryTab = 'all' | MediaType;
 
 const POSTS_PER_PAGE = 12;
 const VIEW_MODE_STORAGE_KEY = 'cv_admin_view_mode';
+const DEFAULT_FEATURED_LIMIT = 12;
+const DEFAULT_TRENDING_LIMIT = 20;
+
+const COMMON_LANGUAGE_LABELS: Record<string, string> = {
+  id: 'Indonesia',
+  en: 'Inggris',
+  ko: 'Korea',
+  ja: 'Jepang',
+  zh: 'Mandarin',
+  cn: 'Mandarin (CN)',
+  th: 'Thailand',
+  hi: 'India (Hindi)',
+  es: 'Spanyol',
+  fr: 'Prancis',
+  de: 'Jerman',
+  it: 'Italia',
+  ru: 'Rusia',
+  tr: 'Turki',
+  tl: 'Filipina',
+  vi: 'Vietnam',
+  ms: 'Melayu',
+  ar: 'Arab',
+  pt: 'Portugis',
+};
+
+const PRESET_LANGUAGE_CODES = ['id', 'en', 'ko', 'ja', 'zh', 'th'] as const;
+
+const ADMIN_SORT_OPTIONS: { value: AdminPostSortOption; label: string; shortLabel: string }[] = [
+  { value: 'updated_desc', label: 'Baru Diperbarui', shortLabel: 'Diperbarui' },
+  { value: 'published_desc', label: 'Terbaru Dipublikasi', shortLabel: 'Terbaru' },
+  { value: 'published_asc', label: 'Terlama Dipublikasi', shortLabel: 'Terlama' },
+  { value: 'featured_first', label: 'Featured & Trending Dulu', shortLabel: 'Sorotan' },
+  { value: 'rating_desc', label: 'Rating Tertinggi', shortLabel: 'Rating' },
+  { value: 'year_desc', label: 'Tahun Rilis Terbaru', shortLabel: 'Tahun Rilis' },
+  { value: 'title_asc', label: 'Judul A–Z', shortLabel: 'Judul A–Z' },
+];
+
+function formatLanguageLabel(code: string): string {
+  const norm = code.trim().toLowerCase();
+  if (!norm || norm === 'unknown') return 'Tanpa Bahasa';
+  if (COMMON_LANGUAGE_LABELS[norm]) return COMMON_LANGUAGE_LABELS[norm];
+  try {
+    const dn = new Intl.DisplayNames(['id', 'en'], { type: 'language' });
+    const resolved = dn.of(norm);
+    if (resolved && resolved.toLowerCase() !== norm) {
+      return resolved.charAt(0).toUpperCase() + resolved.slice(1);
+    }
+  } catch {
+    // Ignore unsupported Intl.DisplayNames environments
+  }
+  return norm.toUpperCase();
+}
 
 function readInitialViewMode(): AdminViewMode {
   if (typeof window === 'undefined') return 'list';
@@ -123,6 +179,9 @@ export function AdminPage() {
   // Content List Filters, View Mode & Pagination
   const [categoryTab, setCategoryTab] = useState<CategoryTab>('all');
   const [statusFilter, setStatusFilter] = useState<PostStatus | 'all'>('all');
+  const [highlightFilter, setHighlightFilter] = useState<AdminPostHighlightFilter>('all');
+  const [languageFilter, setLanguageFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<AdminPostSortOption>('updated_desc');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [viewMode, setViewMode] = useState<AdminViewMode>(readInitialViewMode);
@@ -199,13 +258,25 @@ export function AdminPage() {
   });
 
   const postsQuery = useQuery({
-    queryKey: ['admin-posts', categoryTab, statusFilter, debouncedSearch, page],
+    queryKey: [
+      'admin-posts',
+      categoryTab,
+      statusFilter,
+      highlightFilter,
+      languageFilter,
+      sortBy,
+      debouncedSearch,
+      page,
+    ],
     queryFn: () =>
       fetchAdminPosts({
         page,
         limit: POSTS_PER_PAGE,
         mediaType: categoryTab,
         status: statusFilter,
+        highlight: highlightFilter,
+        lang: languageFilter,
+        sort: sortBy,
         q: debouncedSearch,
       }),
     enabled: isAdmin,
@@ -295,6 +366,58 @@ export function AdminPage() {
     postsQuery.data?.totalPages ?? Math.max(1, Math.ceil(totalItems / POSTS_PER_PAGE));
   const safePage = Math.min(page, totalPages);
   const stats = postsQuery.data?.stats;
+  const featuredLimit = postsQuery.data?.limits?.featured ?? DEFAULT_FEATURED_LIMIT;
+  const trendingLimit = postsQuery.data?.limits?.trending ?? DEFAULT_TRENDING_LIMIT;
+  const remoteLanguages = postsQuery.data?.languages;
+  const missingLanguageCount =
+    stats?.totalMissingLanguage ?? cachedSnapshot?.stats?.totalMissingLanguage;
+
+  const languageOptions = useMemo(() => {
+    const countMap = new Map<string, number>();
+    for (const item of remoteLanguages ?? []) {
+      const code = item.code.trim().toLowerCase();
+      if (code) countMap.set(code, item.count);
+    }
+
+    const orderedCodes: string[] = [];
+    for (const item of remoteLanguages ?? []) {
+      const code = item.code.trim().toLowerCase();
+      if (code && !orderedCodes.includes(code)) {
+        orderedCodes.push(code);
+      }
+    }
+    for (const preset of PRESET_LANGUAGE_CODES) {
+      if (!orderedCodes.includes(preset)) {
+        orderedCodes.push(preset);
+      }
+    }
+    if (
+      languageFilter !== 'all' &&
+      languageFilter !== 'unknown' &&
+      !orderedCodes.includes(languageFilter)
+    ) {
+      orderedCodes.unshift(languageFilter);
+    }
+
+    const opts: { value: string; label: string; codeTag?: string; count?: number }[] = [
+      { value: 'all', label: 'Semua Bahasa' },
+      ...orderedCodes.map((code) => ({
+        value: code,
+        label: formatLanguageLabel(code),
+        codeTag: code.toUpperCase(),
+        count: countMap.has(code) ? countMap.get(code) : undefined,
+      })),
+    ];
+
+    if ((missingLanguageCount ?? 0) > 0 || languageFilter === 'unknown') {
+      opts.push({
+        value: 'unknown',
+        label: 'Tanpa Bahasa',
+        count: missingLanguageCount,
+      });
+    }
+    return opts;
+  }, [remoteLanguages, languageFilter, missingLanguageCount]);
 
   // Derived system & config readiness (computed before early returns to obey Rules of Hooks)
   const s3Configured = Boolean(s3StatusQuery.data?.configured);
@@ -409,6 +532,9 @@ export function AdminPage() {
   const statsTv = stats?.totalTv;
   const statsPublished = stats?.totalPublished;
   const statsDraft = stats?.totalDraft;
+  const statsFeatured = stats?.totalFeatured;
+  const statsTrending = stats?.totalTrending;
+  const statsMissingLanguage = stats?.totalMissingLanguage;
   useEffect(() => {
     if (
       !isAdmin ||
@@ -427,9 +553,24 @@ export function AdminPage() {
         totalTv: statsTv,
         totalPublished: statsPublished,
         totalDraft: statsDraft,
+        ...(typeof statsFeatured === 'number' ? { totalFeatured: statsFeatured } : {}),
+        ...(typeof statsTrending === 'number' ? { totalTrending: statsTrending } : {}),
+        ...(typeof statsMissingLanguage === 'number'
+          ? { totalMissingLanguage: statsMissingLanguage }
+          : {}),
       },
     });
-  }, [isAdmin, statsAll, statsMovies, statsTv, statsPublished, statsDraft]);
+  }, [
+    isAdmin,
+    statsAll,
+    statsMovies,
+    statsTv,
+    statsPublished,
+    statsDraft,
+    statsFeatured,
+    statsTrending,
+    statsMissingLanguage,
+  ]);
 
   const handleLogout = async () => {
     clearAdminDashboardSnapshot();
@@ -450,6 +591,7 @@ export function AdminPage() {
       }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin-posts'] }),
+        queryClient.invalidateQueries({ queryKey: ['home-feed'] }),
         queryClient.invalidateQueries({ queryKey: ['public-posts'] }),
         queryClient.invalidateQueries({ queryKey: ['catalog-cms'] }),
         queryClient.invalidateQueries({ queryKey: ['community-requests'] }),
@@ -640,6 +782,69 @@ export function AdminPage() {
       count: displayStats?.totalDraft,
     },
   ];
+
+  const highlightOptions: {
+    value: AdminPostHighlightFilter;
+    label: string;
+    countLabel?: string;
+    icon: typeof Layers;
+    iconClass: string;
+  }[] = [
+    {
+      value: 'all',
+      label: 'Semua Sorotan',
+      icon: Layers,
+      iconClass: 'text-zinc-400',
+    },
+    {
+      value: 'featured',
+      label: 'Featured Hero',
+      countLabel:
+        typeof displayStats?.totalFeatured === 'number'
+          ? `${displayStats.totalFeatured}/${featuredLimit}`
+          : undefined,
+      icon: Sparkles,
+      iconClass: 'text-amber-300',
+    },
+    {
+      value: 'trending',
+      label: 'Trending',
+      countLabel:
+        typeof displayStats?.totalTrending === 'number'
+          ? `${displayStats.totalTrending}/${trendingLimit}`
+          : undefined,
+      icon: Flame,
+      iconClass: 'text-indigo-300',
+    },
+    {
+      value: 'both',
+      label: 'Featured & Trending',
+      icon: Star,
+      iconClass: 'text-amber-300',
+    },
+  ];
+
+  const selectedSortOption =
+    ADMIN_SORT_OPTIONS.find((opt) => opt.value === sortBy) ?? ADMIN_SORT_OPTIONS[0];
+
+  const hasActiveFilters =
+    Boolean(debouncedSearch) ||
+    categoryTab !== 'all' ||
+    statusFilter !== 'all' ||
+    highlightFilter !== 'all' ||
+    languageFilter !== 'all' ||
+    sortBy !== 'updated_desc';
+
+  const resetAllFilters = () => {
+    setCategoryTab('all');
+    setStatusFilter('all');
+    setHighlightFilter('all');
+    setLanguageFilter('all');
+    setSortBy('updated_desc');
+    setSearchQuery('');
+    setDebouncedSearch('');
+    setPage(1);
+  };
 
   const openCreateModal = () => {
     setEditingPost(null);
@@ -993,10 +1198,10 @@ export function AdminPage() {
             })}
           </div>
 
-          {/* Single-row Toolbar: Search Input + Status Dropdown + List/Grid Mode Toggle */}
+          {/* Search Input + List/Grid Mode Toggle */}
           <div className="flex items-center gap-2">
             {/* Search Input */}
-            <div className="relative min-w-0 flex-1 sm:w-60 lg:w-64">
+            <div className="relative min-w-0 flex-1 sm:w-64 lg:w-72">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
               <Input
                 value={searchQuery}
@@ -1015,75 +1220,6 @@ export function AdminPage() {
                 </button>
               ) : null}
             </div>
-
-            {/* Compact Status Filter Dropdown */}
-            <DropdownMenuPrimitive.Root>
-              <DropdownMenuPrimitive.Trigger asChild>
-                <button
-                  type="button"
-                  aria-label="Filter status publikasi"
-                  className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-card px-2.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none"
-                >
-                  <span
-                    className={cn(
-                      'size-2 shrink-0 rounded-full',
-                      statusFilter === 'published'
-                        ? 'bg-emerald-400'
-                        : statusFilter === 'draft'
-                          ? 'bg-amber-400'
-                          : 'bg-indigo-400'
-                    )}
-                  />
-                  <span>
-                    {statusFilter === 'published'
-                      ? 'Published'
-                      : statusFilter === 'draft'
-                        ? 'Draft'
-                        : 'Semua'}
-                  </span>
-                  <ChevronDown className="size-3.5 text-zinc-400" />
-                </button>
-              </DropdownMenuPrimitive.Trigger>
-              <DropdownMenuPrimitive.Portal>
-                <DropdownMenuPrimitive.Content
-                  side="bottom"
-                  align="end"
-                  sideOffset={6}
-                  collisionPadding={12}
-                  className="z-50 w-44 rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
-                >
-                  {statusOptions.map((opt) => {
-                    const selected = statusFilter === opt.value;
-                    return (
-                      <DropdownMenuPrimitive.Item
-                        key={opt.value}
-                        onSelect={() => {
-                          setStatusFilter(opt.value);
-                          setPage(1);
-                        }}
-                        className={cn(
-                          'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
-                          selected
-                            ? 'bg-primary/18 text-white'
-                            : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
-                        )}
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <span className={cn('size-2 shrink-0 rounded-full', opt.dotClass)} />
-                          <span>{opt.label}</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          {typeof opt.count === 'number' ? (
-                            <span className="font-mono text-[10px] text-zinc-400">{opt.count}</span>
-                          ) : null}
-                          {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
-                        </span>
-                      </DropdownMenuPrimitive.Item>
-                    );
-                  })}
-                </DropdownMenuPrimitive.Content>
-              </DropdownMenuPrimitive.Portal>
-            </DropdownMenuPrimitive.Root>
 
             {/* List / Grid View Mode Switcher */}
             <div
@@ -1123,6 +1259,312 @@ export function AdminPage() {
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Filter & Sorting Controls Row: Status, Sorotan (Featured/Trending), Bahasa, Urutkan */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Status Filter Dropdown */}
+          <DropdownMenuPrimitive.Root>
+            <DropdownMenuPrimitive.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Filter status publikasi"
+                className={cn(
+                  'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
+                  statusFilter !== 'all'
+                    ? 'border-primary/45 bg-primary/14 text-white'
+                    : 'border-line bg-card text-zinc-200 hover:border-white/20 hover:text-white'
+                )}
+              >
+                <span
+                  className={cn(
+                    'size-2 shrink-0 rounded-full',
+                    statusFilter === 'published'
+                      ? 'bg-emerald-400'
+                      : statusFilter === 'draft'
+                        ? 'bg-amber-400'
+                        : 'bg-indigo-400'
+                  )}
+                />
+                <span>
+                  {statusFilter === 'published'
+                    ? 'Published'
+                    : statusFilter === 'draft'
+                      ? 'Draft'
+                      : 'Status'}
+                </span>
+                <ChevronDown className="size-3.5 text-zinc-400" />
+              </button>
+            </DropdownMenuPrimitive.Trigger>
+            <DropdownMenuPrimitive.Portal>
+              <DropdownMenuPrimitive.Content
+                side="bottom"
+                align="start"
+                sideOffset={6}
+                collisionPadding={12}
+                className="z-50 w-44 rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
+              >
+                {statusOptions.map((opt) => {
+                  const selected = statusFilter === opt.value;
+                  return (
+                    <DropdownMenuPrimitive.Item
+                      key={opt.value}
+                      onSelect={() => {
+                        setStatusFilter(opt.value);
+                        setPage(1);
+                      }}
+                      className={cn(
+                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
+                        selected
+                          ? 'bg-primary/18 text-white'
+                          : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span className={cn('size-2 shrink-0 rounded-full', opt.dotClass)} />
+                        <span>{opt.label}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        {typeof opt.count === 'number' ? (
+                          <span className="font-mono text-[10px] text-zinc-400">{opt.count}</span>
+                        ) : null}
+                        {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
+                      </span>
+                    </DropdownMenuPrimitive.Item>
+                  );
+                })}
+              </DropdownMenuPrimitive.Content>
+            </DropdownMenuPrimitive.Portal>
+          </DropdownMenuPrimitive.Root>
+
+          {/* Highlight Filter Dropdown: Featured / Trending */}
+          <DropdownMenuPrimitive.Root>
+            <DropdownMenuPrimitive.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Filter Featured atau Trending"
+                className={cn(
+                  'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
+                  highlightFilter === 'featured'
+                    ? 'border-amber-400/45 bg-amber-500/14 text-amber-100'
+                    : highlightFilter !== 'all'
+                      ? 'border-primary/45 bg-primary/14 text-white'
+                      : 'border-line bg-card text-zinc-200 hover:border-white/20 hover:text-white'
+                )}
+              >
+                {highlightFilter === 'trending' ? (
+                  <Flame className="size-3.5 text-indigo-300" />
+                ) : (
+                  <Sparkles
+                    className={cn(
+                      'size-3.5',
+                      highlightFilter === 'featured' || highlightFilter === 'both'
+                        ? 'text-amber-300'
+                        : 'text-zinc-400'
+                    )}
+                  />
+                )}
+                <span>
+                  {highlightFilter === 'featured'
+                    ? typeof displayStats?.totalFeatured === 'number'
+                      ? `Featured (${displayStats.totalFeatured}/${featuredLimit})`
+                      : 'Featured'
+                    : highlightFilter === 'trending'
+                      ? typeof displayStats?.totalTrending === 'number'
+                        ? `Trending (${displayStats.totalTrending}/${trendingLimit})`
+                        : 'Trending'
+                      : highlightFilter === 'both'
+                        ? 'Featured & Trending'
+                        : 'Sorotan'}
+                </span>
+                <ChevronDown className="size-3.5 text-zinc-400" />
+              </button>
+            </DropdownMenuPrimitive.Trigger>
+            <DropdownMenuPrimitive.Portal>
+              <DropdownMenuPrimitive.Content
+                side="bottom"
+                align="start"
+                sideOffset={6}
+                collisionPadding={12}
+                className="z-50 w-56 rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
+              >
+                {highlightOptions.map((opt) => {
+                  const Icon = opt.icon;
+                  const selected = highlightFilter === opt.value;
+                  return (
+                    <DropdownMenuPrimitive.Item
+                      key={opt.value}
+                      onSelect={() => {
+                        setHighlightFilter(opt.value);
+                        setPage(1);
+                      }}
+                      className={cn(
+                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
+                        selected
+                          ? 'bg-primary/18 text-white'
+                          : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Icon className={cn('size-3.5 shrink-0', opt.iconClass)} />
+                        <span>{opt.label}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        {opt.countLabel ? (
+                          <span className="font-mono text-[10px] text-zinc-400">
+                            {opt.countLabel}
+                          </span>
+                        ) : null}
+                        {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
+                      </span>
+                    </DropdownMenuPrimitive.Item>
+                  );
+                })}
+              </DropdownMenuPrimitive.Content>
+            </DropdownMenuPrimitive.Portal>
+          </DropdownMenuPrimitive.Root>
+
+          {/* Language Filter Dropdown */}
+          <DropdownMenuPrimitive.Root>
+            <DropdownMenuPrimitive.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Filter bahasa asli konten"
+                className={cn(
+                  'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
+                  languageFilter !== 'all'
+                    ? 'border-primary/45 bg-primary/14 text-white'
+                    : 'border-line bg-card text-zinc-200 hover:border-white/20 hover:text-white'
+                )}
+              >
+                <Globe
+                  className={cn(
+                    'size-3.5',
+                    languageFilter !== 'all' ? 'text-indigo-300' : 'text-zinc-400'
+                  )}
+                />
+                <span>
+                  {languageFilter === 'all'
+                    ? 'Bahasa'
+                    : languageFilter === 'unknown'
+                      ? 'Tanpa Bahasa'
+                      : `${formatLanguageLabel(languageFilter)} (${languageFilter.toUpperCase()})`}
+                </span>
+                <ChevronDown className="size-3.5 text-zinc-400" />
+              </button>
+            </DropdownMenuPrimitive.Trigger>
+            <DropdownMenuPrimitive.Portal>
+              <DropdownMenuPrimitive.Content
+                side="bottom"
+                align="start"
+                sideOffset={6}
+                collisionPadding={12}
+                className="z-50 max-h-72 w-56 overflow-y-auto rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
+              >
+                {languageOptions.map((opt) => {
+                  const selected = languageFilter === opt.value;
+                  return (
+                    <DropdownMenuPrimitive.Item
+                      key={opt.value}
+                      onSelect={() => {
+                        setLanguageFilter(opt.value);
+                        setPage(1);
+                      }}
+                      className={cn(
+                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
+                        selected
+                          ? 'bg-primary/18 text-white'
+                          : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
+                      )}
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-2">
+                        <span className="truncate">{opt.label}</span>
+                        {opt.codeTag ? (
+                          <span className="rounded bg-white/8 px-1 py-0.5 font-mono text-[9px] text-zinc-400">
+                            {opt.codeTag}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1.5">
+                        {typeof opt.count === 'number' ? (
+                          <span className="font-mono text-[10px] text-zinc-400">{opt.count}</span>
+                        ) : null}
+                        {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
+                      </span>
+                    </DropdownMenuPrimitive.Item>
+                  );
+                })}
+              </DropdownMenuPrimitive.Content>
+            </DropdownMenuPrimitive.Portal>
+          </DropdownMenuPrimitive.Root>
+
+          {/* Sort Dropdown */}
+          <DropdownMenuPrimitive.Root>
+            <DropdownMenuPrimitive.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Urutkan daftar konten"
+                className={cn(
+                  'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
+                  sortBy !== 'updated_desc'
+                    ? 'border-primary/45 bg-primary/14 text-white'
+                    : 'border-line bg-card text-zinc-200 hover:border-white/20 hover:text-white'
+                )}
+              >
+                <ArrowUpDown
+                  className={cn(
+                    'size-3.5',
+                    sortBy !== 'updated_desc' ? 'text-indigo-300' : 'text-zinc-400'
+                  )}
+                />
+                <span className="hidden sm:inline">{selectedSortOption.label}</span>
+                <span className="sm:hidden">{selectedSortOption.shortLabel}</span>
+                <ChevronDown className="size-3.5 text-zinc-400" />
+              </button>
+            </DropdownMenuPrimitive.Trigger>
+            <DropdownMenuPrimitive.Portal>
+              <DropdownMenuPrimitive.Content
+                side="bottom"
+                align="start"
+                sideOffset={6}
+                collisionPadding={12}
+                className="z-50 w-52 rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
+              >
+                {ADMIN_SORT_OPTIONS.map((opt) => {
+                  const selected = sortBy === opt.value;
+                  return (
+                    <DropdownMenuPrimitive.Item
+                      key={opt.value}
+                      onSelect={() => {
+                        setSortBy(opt.value);
+                        setPage(1);
+                      }}
+                      className={cn(
+                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
+                        selected
+                          ? 'bg-primary/18 text-white'
+                          : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
+                      )}
+                    >
+                      <span>{opt.label}</span>
+                      {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
+                    </DropdownMenuPrimitive.Item>
+                  );
+                })}
+              </DropdownMenuPrimitive.Content>
+            </DropdownMenuPrimitive.Portal>
+          </DropdownMenuPrimitive.Root>
+
+          {hasActiveFilters ? (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-line bg-transparent px-2.5 text-xs font-medium text-zinc-400 transition-colors hover:border-white/20 hover:bg-white/6 hover:text-white"
+            >
+              <X className="size-3.5" />
+              <span>Reset</span>
+            </button>
+          ) : null}
         </div>
 
         {/* Active Filter & Result Counter Bar (fixed h-5 slot prevents ~24px shift on load) */}
@@ -1183,29 +1625,18 @@ export function AdminPage() {
             )}
           </div>
           <p className="text-base font-medium text-white">
-            {debouncedSearch || statusFilter !== 'all' || categoryTab !== 'all'
+            {hasActiveFilters
               ? 'Tidak ada konten yang cocok dengan filter saat ini'
               : 'Belum ada konten di katalog D1'}
           </p>
           <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-zinc-400 sm:text-sm">
-            {debouncedSearch || statusFilter !== 'all' || categoryTab !== 'all'
-              ? 'Coba ubah tab kategori, status publikasi, atau kata kunci pencarian.'
+            {hasActiveFilters
+              ? 'Coba ubah tab kategori, filter status/sorotan/bahasa, atau kata kunci pencarian.'
               : 'Klik "Tambah Konten" untuk menarik metadata film atau serial TV dari TMDB secara otomatis.'}
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
-            {debouncedSearch || statusFilter !== 'all' || categoryTab !== 'all' ? (
-              <Button
-                type="button"
-                variant="glass"
-                size="sm"
-                onClick={() => {
-                  setCategoryTab('all');
-                  setStatusFilter('all');
-                  setSearchQuery('');
-                  setDebouncedSearch('');
-                  setPage(1);
-                }}
-              >
+            {hasActiveFilters ? (
+              <Button type="button" variant="glass" size="sm" onClick={resetAllFilters}>
                 Reset Filter
               </Button>
             ) : null}
@@ -1296,6 +1727,14 @@ export function AdminPage() {
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
                       {post.release_year ? (
                         <span className="font-mono">{post.release_year}</span>
+                      ) : null}
+                      {post.original_language ? (
+                        <span
+                          title={`Bahasa: ${formatLanguageLabel(post.original_language)}`}
+                          className="rounded-[4px] border border-line bg-elevated px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-zinc-300 uppercase"
+                        >
+                          {post.original_language}
+                        </span>
                       ) : null}
                       <span
                         className={cn(
@@ -1416,6 +1855,17 @@ export function AdminPage() {
                         </Badge>
                       )}
 
+                      {post.original_language ? (
+                        <Badge
+                          variant="muted"
+                          title={`Bahasa: ${formatLanguageLabel(post.original_language)}`}
+                          className="uppercase"
+                        >
+                          <Globe className="size-2.5" />
+                          {post.original_language}
+                        </Badge>
+                      ) : null}
+
                       {post.is_featured ? <Badge variant="amber">Featured</Badge> : null}
                       {post.is_trending ? <Badge variant="violet">Trending</Badge> : null}
                     </div>
@@ -1509,6 +1959,7 @@ export function AdminPage() {
         subsourceConfigured={subsourceConfigured}
         onSaved={() => {
           void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
+          void queryClient.invalidateQueries({ queryKey: ['home-feed'] });
           void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
           void queryClient.invalidateQueries({ queryKey: ['catalog-cms'] });
           void queryClient.invalidateQueries({ queryKey: ['community-requests'] });
