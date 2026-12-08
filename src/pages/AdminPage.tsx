@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Edit3,
   ExternalLink,
+  FilePenLine,
   Film,
   Flame,
   Globe,
@@ -94,7 +95,7 @@ import { cn, formatDisplayUsername, formatFullDateTime } from '@/lib/utils';
 import type { MediaType, PostRecord, PostStatus } from '@/types/media';
 
 type AdminViewMode = 'list' | 'grid';
-type CategoryTab = 'all' | MediaType;
+type CategoryTab = 'all' | MediaType | 'draft';
 
 const POSTS_PER_PAGE = 12;
 const VIEW_MODE_STORAGE_KEY = 'cv_admin_view_mode';
@@ -260,11 +261,14 @@ export function AdminPage() {
     staleTime: 60_000,
   });
 
+  const effectiveMediaType: MediaType | 'all' = categoryTab === 'draft' ? 'all' : categoryTab;
+  const effectiveStatus: PostStatus | 'all' = categoryTab === 'draft' ? 'draft' : statusFilter;
+
   const postsQuery = useQuery({
     queryKey: [
       'admin-posts',
-      categoryTab,
-      statusFilter,
+      effectiveMediaType,
+      effectiveStatus,
       highlightFilter,
       languageFilter,
       sortBy,
@@ -275,8 +279,8 @@ export function AdminPage() {
       fetchAdminPosts({
         page,
         limit: POSTS_PER_PAGE,
-        mediaType: categoryTab,
-        status: statusFilter,
+        mediaType: effectiveMediaType,
+        status: effectiveStatus,
         highlight: highlightFilter,
         lang: languageFilter,
         sort: sortBy,
@@ -780,6 +784,7 @@ export function AdminPage() {
     },
     { value: 'movie', label: 'Movie', icon: Film, count: displayStats?.totalMovies },
     { value: 'tv', label: 'TV Series', icon: Tv, count: displayStats?.totalTv },
+    { value: 'draft', label: 'Draft', icon: FilePenLine, count: displayStats?.totalDraft },
   ];
 
   const statusMenuOptions: ResponsiveOptionItem<PostStatus | 'all'>[] = [
@@ -1108,95 +1113,14 @@ export function AdminPage() {
         </div>
       </header>
 
-      {/* Compact Summary Metrics: single-row scrollable strip on mobile, 4-card grid on sm+ */}
-      <section
-        aria-label="Ringkasan katalog"
-        className="mb-3 scrollbar-none flex items-center gap-1.5 overflow-x-auto sm:mb-4 sm:grid sm:grid-cols-4 sm:gap-2.5 sm:overflow-visible"
-      >
-        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-2.5 py-1.5 sm:block sm:px-3 sm:py-2">
-          <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-            <span className="sm:hidden">Total</span>
-            <span className="hidden sm:inline">Total Konten</span>
-          </p>
-          <div className="flex h-4 items-center sm:mt-1 sm:h-7">
-            {displayStats ? (
-              <p className="font-mono text-xs leading-none font-semibold text-white tabular-nums sm:text-lg">
-                {displayStats.totalAll}
-              </p>
-            ) : (
-              <span
-                aria-hidden="true"
-                className="inline-block h-3.5 w-6 animate-pulse rounded bg-white/10 sm:h-6 sm:w-10"
-              />
-            )}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-2.5 py-1.5 sm:block sm:px-3 sm:py-2">
-          <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-            <span className="sm:hidden">Movie</span>
-            <span className="hidden sm:inline">Movie / Film</span>
-          </p>
-          <div className="flex h-4 items-center sm:mt-1 sm:h-7">
-            {displayStats ? (
-              <p className="font-mono text-xs leading-none font-semibold text-indigo-300 tabular-nums sm:text-lg">
-                {displayStats.totalMovies}
-              </p>
-            ) : (
-              <span
-                aria-hidden="true"
-                className="inline-block h-3.5 w-6 animate-pulse rounded bg-white/10 sm:h-6 sm:w-10"
-              />
-            )}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-2.5 py-1.5 sm:block sm:px-3 sm:py-2">
-          <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-            <span className="sm:hidden">TV</span>
-            <span className="hidden sm:inline">TV Series</span>
-          </p>
-          <div className="flex h-4 items-center sm:mt-1 sm:h-7">
-            {displayStats ? (
-              <p className="font-mono text-xs leading-none font-semibold text-sky-300 tabular-nums sm:text-lg">
-                {displayStats.totalTv}
-              </p>
-            ) : (
-              <span
-                aria-hidden="true"
-                className="inline-block h-3.5 w-6 animate-pulse rounded bg-white/10 sm:h-6 sm:w-10"
-              />
-            )}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-2.5 py-1.5 sm:block sm:px-3 sm:py-2">
-          <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-            <span className="sm:hidden">Live / Draft</span>
-            <span className="hidden sm:inline">Published / Draft</span>
-          </p>
-          <div className="flex h-4 items-center sm:mt-1 sm:h-7">
-            {displayStats ? (
-              <p className="font-mono text-xs leading-none font-semibold text-emerald-300 tabular-nums sm:text-lg">
-                {displayStats.totalPublished}
-                <span className="mx-0.5 text-zinc-600 sm:mx-1 sm:text-sm">/</span>
-                <span className="text-amber-300 sm:text-sm">{displayStats.totalDraft}</span>
-              </p>
-            ) : (
-              <span
-                aria-hidden="true"
-                className="inline-block h-3.5 w-10 animate-pulse rounded bg-white/10 sm:h-6 sm:w-14"
-              />
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* Category Tabs (All / Movie / TV) + Search + Status Dropdown + List/Grid Switcher */}
+      {/* Category Tabs (All / Movie / TV / Draft) + Search + Filters + List/Grid Switcher */}
       <section className="mb-4 space-y-2.5 sm:mb-5">
         <div className="flex flex-col justify-between gap-2.5 lg:flex-row lg:items-center">
-          {/* Category Tabs: Semua, Movie, TV Series */}
+          {/* Horizontally Scrollable Category Tabs: Semua, Movie, TV Series, Draft */}
           <div
             role="tablist"
             aria-label="Kategori konten"
-            className="scrollbar-none flex w-full items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-card p-1 pr-2.5 sm:inline-flex sm:w-fit sm:pr-1"
+            className="scrollbar-none flex w-full items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-card p-1 sm:inline-flex sm:w-fit"
           >
             {categoryTabs.map((tab) => {
               const Icon = tab.icon;
@@ -1209,10 +1133,13 @@ export function AdminPage() {
                   aria-selected={active}
                   onClick={() => {
                     setCategoryTab(tab.value);
+                    if (tab.value === 'draft') {
+                      setStatusFilter('all');
+                    }
                     setPage(1);
                   }}
                   className={cn(
-                    'inline-flex flex-1 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all last:mr-1 sm:flex-initial sm:gap-2 sm:px-3.5 sm:py-2 sm:last:mr-0',
+                    'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all sm:gap-2 sm:px-3.5 sm:py-2',
                     active
                       ? 'bg-primary-strong text-white shadow-sm shadow-primary/25'
                       : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
@@ -1318,9 +1245,12 @@ export function AdminPage() {
           {/* Status Filter */}
           <ResponsiveOptionMenu
             title="Status Publikasi"
-            value={statusFilter}
+            value={effectiveStatus}
             options={statusMenuOptions}
             onValueChange={(next) => {
+              if (categoryTab === 'draft') {
+                setCategoryTab('all');
+              }
               setStatusFilter(next);
               setPage(1);
             }}
@@ -1562,6 +1492,8 @@ export function AdminPage() {
               <Tv className="size-5" />
             ) : categoryTab === 'movie' ? (
               <Film className="size-5" />
+            ) : categoryTab === 'draft' ? (
+              <FilePenLine className="size-5 text-amber-300" />
             ) : (
               <Layers className="size-5" />
             )}
