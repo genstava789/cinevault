@@ -3,10 +3,13 @@ import type { Env } from '../types';
 
 export type VpsAutoApplyTargetKind = 'main' | 'backup' | 'episode' | 'episode-backup';
 
+export const VPS_PENDING_PUBLISH_KEY_PREFIX = 'vps_pending_publish:';
+
 export interface VpsCallbackClaims {
   purpose: 'vps_callback_v1';
   allowGdriveRefresh?: boolean;
   postId?: number;
+  pendingPublishKey?: string;
   targetKind?: VpsAutoApplyTargetKind;
   backupIndex?: number;
   seasonNumber?: number;

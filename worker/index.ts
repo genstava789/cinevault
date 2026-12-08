@@ -107,6 +107,7 @@ import {
   saveVpsConfig,
   signVpsCallbackToken,
   verifyVpsCallbackToken,
+  VPS_PENDING_PUBLISH_KEY_PREFIX,
   type VpsAutoApplyTargetKind,
 } from './lib/vps';
 import type {
@@ -4788,19 +4789,66 @@ app.post('/api/admin/vps/process/encode', async (c) => {
       ? Math.trunc(rawAutoApply.episodeNumber)
       : undefined;
 
+  let pendingPublishKey: string | undefined;
+  if (
+    !validPostId &&
+    validTargetKind &&
+    c.env.DB &&
+    rawAutoApply?.newPostPayload &&
+    typeof rawAutoApply.newPostPayload === 'object'
+  ) {
+    const rawNewPost = rawAutoApply.newPostPayload as Record<string, unknown>;
+    const previewCandidate: Record<string, unknown> = {
+      ...rawNewPost,
+      status: 'published',
+      video_url:
+        typeof rawNewPost.video_url === 'string' && isSafeHttpUrl(rawNewPost.video_url)
+          ? rawNewPost.video_url.trim()
+          : 'https://pending.invalid/video.mp4',
+    };
+    const previewValidated = validatePostPayload(previewCandidate);
+    if (previewValidated.ok) {
+      const candidateKey = `${VPS_PENDING_PUBLISH_KEY_PREFIX}${crypto.randomUUID()}`;
+      const storedNewPost: Record<string, unknown> = {
+        ...rawNewPost,
+        status: 'published',
+      };
+      try {
+        const nowIso = new Date().toISOString();
+        const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+        await c.env.DB.prepare(
+          `INSERT INTO settings (key, value, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+        )
+          .bind(candidateKey, JSON.stringify(storedNewPost), nowIso)
+          .run();
+        pendingPublishKey = candidateKey;
+        await c.env.DB.prepare('DELETE FROM settings WHERE key LIKE ? AND updated_at < ?')
+          .bind(`${VPS_PENDING_PUBLISH_KEY_PREFIX}%`, cutoffIso)
+          .run()
+          .catch(() => undefined);
+      } catch (err) {
+        console.error('Failed to stage pending VPS auto-publish payload:', err);
+      }
+    }
+  }
+
   const config = await getResolvedVpsConfig(c.env);
   const callbackSecret = getJwtSecret(c.env) || config.apiKey;
   let callbackToken: string | undefined;
   let callbackUrl: string | undefined;
   let gdriveRefreshUrl: string | undefined;
+  const hasAutoApplyTarget = Boolean((validPostId || pendingPublishKey) && validTargetKind);
 
-  if (callbackSecret && (outputDestination === 'gdrive' || (validPostId && validTargetKind))) {
+  if (callbackSecret && (outputDestination === 'gdrive' || hasAutoApplyTarget)) {
     callbackToken = await signVpsCallbackToken(
       {
         allowGdriveRefresh: outputDestination === 'gdrive',
-        ...(validPostId && validTargetKind
+        ...(hasAutoApplyTarget && validTargetKind
           ? {
-              postId: validPostId,
+              ...(validPostId ? { postId: validPostId } : {}),
+              ...(pendingPublishKey ? { pendingPublishKey } : {}),
               targetKind: validTargetKind,
               ...(validBackupIndex !== undefined ? { backupIndex: validBackupIndex } : {}),
               ...(rawSeasonNum !== undefined ? { seasonNumber: rawSeasonNum } : {}),
@@ -4810,7 +4858,7 @@ app.post('/api/admin/vps/process/encode', async (c) => {
       },
       callbackSecret
     );
-    if (validPostId && validTargetKind) {
+    if (hasAutoApplyTarget) {
       callbackUrl = `${requestOrigin}/api/internal/vps/job-complete`;
     }
     if (outputDestination === 'gdrive') {
@@ -4860,6 +4908,12 @@ app.post('/api/admin/vps/process/encode', async (c) => {
 
   c.header('Cache-Control', 'no-store');
   if (!res.ok) {
+    if (pendingPublishKey && c.env.DB) {
+      await c.env.DB.prepare('DELETE FROM settings WHERE key = ?')
+        .bind(pendingPublishKey)
+        .run()
+        .catch(() => undefined);
+    }
     return c.json({ ok: false, code: res.code, error: res.error }, res.status);
   }
   return c.json(res.data, 202);
@@ -5032,6 +5086,103 @@ app.post('/api/internal/vps/gdrive-token', async (c) => {
   return c.json({ ok: true, accessToken: tokenResult.accessToken });
 });
 
+function applyStreamUrlToNewPostPayload(
+  basePayload: Record<string, unknown>,
+  targetKind: VpsAutoApplyTargetKind,
+  streamUrl: string,
+  opts: { backupIndex?: number; seasonNumber?: number; episodeNumber?: number },
+  nowIso: string
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...basePayload };
+  const rawPublished = typeof merged.published_at === 'string' ? merged.published_at.trim() : '';
+  const publishedMs = rawPublished ? Date.parse(rawPublished) : Number.NaN;
+  const nowMs = Date.parse(nowIso);
+
+  merged.status = 'published';
+  merged.published_at =
+    Number.isFinite(publishedMs) && publishedMs > nowMs
+      ? new Date(publishedMs).toISOString()
+      : nowIso;
+
+  if (targetKind === 'main') {
+    merged.video_url = streamUrl;
+  } else if (targetKind === 'backup') {
+    const existingServers = Array.isArray(merged.video_servers)
+      ? merged.video_servers.filter((s): s is string => typeof s === 'string')
+      : [];
+    const idx = Math.max(0, Math.min(3, opts.backupIndex ?? existingServers.length));
+    while (existingServers.length <= idx) existingServers.push('');
+    existingServers[idx] = streamUrl;
+    merged.video_servers = existingServers
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+      .slice(0, 4);
+    if (typeof merged.video_url !== 'string' || !merged.video_url.trim()) {
+      merged.video_url = streamUrl;
+    }
+  } else if (
+    (targetKind === 'episode' || targetKind === 'episode-backup') &&
+    typeof opts.seasonNumber === 'number' &&
+    typeof opts.episodeNumber === 'number'
+  ) {
+    const rawEpisodes = Array.isArray(merged.episodes)
+      ? (merged.episodes.filter((ep) => ep && typeof ep === 'object') as Record<string, unknown>[])
+      : [];
+    const nextEpisodes = rawEpisodes.map((ep) => ({ ...ep }));
+    const matchIdx = nextEpisodes.findIndex(
+      (ep) =>
+        Number(ep.season_number) === opts.seasonNumber &&
+        Number(ep.episode_number) === opts.episodeNumber
+    );
+
+    if (targetKind === 'episode') {
+      if (matchIdx >= 0) {
+        nextEpisodes[matchIdx].video_url = streamUrl;
+      } else {
+        nextEpisodes.push({
+          season_number: opts.seasonNumber,
+          episode_number: opts.episodeNumber,
+          title: `Episode ${opts.episodeNumber}`,
+          video_url: streamUrl,
+        });
+      }
+    } else if (matchIdx >= 0) {
+      const epServers = Array.isArray(nextEpisodes[matchIdx].video_servers)
+        ? (nextEpisodes[matchIdx].video_servers as unknown[]).filter(
+            (s): s is string => typeof s === 'string'
+          )
+        : [];
+      const idx = Math.max(0, Math.min(3, opts.backupIndex ?? epServers.length));
+      while (epServers.length <= idx) epServers.push('');
+      epServers[idx] = streamUrl;
+      nextEpisodes[matchIdx].video_servers = epServers
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+        .slice(0, 4);
+      if (
+        typeof nextEpisodes[matchIdx].video_url !== 'string' ||
+        !String(nextEpisodes[matchIdx].video_url).trim()
+      ) {
+        nextEpisodes[matchIdx].video_url = streamUrl;
+      }
+    } else {
+      nextEpisodes.push({
+        season_number: opts.seasonNumber,
+        episode_number: opts.episodeNumber,
+        title: `Episode ${opts.episodeNumber}`,
+        video_url: streamUrl,
+      });
+    }
+
+    merged.episodes = nextEpisodes;
+    if (typeof merged.video_url !== 'string' || !merged.video_url.trim()) {
+      merged.video_url = streamUrl;
+    }
+  }
+
+  return merged;
+}
+
 app.post('/api/internal/vps/job-complete', async (c) => {
   if (!c.env.DB) {
     return c.json({ ok: false, error: 'Database D1 belum terhubung.' }, 503);
@@ -5042,7 +5193,13 @@ app.post('/api/internal/vps/job-complete', async (c) => {
   const vpsCfg = await getResolvedVpsConfig(c.env);
   const secret = getJwtSecret(c.env) || vpsCfg.apiKey;
   const claims = await verifyVpsCallbackToken(token, secret);
-  if (!claims || !claims.postId || !claims.targetKind) {
+  const hasPostTarget = Boolean(claims?.postId && claims.targetKind);
+  const hasPendingNewPostTarget = Boolean(
+    claims?.pendingPublishKey &&
+    claims.pendingPublishKey.startsWith(VPS_PENDING_PUBLISH_KEY_PREFIX) &&
+    claims.targetKind
+  );
+  if (!claims || !claims.targetKind || (!hasPostTarget && !hasPendingNewPostTarget)) {
     return c.json({ ok: false, error: 'Token callback auto-apply tidak valid.' }, 401);
   }
 
@@ -5055,19 +5212,147 @@ app.post('/api/internal/vps/job-complete', async (c) => {
   }
 
   const nowIso = new Date().toISOString();
-  const postId = claims.postId;
   const targetKind = claims.targetKind;
 
   try {
+    if (hasPendingNewPostTarget && claims.pendingPublishKey) {
+      const pendingRow = await c.env.DB.prepare('SELECT value FROM settings WHERE key = ? LIMIT 1')
+        .bind(claims.pendingPublishKey)
+        .first<{ value: string | null }>();
+
+      if (!pendingRow?.value) {
+        return c.json(
+          { ok: false, error: 'Payload publikasi otomatis tidak ditemukan atau sudah diproses.' },
+          404
+        );
+      }
+
+      let storedPayload: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(pendingRow.value) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Invalid JSON object');
+        }
+        storedPayload = parsed as Record<string, unknown>;
+      } catch {
+        return c.json({ ok: false, error: 'Payload publikasi otomatis rusak.' }, 400);
+      }
+
+      const mergedPayload = applyStreamUrlToNewPostPayload(
+        storedPayload,
+        targetKind,
+        streamUrl,
+        {
+          backupIndex: claims.backupIndex,
+          seasonNumber: claims.seasonNumber,
+          episodeNumber: claims.episodeNumber,
+        },
+        nowIso
+      );
+
+      const validated = validatePostPayload(mergedPayload);
+      if (!validated.ok) {
+        return c.json({ ok: false, error: validated.error }, 400);
+      }
+
+      const data = validated.data;
+      const uniqueSlug = await ensureUniqueSlug(c.env.DB, data.slug);
+
+      const created = await c.env.DB.prepare(
+        `INSERT INTO posts (
+          tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url,
+          backdrop_url, quality_label, release_type, resolution, series_status, release_year, original_language, vote_average,
+          markdown_content, is_featured, is_trending, status, published_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING *`
+      )
+        .bind(
+          data.tmdb_id,
+          data.media_type,
+          data.title,
+          uniqueSlug,
+          data.video_url,
+          data.video_servers,
+          data.thumbnail_url,
+          data.backdrop_url,
+          data.quality_label,
+          data.release_type,
+          data.resolution,
+          data.series_status,
+          data.release_year,
+          data.original_language,
+          data.vote_average,
+          data.markdown_content,
+          data.is_featured,
+          data.is_trending,
+          'published',
+          data.published_at,
+          nowIso
+        )
+        .first<PostRecord>();
+
+      if (created && data.media_type === 'tv' && data.episodes) {
+        created.episodes = await syncPostEpisodes(c.env.DB, created.id, data.episodes, nowIso);
+      }
+
+      if (created) {
+        await deleteMatchingContentRequestsForPost(c.env.DB, {
+          tmdb_id: data.tmdb_id,
+          media_type: data.media_type,
+          title: data.title,
+          release_year: data.release_year,
+        });
+        if (data.is_featured === 1) {
+          await enforceHighlightCap(c.env.DB, 'is_featured', MAX_FEATURED_POSTS, created.id);
+        }
+        if (data.is_trending === 1) {
+          await enforceHighlightCap(c.env.DB, 'is_trending', MAX_TRENDING_POSTS, created.id);
+        }
+      }
+
+      await c.env.DB.prepare('DELETE FROM settings WHERE key = ?')
+        .bind(claims.pendingPublishKey)
+        .run()
+        .catch(() => undefined);
+
+      c.header('Cache-Control', 'no-store');
+      return c.json({
+        ok: true,
+        applied: true,
+        autoPublished: true,
+        postId: created?.id ?? null,
+        slug: created?.slug ?? uniqueSlug,
+        targetKind,
+        streamUrl,
+      });
+    }
+
+    const postId = claims.postId!;
     const existingPost = await c.env.DB.prepare(
-      'SELECT id, video_url, video_servers FROM posts WHERE id = ? LIMIT 1'
+      'SELECT id, tmdb_id, media_type, title, release_year, video_url, video_servers, status, published_at FROM posts WHERE id = ? LIMIT 1'
     )
       .bind(postId)
-      .first<{ id: number; video_url: string; video_servers: string | null }>();
+      .first<{
+        id: number;
+        tmdb_id?: number;
+        media_type?: MediaType;
+        title?: string;
+        release_year?: string | null;
+        video_url: string;
+        video_servers: string | null;
+        status?: PostRecord['status'];
+        published_at?: string | null;
+      }>();
 
     if (!existingPost) {
       return c.json({ ok: false, error: 'Postingan tujuan tidak ditemukan.' }, 404);
     }
+
+    const shouldAutoPublish = existingPost.status === 'draft';
+    const nextPublishedAt =
+      existingPost.published_at && existingPost.published_at > nowIso
+        ? existingPost.published_at
+        : nowIso;
 
     const runPostTimestampUpdate = async (sqlWithEdited: string, bindArgs: unknown[]) => {
       try {
@@ -5089,10 +5374,17 @@ app.post('/api/internal/vps/job-complete', async (c) => {
     };
 
     if (targetKind === 'main') {
-      await runPostTimestampUpdate(
-        'UPDATE posts SET video_url = ?, updated_at = ?, edited_at = ? WHERE id = ?',
-        [streamUrl, nowIso, nowIso, postId]
-      );
+      if (shouldAutoPublish) {
+        await runPostTimestampUpdate(
+          "UPDATE posts SET video_url = ?, status = 'published', published_at = ?, updated_at = ?, edited_at = ? WHERE id = ?",
+          [streamUrl, nextPublishedAt, nowIso, nowIso, postId]
+        );
+      } else {
+        await runPostTimestampUpdate(
+          'UPDATE posts SET video_url = ?, updated_at = ?, edited_at = ? WHERE id = ?',
+          [streamUrl, nowIso, nowIso, postId]
+        );
+      }
     } else if (targetKind === 'backup') {
       let servers: string[] = [];
       if (existingPost.video_servers) {
@@ -5112,10 +5404,18 @@ app.post('/api/internal/vps/job-complete', async (c) => {
         .map((s) => s.trim())
         .filter((s) => s.length > 0)
         .slice(0, 4);
-      await runPostTimestampUpdate(
-        'UPDATE posts SET video_servers = ?, updated_at = ?, edited_at = ? WHERE id = ?',
-        [cleaned.length > 0 ? JSON.stringify(cleaned) : null, nowIso, nowIso, postId]
-      );
+      const serializedServers = cleaned.length > 0 ? JSON.stringify(cleaned) : null;
+      if (shouldAutoPublish) {
+        await runPostTimestampUpdate(
+          "UPDATE posts SET video_servers = ?, status = 'published', published_at = ?, updated_at = ?, edited_at = ? WHERE id = ?",
+          [serializedServers, nextPublishedAt, nowIso, nowIso, postId]
+        );
+      } else {
+        await runPostTimestampUpdate(
+          'UPDATE posts SET video_servers = ?, updated_at = ?, edited_at = ? WHERE id = ?',
+          [serializedServers, nowIso, nowIso, postId]
+        );
+      }
     } else if (
       (targetKind === 'episode' || targetKind === 'episode-backup') &&
       typeof claims.seasonNumber === 'number' &&
@@ -5170,15 +5470,42 @@ app.post('/api/internal/vps/job-complete', async (c) => {
           .bind(cleaned.length > 0 ? JSON.stringify(cleaned) : null, epRow.id)
           .run();
       }
-      await runPostTimestampUpdate('UPDATE posts SET updated_at = ?, edited_at = ? WHERE id = ?', [
-        nowIso,
-        nowIso,
-        postId,
-      ]);
+      if (shouldAutoPublish) {
+        await runPostTimestampUpdate(
+          "UPDATE posts SET status = 'published', published_at = ?, updated_at = ?, edited_at = ? WHERE id = ?",
+          [nextPublishedAt, nowIso, nowIso, postId]
+        );
+      } else {
+        await runPostTimestampUpdate(
+          'UPDATE posts SET updated_at = ?, edited_at = ? WHERE id = ?',
+          [nowIso, nowIso, postId]
+        );
+      }
+    }
+
+    if (
+      shouldAutoPublish &&
+      existingPost.tmdb_id &&
+      existingPost.media_type &&
+      existingPost.title
+    ) {
+      await deleteMatchingContentRequestsForPost(c.env.DB, {
+        tmdb_id: existingPost.tmdb_id,
+        media_type: existingPost.media_type,
+        title: existingPost.title,
+        release_year: existingPost.release_year ?? null,
+      });
     }
 
     c.header('Cache-Control', 'no-store');
-    return c.json({ ok: true, applied: true, postId, targetKind, streamUrl });
+    return c.json({
+      ok: true,
+      applied: true,
+      autoPublished: shouldAutoPublish,
+      postId,
+      targetKind,
+      streamUrl,
+    });
   } catch (err) {
     console.error('POST /api/internal/vps/job-complete error:', err);
     return c.json({ ok: false, error: 'Gagal memperbarui URL postingan di database D1.' }, 500);

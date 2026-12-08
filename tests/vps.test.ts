@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildAutoPublishPayloadFromDraft } from '../src/lib/pendingPostDraft';
 import app from '../worker/index';
 import { signJwt } from '../worker/lib/crypto';
 import { hasGdriveUploadScope } from '../worker/lib/gdrive';
@@ -10,6 +11,7 @@ import {
   sanitizeVpsDeleteRelPath,
   signVpsCallbackToken,
   verifyVpsCallbackToken,
+  VPS_PENDING_PUBLISH_KEY_PREFIX,
 } from '../worker/lib/vps';
 import type { Env } from '../worker/types';
 
@@ -424,5 +426,293 @@ describe('Worker VPS Admin Proxy Integration', () => {
       streamUrl: newUrl,
     });
     expect(postsMap.get(4)?.video_url).toBe(newUrl);
+  });
+
+  it('auto-publishes existing draft posts and newly encoded posts without staying in draft', async () => {
+    const secret = baseEnv.JWT_SECRET!;
+    const settingsStore = new Map<string, string>();
+    const postsMap = new Map<
+      number,
+      {
+        id: number;
+        tmdb_id: number;
+        media_type: 'movie' | 'tv';
+        title: string;
+        slug: string;
+        video_url: string;
+        video_servers: string | null;
+        status: 'draft' | 'published';
+        published_at: string;
+      }
+    >([
+      [
+        7,
+        {
+          id: 7,
+          tmdb_id: 157336,
+          media_type: 'movie',
+          title: 'Interstellar',
+          slug: 'interstellar',
+          video_url: 'https://old.example/draft.mp4',
+          video_servers: null,
+          status: 'draft',
+          published_at: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    ]);
+    const episodesList: {
+      post_id: number;
+      season_number: number;
+      episode_number: number;
+      video_url: string;
+    }[] = [];
+    let nextId = 8;
+
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async first<T>() {
+            if (sql.includes('SELECT value FROM settings WHERE key = ?')) {
+              const val = settingsStore.get(String(bound[0] ?? ''));
+              return (val !== undefined ? { value: val } : null) as T | null;
+            }
+            if (sql.includes('SELECT id FROM posts WHERE slug = ?')) {
+              const slug = String(bound[0] ?? '');
+              for (const p of postsMap.values()) {
+                if (p.slug === slug) return { id: p.id } as T;
+              }
+              return null;
+            }
+            if (sql.includes('FROM posts WHERE id = ?')) {
+              return (postsMap.get(Number(bound[0])) ?? null) as T | null;
+            }
+            if (sql.includes('INSERT INTO posts')) {
+              const created = {
+                id: nextId++,
+                tmdb_id: Number(bound[0]),
+                media_type: String(bound[1]) as 'movie' | 'tv',
+                title: String(bound[2]),
+                slug: String(bound[3]),
+                video_url: String(bound[4]),
+                video_servers: bound[5] ? String(bound[5]) : null,
+                status: String(bound[18]) as 'draft' | 'published',
+                published_at: String(bound[19]),
+              };
+              postsMap.set(created.id, created);
+              return created as unknown as T;
+            }
+            return null;
+          },
+          async all<T>() {
+            return { results: [] as T[] };
+          },
+          async run() {
+            if (sql.includes("UPDATE posts SET video_url = ?, status = 'published'")) {
+              const p = postsMap.get(Number(bound[bound.length - 1]));
+              if (p) {
+                p.video_url = String(bound[0]);
+                p.status = 'published';
+                p.published_at = String(bound[1]);
+              }
+            } else if (sql.includes('DELETE FROM settings WHERE key = ?')) {
+              settingsStore.delete(String(bound[0] ?? ''));
+            } else if (sql.includes('INSERT INTO episodes')) {
+              episodesList.push({
+                post_id: Number(bound[0]),
+                season_number: Number(bound[1]),
+                episode_number: Number(bound[2]),
+                video_url: String(bound[4]),
+              });
+            }
+            return { success: true };
+          },
+        };
+      },
+      async batch(stmts: { run: () => Promise<unknown> }[]) {
+        return Promise.all(stmts.map((s) => s.run()));
+      },
+    } as unknown as D1Database;
+
+    const env: Env = { ...baseEnv, DB: mockDb };
+
+    // 1. Existing draft post transitions to published automatically on encode completion
+    const draftCbToken = await signVpsCallbackToken({ postId: 7, targetKind: 'main' }, secret, 300);
+    const encodedMovieUrl = 'https://media.example.com/encoded/interstellar-1080p.mp4';
+    const draftRes = await app.request(
+      '/api/internal/vps/job-complete',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${draftCbToken}`,
+        },
+        body: JSON.stringify({ streamUrl: encodedMovieUrl }),
+      },
+      env
+    );
+    expect(draftRes.status).toBe(200);
+    expect(await draftRes.json()).toMatchObject({
+      ok: true,
+      applied: true,
+      autoPublished: true,
+      postId: 7,
+      streamUrl: encodedMovieUrl,
+    });
+    expect(postsMap.get(7)?.status).toBe('published');
+    expect(postsMap.get(7)?.video_url).toBe(encodedMovieUrl);
+
+    // 2. Brand-new TV post staged via pendingPublishKey publishes directly without creating a draft
+    const pendingKey = `${VPS_PENDING_PUBLISH_KEY_PREFIX}test-job-123`;
+    settingsStore.set(
+      pendingKey,
+      JSON.stringify({
+        tmdb_id: 94605,
+        media_type: 'tv',
+        title: 'Arcane',
+        thumbnail_url: 'https://image.tmdb.org/t/p/w342/arcane.jpg',
+        release_type: 'WEB-DL',
+        series_status: 'Ongoing',
+        status: 'draft',
+      })
+    );
+    const newPostCbToken = await signVpsCallbackToken(
+      {
+        pendingPublishKey: pendingKey,
+        targetKind: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 1,
+      },
+      secret,
+      300
+    );
+    const encodedEpUrl = 'https://media.example.com/encoded/arcane-s01e01.mp4';
+    const newPostRes = await app.request(
+      '/api/internal/vps/job-complete',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${newPostCbToken}`,
+        },
+        body: JSON.stringify({ streamUrl: encodedEpUrl }),
+      },
+      env
+    );
+    expect(newPostRes.status).toBe(200);
+    const newPostJson = (await newPostRes.json()) as {
+      ok: boolean;
+      applied: boolean;
+      autoPublished: boolean;
+      postId: number;
+    };
+    expect(newPostJson).toMatchObject({
+      ok: true,
+      applied: true,
+      autoPublished: true,
+      postId: 8,
+    });
+    expect(postsMap.get(8)).toMatchObject({
+      tmdb_id: 94605,
+      media_type: 'tv',
+      title: 'Arcane',
+      status: 'published',
+      video_url: encodedEpUrl,
+    });
+    expect(episodesList).toEqual([
+      { post_id: 8, season_number: 1, episode_number: 1, video_url: encodedEpUrl },
+    ]);
+    // Pending key is deleted after publish so duplicate callbacks never create duplicate posts
+    expect(settingsStore.has(pendingKey)).toBe(false);
+    const replayRes = await app.request(
+      '/api/internal/vps/job-complete',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${newPostCbToken}`,
+        },
+        body: JSON.stringify({ streamUrl: encodedEpUrl }),
+      },
+      env
+    );
+    expect(replayRes.status).toBe(404);
+
+    // 3. Client fallback helper builds a published payload cleanly and skips incomplete metadata
+    const clientPayload = buildAutoPublishPayloadFromDraft(
+      {
+        jobId: 'job-1',
+        savedAt: '2026-12-08T00:00:00.000Z',
+        target: { kind: 'main', label: 'Server 1' },
+        appliedStreamUrl: null,
+        appliedDestination: null,
+        form: {
+          isContentLocked: true,
+          tmdbId: '693134',
+          mediaType: 'movie',
+          title: 'Dune: Part Two',
+          releaseYear: '2024',
+          originalLanguage: 'en',
+          voteAverage: '8.2',
+          videoUrl: '',
+          backupServers: [],
+          thumbnailUrl: 'https://image.tmdb.org/t/p/w342/dune2.jpg',
+          backdropUrl: '',
+          releaseType: 'WEB-DL',
+          markdownContent: '',
+          isFeatured: false,
+          isTrending: false,
+          status: 'draft',
+          publishedAtLocal: '',
+          seriesStatus: 'Ongoing',
+          episodes: [],
+        },
+      },
+      'https://media.example.com/encoded/dune2.mp4'
+    );
+    expect(clientPayload).toMatchObject({
+      tmdb_id: 693134,
+      title: 'Dune: Part Two',
+      video_url: 'https://media.example.com/encoded/dune2.mp4',
+      status: 'published',
+    });
+
+    expect(
+      buildAutoPublishPayloadFromDraft(
+        {
+          jobId: 'job-2',
+          savedAt: '2026-12-08T00:00:00.000Z',
+          target: { kind: 'main', label: 'Server 1' },
+          appliedStreamUrl: null,
+          appliedDestination: null,
+          form: {
+            isContentLocked: false,
+            tmdbId: '',
+            mediaType: 'movie',
+            title: '',
+            releaseYear: '',
+            originalLanguage: '',
+            voteAverage: '',
+            videoUrl: '',
+            backupServers: [],
+            thumbnailUrl: '',
+            backdropUrl: '',
+            releaseType: 'WEB-DL',
+            markdownContent: '',
+            isFeatured: false,
+            isTrending: false,
+            status: 'draft',
+            publishedAtLocal: '',
+            seriesStatus: 'Ongoing',
+            episodes: [],
+          },
+        },
+        'https://media.example.com/encoded/raw.mp4'
+      )
+    ).toBeNull();
   });
 });

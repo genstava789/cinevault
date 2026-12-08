@@ -1487,6 +1487,7 @@ export interface StartVpsEncodeInput {
     episodeNumber?: number;
     targetLabel?: string;
     postTitle?: string;
+    newPostPayload?: Partial<SavePostInput>;
   };
 }
 

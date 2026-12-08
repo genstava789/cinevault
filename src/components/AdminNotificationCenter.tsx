@@ -36,11 +36,17 @@ import {
 import {
   cancelVpsJob,
   clearVpsJobNotifications,
+  createAdminPost,
   deleteVpsJobNotification,
   fetchVpsJobs,
   markVpsJobsRead,
 } from '@/lib/api';
-import { applyCompletedJobToPendingDraft, readPendingPostDraft } from '@/lib/pendingPostDraft';
+import {
+  applyCompletedJobToPendingDraft,
+  buildAutoPublishPayloadFromDraft,
+  clearPendingPostDraft,
+  readPendingPostDraft,
+} from '@/lib/pendingPostDraft';
 import { showToast } from '@/lib/uiPrompt';
 import { cn } from '@/lib/utils';
 import type { VpsJobRecord, VpsJobsListResponse } from '@/types/media';
@@ -149,23 +155,91 @@ export function AdminJobsWatcher() {
   const jobsQuery = useAdminVpsJobs(true, false);
   const initializedRef = useRef(false);
   const prevStatusRef = useRef<Map<string, string>>(new Map());
+  const autoPublishingJobIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const jobs = jobsQuery.data?.jobs;
     if (!jobs) return;
 
-    // Also reconcile any pending new-post draft if its job finished while the page was closed/refreshed
+    const invalidateContentQueries = () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
+      void queryClient.invalidateQueries({ queryKey: ['home-feed'] });
+      void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
+      void queryClient.invalidateQueries({ queryKey: ['cms-post'] });
+      void queryClient.invalidateQueries({ queryKey: ['catalog-cms'] });
+    };
+
+    const publishPendingDraftFallback = (
+      job: VpsJobRecord,
+      destLabel: string
+    ): 'auto-publishing' | 'draft-saved' | 'none' => {
+      const currentDraft = readPendingPostDraft();
+      if (!currentDraft || currentDraft.jobId !== job.id || !job.result?.streamUrl) {
+        return 'none';
+      }
+
+      if (job.result.autoApplied) {
+        clearPendingPostDraft();
+        return 'none';
+      }
+
+      const publishPayload = buildAutoPublishPayloadFromDraft(currentDraft, job.result.streamUrl);
+      if (publishPayload && !autoPublishingJobIdsRef.current.has(job.id)) {
+        autoPublishingJobIdsRef.current.add(job.id);
+        void createAdminPost(publishPayload)
+          .then(() => {
+            clearPendingPostDraft();
+            invalidateContentQueries();
+            showToast(
+              `Selesai (${destLabel}) & "${publishPayload.title}" otomatis dipublikasikan!`,
+              'success'
+            );
+          })
+          .catch(() => {
+            autoPublishingJobIdsRef.current.delete(job.id);
+            applyCompletedJobToPendingDraft(
+              job.id,
+              job.result!.streamUrl,
+              job.result!.destination ?? 'vps'
+            );
+            showToast(
+              `Selesai (${destLabel}), namun publikasi otomatis gagal. Silakan publikasikan dari banner CMS.`,
+              'error'
+            );
+          });
+        return 'auto-publishing';
+      }
+
+      if (!currentDraft.appliedStreamUrl) {
+        applyCompletedJobToPendingDraft(
+          job.id,
+          job.result.streamUrl,
+          job.result.destination ?? 'vps'
+        );
+        return 'draft-saved';
+      }
+      return 'none';
+    };
+
+    // Reconcile any pending new-post draft if its job finished while the page was closed/refreshed
     const pendingDraft = readPendingPostDraft();
-    if (pendingDraft && !pendingDraft.appliedStreamUrl) {
+    if (pendingDraft) {
       const matchedDone = jobs.find(
         (j) => j.id === pendingDraft.jobId && j.status === 'completed' && j.result?.streamUrl
       );
       if (matchedDone?.result?.streamUrl) {
-        applyCompletedJobToPendingDraft(
-          matchedDone.id,
-          matchedDone.result.streamUrl,
-          matchedDone.result.destination ?? 'vps'
-        );
+        if (matchedDone.result.autoApplied) {
+          clearPendingPostDraft();
+          invalidateContentQueries();
+        } else {
+          const destLabel =
+            matchedDone.result.destination === 'gdrive'
+              ? 'Google Drive'
+              : matchedDone.result.destination === 's3'
+                ? 'S3 Bucket'
+                : 'VPS';
+          publishPendingDraftFallback(matchedDone, destLabel);
+        }
       }
     }
 
@@ -194,30 +268,28 @@ export function AdminJobsWatcher() {
               : job.result?.destination === 's3'
                 ? 'S3 Bucket'
                 : 'VPS';
-          const appliedDraft = job.result?.streamUrl
-            ? applyCompletedJobToPendingDraft(
-                job.id,
-                job.result.streamUrl,
-                job.result.destination ?? 'vps'
-              )
-            : null;
 
           if (job.result?.autoApplied) {
-            void queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
-            void queryClient.invalidateQueries({ queryKey: ['public-posts'] });
-            void queryClient.invalidateQueries({ queryKey: ['cms-post'] });
-            void queryClient.invalidateQueries({ queryKey: ['catalog-cms'] });
+            const currentDraft = readPendingPostDraft();
+            if (currentDraft?.jobId === job.id) {
+              clearPendingPostDraft();
+            }
+            invalidateContentQueries();
             showToast(
-              `Selesai (${destLabel}) & URL otomatis diperbarui pada ${job.result.autoApplyPostTitle || label}!`,
-              'success'
-            );
-          } else if (appliedDraft) {
-            showToast(
-              `Selesai (${destLabel})! URL otomatis terisi ke draft "${appliedDraft.form.title || 'Konten Baru'}".`,
+              `Selesai (${destLabel}) & "${job.result.autoApplyPostTitle || label}" otomatis dipublikasikan!`,
               'success'
             );
           } else {
-            showToast(`Proses selesai (${destLabel}): ${label}`, 'success');
+            const fallbackOutcome = publishPendingDraftFallback(job, destLabel);
+            if (fallbackOutcome === 'draft-saved') {
+              const updatedDraft = readPendingPostDraft();
+              showToast(
+                `Selesai (${destLabel})! Lengkapi TMDB/Poster lalu publikasikan "${updatedDraft?.form.title || 'Konten Baru'}".`,
+                'success'
+              );
+            } else if (fallbackOutcome === 'none') {
+              showToast(`Proses selesai (${destLabel}): ${label}`, 'success');
+            }
           }
         } else if (job.status === 'failed') {
           showToast(`Proses gagal: ${label}`, 'error');
@@ -519,8 +591,9 @@ function JobNotificationCard({
               <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-2 py-1 text-[10px] font-medium text-emerald-200">
                 <CheckCircle2 className="size-3 shrink-0 text-emerald-400" />
                 <span className="truncate">
-                  URL {job.result.autoApplyLabel || 'video'} otomatis diperbarui di konten
-                  {job.result.autoApplyPostTitle ? ` "${job.result.autoApplyPostTitle}"` : ''}
+                  URL {job.result.autoApplyLabel || 'video'} otomatis diterapkan &amp;
+                  dipublikasikan
+                  {job.result.autoApplyPostTitle ? ` pada "${job.result.autoApplyPostTitle}"` : ''}
                 </span>
               </div>
             ) : job.result.autoApplyError ? (

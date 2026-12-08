@@ -2318,6 +2318,46 @@ function PostFormDialogBody({
                         : undefined,
                     targetLabel: encodeTarget.label,
                     postTitle: title.trim() || undefined,
+                    newPostPayload:
+                      !editingPost && hasValidTmdbId && thumbnailUrl.trim()
+                        ? {
+                            tmdb_id: parsedTmdbIdNum,
+                            media_type: mediaType,
+                            title: title.trim() || `TMDB #${parsedTmdbIdNum}`,
+                            slug: slug.trim() || undefined,
+                            video_url: videoUrl.trim(),
+                            video_servers: backupServers
+                              .map((s) => s.trim())
+                              .filter((s) => s.length > 0)
+                              .slice(0, 4),
+                            thumbnail_url: thumbnailUrl.trim(),
+                            backdrop_url: backdropUrl.trim() || null,
+                            release_type: releaseType,
+                            quality_label: releaseType,
+                            series_status: mediaType === 'tv' ? seriesStatus : null,
+                            release_year: releaseYear.trim() || null,
+                            original_language: originalLanguage.trim() || null,
+                            vote_average: voteAverage ? Number(voteAverage) : null,
+                            markdown_content: markdownContent.trim() || null,
+                            is_featured: isFeatured,
+                            is_trending: isTrending,
+                            status: 'published',
+                            published_at:
+                              publishedAtTouched && publishedAtLocal
+                                ? new Date(publishedAtLocal).toISOString()
+                                : undefined,
+                            episodes:
+                              mediaType === 'tv'
+                                ? episodes
+                                    .map((ep) => ({
+                                      ...ep,
+                                      video_url: ep.video_url.trim(),
+                                      video_servers: parseVideoServers(ep.video_servers),
+                                    }))
+                                    .filter((ep) => ep.video_url.length > 0)
+                                : undefined,
+                          }
+                        : undefined,
                   }
                 : undefined
             }
@@ -2357,6 +2397,7 @@ function PostFormDialogBody({
                     tmdbId,
                     mediaType,
                     title,
+                    slug: slug.trim() || undefined,
                     releaseYear,
                     originalLanguage,
                     voteAverage,
@@ -2368,7 +2409,7 @@ function PostFormDialogBody({
                     markdownContent,
                     isFeatured,
                     isTrending,
-                    status,
+                    status: 'published',
                     publishedAtLocal,
                     seriesStatus,
                     episodes,

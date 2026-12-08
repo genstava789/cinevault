@@ -700,14 +700,19 @@ function VpsVideoProcessDialogBody({
           : outputDestination === 's3'
             ? `S3 Bucket${effectiveS3Bucket ? ` (${effectiveS3Bucket})` : ''}`
             : 'VPS';
+      const willAutoPublish = Boolean(autoApplyTarget?.postId || autoApplyTarget?.newPostPayload);
       if (job.status === 'queued') {
         showToast(
-          `${actionLabel} → ${destLabel} masuk antrian (#${job.queuePosition ?? 1}). Akan diproses otomatis setelah tugas sebelumnya selesai.`,
+          willAutoPublish
+            ? `${actionLabel} → ${destLabel} masuk antrian (#${job.queuePosition ?? 1}). Konten akan dipublikasikan otomatis setelah selesai.`
+            : `${actionLabel} → ${destLabel} masuk antrian (#${job.queuePosition ?? 1}). Akan diproses otomatis setelah tugas sebelumnya selesai.`,
           'success'
         );
       } else {
         showToast(
-          `${actionLabel} → ${destLabel} dimulai di background. URL video akan otomatis diperbarui saat selesai.`,
+          willAutoPublish
+            ? `${actionLabel} → ${destLabel} dimulai di background. Konten akan otomatis dipublikasikan saat proses selesai.`
+            : `${actionLabel} → ${destLabel} dimulai di background. URL video akan otomatis diperbarui saat selesai.`,
           'success'
         );
       }
