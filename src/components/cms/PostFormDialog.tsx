@@ -1,3 +1,4 @@
+import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { useQuery } from '@tanstack/react-query';
 import {
   Calendar,
@@ -12,6 +13,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   Images,
+  Info,
   Loader2,
   Lock,
   Plus,
@@ -127,6 +129,116 @@ const RELEASE_TYPE_OPTIONS: readonly ReleaseType[] = ['WEB-DL', 'BluRay', 'CAM']
 function normalizeReleaseType(val?: string | null): ReleaseType {
   if (val === 'BluRay' || val === 'CAM') return val;
   return 'WEB-DL';
+}
+
+function formatTargetUrlLabel(label: string): string {
+  const trimmed = label.trim();
+  return /^url\b/i.test(trimmed) ? trimmed : `URL ${trimmed}`;
+}
+
+interface UploadVideoDropdownProps {
+  target: VideoFieldTarget;
+  compact?: boolean;
+  size?: 'sm' | 'xs';
+  gdriveConnected: boolean;
+  s3Configured: boolean;
+  vpsConfigured: boolean;
+  onSelectDrive: (target: VideoFieldTarget) => void;
+  onSelectS3: (target: VideoFieldTarget) => void;
+  onSelectVps: (target: VideoFieldTarget) => void;
+}
+
+function UploadVideoDropdown({
+  target,
+  compact = false,
+  size = 'sm',
+  gdriveConnected,
+  s3Configured,
+  vpsConfigured,
+  onSelectDrive,
+  onSelectS3,
+  onSelectVps,
+}: UploadVideoDropdownProps) {
+  if (!gdriveConnected && !s3Configured && !vpsConfigured) return null;
+
+  return (
+    <DropdownMenuPrimitive.Root>
+      <DropdownMenuPrimitive.Trigger asChild>
+        {compact ? (
+          <button
+            type="button"
+            title={`Pilih sumber video untuk ${target.label}`}
+            aria-label={`Pilih sumber upload video untuk ${target.label}`}
+            className={cn(
+              'inline-flex shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-lg border border-line bg-elevated px-2 text-zinc-200 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white',
+              size === 'xs' ? 'h-7 text-[11px]' : 'h-8 text-xs'
+            )}
+          >
+            <Upload className={size === 'xs' ? 'size-3 text-zinc-300' : 'size-3.5 text-zinc-300'} />
+            <ChevronDown className="size-3 text-zinc-400" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-zinc-100 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white"
+          >
+            <Upload className="size-3.5 text-zinc-300" />
+            Upload Video
+            <ChevronDown className="size-3.5 text-zinc-400" />
+          </button>
+        )}
+      </DropdownMenuPrimitive.Trigger>
+
+      <DropdownMenuPrimitive.Portal>
+        <DropdownMenuPrimitive.Content
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+          className="z-[70] min-w-[13rem] rounded-xl border border-white/15 bg-card p-1.5 text-xs text-zinc-100 shadow-2xl focus:outline-none"
+        >
+          <p className="px-2.5 py-1 font-mono text-[10px] tracking-wider text-zinc-500 uppercase">
+            Pilih Sumber Video
+          </p>
+          {gdriveConnected ? (
+            <DropdownMenuPrimitive.Item
+              onSelect={() => onSelectDrive(target)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-zinc-200 transition-colors outline-none hover:bg-white/8 hover:text-white focus:bg-white/8 focus:text-white"
+            >
+              <span className="inline-flex items-center gap-2 font-medium">
+                <HardDrive className="size-3.5 text-emerald-300" />
+                Google Drive
+              </span>
+              <span className="font-mono text-[10px] text-zinc-500">MP4/MKV</span>
+            </DropdownMenuPrimitive.Item>
+          ) : null}
+          {s3Configured ? (
+            <DropdownMenuPrimitive.Item
+              onSelect={() => onSelectS3(target)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-zinc-200 transition-colors outline-none hover:bg-white/8 hover:text-white focus:bg-white/8 focus:text-white"
+            >
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Cloud className="size-3.5 text-amber-300" />
+                S3 Bucket
+              </span>
+              <span className="font-mono text-[10px] text-zinc-500">MP4/MKV</span>
+            </DropdownMenuPrimitive.Item>
+          ) : null}
+          {vpsConfigured ? (
+            <DropdownMenuPrimitive.Item
+              onSelect={() => onSelectVps(target)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-zinc-200 transition-colors outline-none hover:bg-white/8 hover:text-white focus:bg-white/8 focus:text-white"
+            >
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Server className="size-3.5 text-sky-300" />
+                Server VPS
+              </span>
+              <span className="font-mono text-[10px] text-zinc-500">Lokal/URL</span>
+            </DropdownMenuPrimitive.Item>
+          ) : null}
+        </DropdownMenuPrimitive.Content>
+      </DropdownMenuPrimitive.Portal>
+    </DropdownMenuPrimitive.Root>
+  );
 }
 
 export function PostFormDialog({
@@ -332,6 +444,7 @@ function PostFormDialogBody({
   const [s3PickerTarget, setS3PickerTarget] = useState<VideoFieldTarget | null>(null);
   const [vpsPickerTarget, setVpsPickerTarget] = useState<VideoFieldTarget | null>(null);
   const [encodeTarget, setEncodeTarget] = useState<VideoFieldTarget | null>(null);
+  const [headerInfoOpen, setHeaderInfoOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -947,16 +1060,33 @@ function PostFormDialogBody({
   }, [debouncedInput]);
 
   return (
-    <DialogContent className="flex max-h-[90dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-      {/* Sticky Header */}
-      <DialogHeader className="mb-0 shrink-0 border-b border-line px-5 py-4 pr-12 sm:px-6">
-        <DialogTitle className="text-base font-semibold sm:text-lg">
-          {editingPost ? 'Edit Konten Katalog' : 'Tambah Konten Baru'}
-        </DialogTitle>
-        <DialogDescription className="text-xs sm:text-sm">
+    <DialogContent mobileFullScreen className="sm:max-w-2xl">
+      {/* Compact Sticky Header */}
+      <DialogHeader className="mb-0 shrink-0 border-b border-line px-4 pt-[max(0.625rem,env(safe-area-inset-top))] pr-11 pb-2.5 sm:px-6 sm:py-3.5 sm:pr-12">
+        <div className="flex items-center gap-2">
+          <DialogTitle className="truncate text-base font-semibold sm:text-lg">
+            {editingPost ? 'Edit Konten Katalog' : 'Tambah Konten Baru'}
+          </DialogTitle>
+          <button
+            type="button"
+            onClick={() => setHeaderInfoOpen((prev) => !prev)}
+            aria-expanded={headerInfoOpen}
+            aria-label="Informasi pengisian metadata TMDB"
+            title="Info pengisian form"
+            className={cn(
+              'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors',
+              headerInfoOpen
+                ? 'bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40'
+                : 'text-zinc-400 hover:bg-white/8 hover:text-white'
+            )}
+          >
+            <Info className="size-3.5" />
+          </button>
+        </div>
+        <DialogDescription className="sr-only">
           {editingPost
-            ? 'Ganti data TMDB kapan saja atau perbarui tautan stream, episode, dan status publikasi. Hanya tipe konten & tahun rilis yang terkunci otomatis.'
-            : 'Ketik judul atau TMDB ID untuk mengisi metadata secara otomatis (tipe & tahun terkunci).'}
+            ? 'Ganti data TMDB kapan saja atau perbarui tautan stream, episode, dan status publikasi.'
+            : 'Ketik judul atau TMDB ID untuk mengisi metadata secara otomatis.'}
         </DialogDescription>
       </DialogHeader>
 
@@ -964,8 +1094,26 @@ function PostFormDialogBody({
       <form
         id="cms-post-form"
         onSubmit={handleSubmit}
-        className="flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6"
+        className="flex-1 space-y-4 overflow-y-auto px-4 py-3.5 sm:px-6 sm:py-4"
       >
+        {headerInfoOpen ? (
+          <div className="flex items-start justify-between gap-2.5 rounded-xl border border-indigo-400/25 bg-indigo-500/8 px-3 py-2.5 text-xs leading-relaxed text-zinc-300">
+            <p>
+              {editingPost
+                ? 'Ganti data TMDB kapan saja atau perbarui tautan stream, episode, dan status publikasi. Hanya tipe konten & tahun rilis yang terkunci otomatis.'
+                : 'Ketik judul atau TMDB ID untuk mengisi metadata secara otomatis (tipe konten & tahun rilis terkunci otomatis).'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setHeaderInfoOpen(false)}
+              aria-label="Tutup informasi"
+              className="mt-0.5 shrink-0 cursor-pointer rounded-md p-0.5 text-zinc-400 hover:text-white"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
+
         {error ? (
           <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
             {error}
@@ -977,7 +1125,8 @@ function PostFormDialogBody({
             <span className="inline-flex items-center gap-2">
               <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
               <span>
-                URL <strong>{pendingDraft.target.label}</strong> otomatis terisi dari hasil upload{' '}
+                <strong>{formatTargetUrlLabel(pendingDraft.target.label)}</strong> otomatis terisi
+                dari hasil upload{' '}
                 <strong>
                   {pendingDraft.appliedDestination === 'gdrive'
                     ? 'Google Drive'
@@ -1306,101 +1455,75 @@ function PostFormDialogBody({
 
         {/* 2. Video Stream URL (Server 1) + Optional Backup Servers (Server 2-5) */}
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
-              <Video className="size-3.5 text-indigo-400" />
-              {mediaType === 'tv' ? 'URL Video Default / Trailer' : 'URL Video — Server 1'}
-              <Badge variant={mediaType === 'tv' ? 'muted' : 'accent'}>
-                {mediaType === 'tv' ? 'Opsional jika Episode diisi' : 'Wajib'}
-              </Badge>
-            </label>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {gdriveConnected ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDrivePickerTarget({
-                      kind: 'main',
-                      label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
-                    })
-                  }
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-white"
-                >
-                  <HardDrive className="size-3 text-emerald-300" />
-                  Upload from Drive
-                </button>
-              ) : null}
-              {s3Configured ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setS3PickerTarget({
-                      kind: 'main',
-                      label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
-                    })
-                  }
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
-                >
-                  <Cloud className="size-3 text-amber-300" />
-                  Upload from S3
-                </button>
-              ) : null}
-              {vpsConfigured ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setVpsPickerTarget({
-                        kind: 'main',
-                        label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
-                      })
-                    }
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/20 hover:text-white"
-                  >
-                    <Server className="size-3 text-sky-300" />
-                    Upload from Server (VPS)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEncodeTarget({
-                        kind: 'main',
-                        label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
-                        currentUrl: videoUrl,
-                      })
-                    }
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-400/35 bg-indigo-500/14 px-2.5 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:border-indigo-400/60 hover:bg-indigo-500/24 hover:text-white"
-                  >
-                    <Wand2 className="size-3 text-indigo-300" />
-                    Encode / Subtitle
-                  </button>
-                </>
-              ) : null}
-              {backupServers.length < 4 ? (
-                <button
-                  type="button"
-                  onClick={() => setBackupServers((prev) => [...prev, ''].slice(0, 4))}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
-                >
-                  <Plus className="size-3 text-indigo-400" />
-                  Server Cadangan ({backupServers.length}/4)
-                </button>
-              ) : null}
-            </div>
-          </div>
+          <label
+            htmlFor="cms-video-url-main"
+            className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-zinc-200"
+          >
+            <Video className="size-3.5 text-indigo-400" />
+            {mediaType === 'tv' ? 'URL Video Default / Trailer' : 'URL Video — Server 1'}
+            <Badge variant={mediaType === 'tv' ? 'muted' : 'accent'}>
+              {mediaType === 'tv' ? 'Opsional jika Episode diisi' : 'Wajib'}
+            </Badge>
+          </label>
 
           <Input
+            id="cms-video-url-main"
             value={videoUrl}
             onChange={(e) => setVideoUrl(e.target.value)}
             placeholder="https://cdn.example.com/stream.mp4 atau .m3u8"
             required={mediaType !== 'tv' || episodes.every((e) => !e.video_url.trim())}
           />
 
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <UploadVideoDropdown
+                target={{
+                  kind: 'main',
+                  label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
+                }}
+                gdriveConnected={gdriveConnected}
+                s3Configured={s3Configured}
+                vpsConfigured={vpsConfigured}
+                onSelectDrive={setDrivePickerTarget}
+                onSelectS3={setS3PickerTarget}
+                onSelectVps={setVpsPickerTarget}
+              />
+
+              {vpsConfigured ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEncodeTarget({
+                      kind: 'main',
+                      label: mediaType === 'tv' ? 'URL Video Default' : 'URL Video — Server 1',
+                      currentUrl: videoUrl,
+                    })
+                  }
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-400/35 bg-indigo-500/12 px-2.5 text-xs font-medium text-indigo-200 transition-colors hover:border-indigo-400/60 hover:bg-indigo-500/22 hover:text-white"
+                >
+                  <Wand2 className="size-3.5 text-indigo-300" />
+                  Encode / Subtitle
+                </button>
+              ) : null}
+            </div>
+
+            {backupServers.length < 4 ? (
+              <button
+                type="button"
+                onClick={() => setBackupServers((prev) => [...prev, ''].slice(0, 4))}
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-line bg-transparent px-2.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/20 hover:bg-white/6 hover:text-white"
+              >
+                <Plus className="size-3.5 text-indigo-400" />
+                Server Cadangan ({backupServers.length}/4)
+              </button>
+            ) : null}
+          </div>
+
           {backupServers.length > 0 ? (
             <div className="space-y-1.5 rounded-xl border border-line bg-elevated/40 p-2.5">
               {backupServers.map((serverUrl, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <span className="w-16 shrink-0 font-mono text-[11px] text-zinc-400">
+                <div key={idx} className="flex items-center gap-1.5">
+                  <span className="w-15 shrink-0 font-mono text-[11px] text-zinc-400">
                     Server {idx + 2}
                   </span>
                   <Input
@@ -1413,74 +1536,37 @@ function PostFormDialogBody({
                     placeholder={`URL Server ${idx + 2} (.mp4 / .m3u8)`}
                     className="h-8 text-xs"
                   />
-                  {gdriveConnected ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDrivePickerTarget({
-                          kind: 'backup',
-                          index: idx,
-                          label: `Server ${idx + 2}`,
-                        })
-                      }
-                      title="Upload from Drive"
-                      aria-label={`Pilih video dari Google Drive untuk Server ${idx + 2}`}
-                      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
-                    >
-                      <HardDrive className="size-3.5" />
-                    </button>
-                  ) : null}
-                  {s3Configured ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setS3PickerTarget({
-                          kind: 'backup',
-                          index: idx,
-                          label: `Server ${idx + 2}`,
-                        })
-                      }
-                      title="Upload from S3 Bucket"
-                      aria-label={`Pilih video dari S3 Bucket untuk Server ${idx + 2}`}
-                      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-amber-400/30 bg-amber-500/12 text-amber-300 transition-colors hover:bg-amber-500/20 hover:text-white"
-                    >
-                      <Cloud className="size-3.5" />
-                    </button>
-                  ) : null}
+                  <UploadVideoDropdown
+                    compact
+                    target={{
+                      kind: 'backup',
+                      index: idx,
+                      label: `Server ${idx + 2}`,
+                    }}
+                    gdriveConnected={gdriveConnected}
+                    s3Configured={s3Configured}
+                    vpsConfigured={vpsConfigured}
+                    onSelectDrive={setDrivePickerTarget}
+                    onSelectS3={setS3PickerTarget}
+                    onSelectVps={setVpsPickerTarget}
+                  />
                   {vpsConfigured ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setVpsPickerTarget({
-                            kind: 'backup',
-                            index: idx,
-                            label: `Server ${idx + 2}`,
-                          })
-                        }
-                        title="Upload from Server (VPS)"
-                        aria-label={`Pilih video dari VPS untuk Server ${idx + 2}`}
-                        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/12 text-sky-300 transition-colors hover:bg-sky-500/20 hover:text-white"
-                      >
-                        <Server className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEncodeTarget({
-                            kind: 'backup',
-                            index: idx,
-                            label: `Server ${idx + 2}`,
-                            currentUrl: serverUrl,
-                          })
-                        }
-                        title="Encode Video / Tambah Subtitle (VPS)"
-                        aria-label={`Encode atau tambah subtitle untuk Server ${idx + 2}`}
-                        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
-                      >
-                        <Wand2 className="size-3.5" />
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEncodeTarget({
+                          kind: 'backup',
+                          index: idx,
+                          label: `Server ${idx + 2}`,
+                          currentUrl: serverUrl,
+                        })
+                      }
+                      title="Encode Video / Tambah Subtitle (VPS)"
+                      aria-label={`Encode atau tambah subtitle untuk Server ${idx + 2}`}
+                      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
+                    >
+                      <Wand2 className="size-3.5" />
+                    </button>
                   ) : null}
                   <button
                     type="button"
@@ -1607,7 +1693,7 @@ function PostFormDialogBody({
                             })
                           }
                           aria-label="Nomor episode"
-                          className="col-span-2 h-8 px-2 text-center font-mono text-xs"
+                          className="col-span-3 h-8 px-2 text-center font-mono text-xs sm:col-span-2"
                         />
                         <Input
                           value={ep.title || ''}
@@ -1617,9 +1703,9 @@ function PostFormDialogBody({
                             })
                           }
                           placeholder={`Episode ${ep.episode_number}`}
-                          className="col-span-4 h-8 px-2 text-xs"
+                          className="col-span-8 h-8 px-2 text-xs sm:col-span-4"
                         />
-                        <div className="col-span-5 flex items-center gap-1">
+                        <div className="order-last col-span-12 flex items-center gap-1 sm:order-0 sm:col-span-5">
                           <Input
                             value={ep.video_url}
                             onChange={(e) =>
@@ -1630,78 +1716,39 @@ function PostFormDialogBody({
                             placeholder="URL Server 1 (.mp4 / .m3u8)..."
                             className="h-8 px-2 text-xs"
                           />
-                          {gdriveConnected ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDrivePickerTarget({
-                                  kind: 'episode',
-                                  seasonNumber: ep.season_number,
-                                  episodeNumber: ep.episode_number,
-                                  label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
-                                })
-                              }
-                              title="Upload from Drive"
-                              aria-label={`Pilih video dari Google Drive untuk S${ep.season_number}E${ep.episode_number}`}
-                              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
-                            >
-                              <HardDrive className="size-3.5" />
-                            </button>
-                          ) : null}
-                          {s3Configured ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setS3PickerTarget({
-                                  kind: 'episode',
-                                  seasonNumber: ep.season_number,
-                                  episodeNumber: ep.episode_number,
-                                  label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
-                                })
-                              }
-                              title="Upload from S3 Bucket"
-                              aria-label={`Pilih video dari S3 Bucket untuk S${ep.season_number}E${ep.episode_number}`}
-                              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-amber-400/30 bg-amber-500/12 text-amber-300 transition-colors hover:bg-amber-500/20 hover:text-white"
-                            >
-                              <Cloud className="size-3.5" />
-                            </button>
-                          ) : null}
+                          <UploadVideoDropdown
+                            compact
+                            target={{
+                              kind: 'episode',
+                              seasonNumber: ep.season_number,
+                              episodeNumber: ep.episode_number,
+                              label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
+                            }}
+                            gdriveConnected={gdriveConnected}
+                            s3Configured={s3Configured}
+                            vpsConfigured={vpsConfigured}
+                            onSelectDrive={setDrivePickerTarget}
+                            onSelectS3={setS3PickerTarget}
+                            onSelectVps={setVpsPickerTarget}
+                          />
                           {vpsConfigured ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setVpsPickerTarget({
-                                    kind: 'episode',
-                                    seasonNumber: ep.season_number,
-                                    episodeNumber: ep.episode_number,
-                                    label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
-                                  })
-                                }
-                                title="Upload from Server (VPS)"
-                                aria-label={`Pilih video dari VPS untuk S${ep.season_number}E${ep.episode_number}`}
-                                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/12 text-sky-300 transition-colors hover:bg-sky-500/20 hover:text-white"
-                              >
-                                <Server className="size-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEncodeTarget({
-                                    kind: 'episode',
-                                    seasonNumber: ep.season_number,
-                                    episodeNumber: ep.episode_number,
-                                    label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
-                                    currentUrl: ep.video_url,
-                                  })
-                                }
-                                title="Encode / Tambah Subtitle (VPS)"
-                                aria-label={`Encode atau tambah subtitle untuk S${ep.season_number}E${ep.episode_number}`}
-                                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
-                              >
-                                <Wand2 className="size-3.5" />
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEncodeTarget({
+                                  kind: 'episode',
+                                  seasonNumber: ep.season_number,
+                                  episodeNumber: ep.episode_number,
+                                  label: `Season ${ep.season_number} Episode ${ep.episode_number}`,
+                                  currentUrl: ep.video_url,
+                                })
+                              }
+                              title="Encode / Tambah Subtitle (VPS)"
+                              aria-label={`Encode atau tambah subtitle untuk S${ep.season_number}E${ep.episode_number}`}
+                              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
+                            >
+                              <Wand2 className="size-3.5" />
+                            </button>
                           ) : null}
                         </div>
                         <button
@@ -1717,7 +1764,7 @@ function PostFormDialogBody({
                       {epServers.length > 0 ? (
                         <div className="space-y-1.5 border-t border-line pt-2">
                           {epServers.map((srvUrl, srvIdx) => (
-                            <div key={srvIdx} className="flex items-center gap-2">
+                            <div key={srvIdx} className="flex items-center gap-1.5">
                               <span className="w-14 shrink-0 font-mono text-[10px] text-zinc-400">
                                 Server {srvIdx + 2}
                               </span>
@@ -1733,82 +1780,42 @@ function PostFormDialogBody({
                                 placeholder={`URL Server ${srvIdx + 2} (opsional)`}
                                 className="h-7 px-2 text-xs"
                               />
-                              {gdriveConnected ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setDrivePickerTarget({
-                                      kind: 'episode-backup',
-                                      seasonNumber: ep.season_number,
-                                      episodeNumber: ep.episode_number,
-                                      index: srvIdx,
-                                      label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
-                                    })
-                                  }
-                                  title="Upload from Drive"
-                                  aria-label={`Pilih video Drive untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
-                                  className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
-                                >
-                                  <HardDrive className="size-3" />
-                                </button>
-                              ) : null}
-                              {s3Configured ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setS3PickerTarget({
-                                      kind: 'episode-backup',
-                                      seasonNumber: ep.season_number,
-                                      episodeNumber: ep.episode_number,
-                                      index: srvIdx,
-                                      label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
-                                    })
-                                  }
-                                  title="Upload from S3 Bucket"
-                                  aria-label={`Pilih video S3 untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
-                                  className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-amber-400/30 bg-amber-500/12 text-amber-300 transition-colors hover:bg-amber-500/20 hover:text-white"
-                                >
-                                  <Cloud className="size-3" />
-                                </button>
-                              ) : null}
+                              <UploadVideoDropdown
+                                compact
+                                size="xs"
+                                target={{
+                                  kind: 'episode-backup',
+                                  seasonNumber: ep.season_number,
+                                  episodeNumber: ep.episode_number,
+                                  index: srvIdx,
+                                  label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
+                                }}
+                                gdriveConnected={gdriveConnected}
+                                s3Configured={s3Configured}
+                                vpsConfigured={vpsConfigured}
+                                onSelectDrive={setDrivePickerTarget}
+                                onSelectS3={setS3PickerTarget}
+                                onSelectVps={setVpsPickerTarget}
+                              />
                               {vpsConfigured ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setVpsPickerTarget({
-                                        kind: 'episode-backup',
-                                        seasonNumber: ep.season_number,
-                                        episodeNumber: ep.episode_number,
-                                        index: srvIdx,
-                                        label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
-                                      })
-                                    }
-                                    title="Upload from Server (VPS)"
-                                    aria-label={`Pilih video VPS untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
-                                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/12 text-sky-300 transition-colors hover:bg-sky-500/20 hover:text-white"
-                                  >
-                                    <Server className="size-3" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEncodeTarget({
-                                        kind: 'episode-backup',
-                                        seasonNumber: ep.season_number,
-                                        episodeNumber: ep.episode_number,
-                                        index: srvIdx,
-                                        label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
-                                        currentUrl: srvUrl,
-                                      })
-                                    }
-                                    title="Encode / Tambah Subtitle (VPS)"
-                                    aria-label={`Encode atau tambah subtitle untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
-                                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
-                                  >
-                                    <Wand2 className="size-3" />
-                                  </button>
-                                </>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEncodeTarget({
+                                      kind: 'episode-backup',
+                                      seasonNumber: ep.season_number,
+                                      episodeNumber: ep.episode_number,
+                                      index: srvIdx,
+                                      label: `S${ep.season_number}E${ep.episode_number} — Server ${srvIdx + 2}`,
+                                      currentUrl: srvUrl,
+                                    })
+                                  }
+                                  title="Encode / Tambah Subtitle (VPS)"
+                                  aria-label={`Encode atau tambah subtitle untuk S${ep.season_number}E${ep.episode_number} Server ${srvIdx + 2}`}
+                                  className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 text-indigo-300 transition-colors hover:bg-indigo-500/20 hover:text-white"
+                                >
+                                  <Wand2 className="size-3" />
+                                </button>
                               ) : null}
                               <button
                                 type="button"
@@ -2179,7 +2186,7 @@ function PostFormDialogBody({
       </form>
 
       {/* Sticky Footer */}
-      <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-line bg-card/95 px-5 py-3.5 sm:px-6">
+      <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-line bg-card/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5">
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>
           Batal
         </Button>
