@@ -85,6 +85,7 @@ import {
 } from './lib/subsource';
 import {
   isSafeHttpUrl,
+  normalizeRequestTitle,
   type ValidatedEpisodeInput,
   validateBookmarkPayload,
   validateContentRequestPayload,
@@ -381,6 +382,99 @@ async function runWithRequestTables<T>(db: D1Database, op: () => Promise<T>): Pr
       return op();
     }
     throw err;
+  }
+}
+
+function buildRequestMatchesCmsPostSql(requestAlias: string): string {
+  return `EXISTS (
+    SELECT 1 FROM posts p
+    WHERE p.status = 'published'
+      AND (
+        (${requestAlias}.tmdb_id IS NOT NULL AND p.tmdb_id = ${requestAlias}.tmdb_id AND p.media_type = ${requestAlias}.media_type)
+        OR (
+          LOWER(TRIM(p.title)) = ${requestAlias}.normalized_title
+          AND (
+            ${requestAlias}.release_year IS NULL OR ${requestAlias}.release_year = ''
+            OR p.release_year IS NULL OR p.release_year = ''
+            OR p.release_year = ${requestAlias}.release_year
+          )
+        )
+      )
+  )`;
+}
+
+async function deleteContentRequestIds(db: D1Database, rawIds: number[]): Promise<number> {
+  const ids = Array.from(new Set(rawIds.filter((id) => Number.isInteger(id) && id > 0)));
+  if (ids.length === 0) return 0;
+
+  // D1 enforces a 100 bound-parameter limit per statement, so delete in chunks of 50.
+  const CHUNK_SIZE = 50;
+  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    await db.batch([
+      db
+        .prepare(`DELETE FROM content_request_votes WHERE request_id IN (${placeholders})`)
+        .bind(...chunk),
+      db.prepare(`DELETE FROM content_requests WHERE id IN (${placeholders})`).bind(...chunk),
+    ]);
+  }
+  return ids.length;
+}
+
+async function deleteFulfilledContentRequests(db: D1Database): Promise<number> {
+  const res = await db
+    .prepare(
+      `SELECT id FROM content_requests
+       WHERE status = 'added'
+          OR ${buildRequestMatchesCmsPostSql('content_requests')}
+       LIMIT 200`
+    )
+    .all<{ id: number }>();
+
+  const ids = (res.results ?? []).map((row) => Number(row.id));
+  return deleteContentRequestIds(db, ids);
+}
+
+async function deleteMatchingContentRequestsForPost(
+  db: D1Database,
+  post: {
+    tmdb_id: number;
+    media_type: MediaType;
+    title: string;
+    release_year: string | null;
+  }
+): Promise<void> {
+  try {
+    const normalizedTitle = normalizeRequestTitle(post.title);
+    const releaseYear = post.release_year?.trim() || null;
+    const res = await db
+      .prepare(
+        `SELECT id FROM content_requests
+         WHERE (tmdb_id IS NOT NULL AND tmdb_id = ? AND media_type = ?)
+            OR (
+              normalized_title = ?
+              AND (
+                ? IS NULL
+                OR release_year IS NULL
+                OR release_year = ''
+                OR release_year = ?
+              )
+            )`
+      )
+      .bind(post.tmdb_id, post.media_type, normalizedTitle, releaseYear, releaseYear)
+      .all<{ id: number }>();
+
+    const ids = (res.results ?? []).map((row) => Number(row.id));
+    await deleteContentRequestIds(db, ids);
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      /no such table:\s*(content_requests|content_request_votes)/i.test(err.message)
+    ) {
+      return;
+    }
+    console.error('Failed to prune matching content_requests after post publish:', err);
   }
 }
 
@@ -880,7 +974,13 @@ app.get('/api/requests', async (c) => {
 
   try {
     const items = await runWithRequestTables(c.env.DB, async () => {
-      const whereSql = search ? 'WHERE r.normalized_title LIKE ?' : '';
+      try {
+        await deleteFulfilledContentRequests(c.env.DB!);
+      } catch (cleanupErr) {
+        console.error('Prune fulfilled content_requests error:', cleanupErr);
+      }
+
+      const searchSql = search ? 'AND r.normalized_title LIKE ?' : '';
       const bindings: unknown[] = search ? [viewerKey, `%${search}%`, limit] : [viewerKey, limit];
 
       const res = await c.env
@@ -891,43 +991,23 @@ app.get('/api/requests', async (c) => {
            r.vote_average, r.notes, r.status, r.upvotes, r.downvotes, r.score,
            r.created_at, r.updated_at,
            COALESCE(v.vote, 0) AS user_vote,
-           (
-             SELECT p.slug FROM posts p
-             WHERE p.status = 'published'
-               AND (
-                 (r.tmdb_id IS NOT NULL AND p.tmdb_id = r.tmdb_id AND p.media_type = r.media_type)
-                 OR (r.tmdb_id IS NULL AND LOWER(TRIM(p.title)) = r.normalized_title)
-               )
-             ORDER BY p.published_at DESC LIMIT 1
-           ) AS available_post_slug,
-           (
-             SELECT p.tmdb_id FROM posts p
-             WHERE p.status = 'published'
-               AND (
-                 (r.tmdb_id IS NOT NULL AND p.tmdb_id = r.tmdb_id AND p.media_type = r.media_type)
-                 OR (r.tmdb_id IS NULL AND LOWER(TRIM(p.title)) = r.normalized_title)
-               )
-             ORDER BY p.published_at DESC LIMIT 1
-           ) AS available_tmdb_id,
-           (
-             SELECT p.media_type FROM posts p
-             WHERE p.status = 'published'
-               AND (
-                 (r.tmdb_id IS NOT NULL AND p.tmdb_id = r.tmdb_id AND p.media_type = r.media_type)
-                 OR (r.tmdb_id IS NULL AND LOWER(TRIM(p.title)) = r.normalized_title)
-               )
-             ORDER BY p.published_at DESC LIMIT 1
-           ) AS available_media_type
+           NULL AS available_post_slug,
+           NULL AS available_tmdb_id,
+           NULL AS available_media_type
          FROM content_requests r
          LEFT JOIN content_request_votes v ON v.request_id = r.id AND v.account_key = ?
-         ${whereSql}
+         WHERE r.status != 'added'
+           AND NOT ${buildRequestMatchesCmsPostSql('r')}
+           ${searchSql}
          ${orderClause}
          LIMIT ?`
         )
         .bind(...bindings)
         .all<ContentRequestRecord>();
 
-      return res.results ?? [];
+      return (res.results ?? []).filter(
+        (item) => item.status !== 'added' && !item.available_post_slug
+      );
     });
 
     c.header('Cache-Control', 'no-store');
@@ -2155,6 +2235,15 @@ app.post('/api/admin/posts', async (c) => {
     result.episodes = await syncPostEpisodes(c.env.DB, result.id, data.episodes, nowIso);
   }
 
+  if (result && data.status === 'published') {
+    await deleteMatchingContentRequestsForPost(c.env.DB, {
+      tmdb_id: data.tmdb_id,
+      media_type: data.media_type,
+      title: data.title,
+      release_year: data.release_year,
+    });
+  }
+
   return c.json({ post: result }, 201);
 });
 
@@ -2385,6 +2474,15 @@ app.put('/api/admin/posts/:id', async (c) => {
   } else {
     // Clean up any leftover episodes if converted from tv to movie
     await c.env.DB.prepare('DELETE FROM episodes WHERE post_id = ?').bind(updated.id).run();
+  }
+
+  if (data.status === 'published') {
+    await deleteMatchingContentRequestsForPost(c.env.DB, {
+      tmdb_id: data.tmdb_id,
+      media_type: data.media_type,
+      title: data.title,
+      release_year: data.release_year,
+    });
   }
 
   return c.json({ post: updated, unchanged: false });

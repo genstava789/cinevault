@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Calendar,
-  CheckCircle2,
   Clock,
   Film,
   Flame,
@@ -20,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { PosterImage } from '@/components/PosterImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -187,7 +186,13 @@ export function RequestPage() {
     staleTime: 15_000,
   });
 
-  const allCommunityItems = useMemo(() => communityQuery.data ?? [], [communityQuery.data]);
+  const allCommunityItems = useMemo(
+    () =>
+      (communityQuery.data ?? []).filter(
+        (req) => !req.available_post_slug && req.status !== 'added'
+      ),
+    [communityQuery.data]
+  );
 
   const filteredCommunityItems = useMemo(() => {
     const q = boardSearch.trim().toLowerCase();
@@ -527,10 +532,6 @@ export function RequestPage() {
           <h1 className="mt-2 text-[2rem] leading-[1.05] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
             Request film &amp; <span className="text-signal">serial</span>
           </h1>
-          <p className="mt-2 max-w-xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
-            Pantau daftar request komunitas, berikan Upvote agar judul lebih cepat diprioritaskan,
-            atau ajukan request baru.
-          </p>
         </div>
 
         <Button
@@ -653,12 +654,6 @@ export function RequestPage() {
           <>
             <div className="space-y-3">
               {pagedCommunityItems.map((req) => {
-                const isAvailableInCms = Boolean(
-                  req.available_post_slug && req.available_tmdb_id && req.available_media_type
-                );
-                const availableWatchUrl = isAvailableInCms
-                  ? `/watch/${req.available_media_type}/${req.available_tmdb_id}?post=${encodeURIComponent(req.available_post_slug!)}`
-                  : null;
                 const canDelete =
                   isAdmin || (currentAccountKey !== '' && req.account_key === currentAccountKey);
 
@@ -710,12 +705,7 @@ export function RequestPage() {
                             </Badge>
                           ) : null}
 
-                          {isAvailableInCms || req.status === 'added' ? (
-                            <Badge variant="emerald">
-                              <CheckCircle2 className="size-2.5" />
-                              Tersedia di Katalog
-                            </Badge>
-                          ) : req.status === 'approved' ? (
+                          {req.status === 'approved' ? (
                             <Badge variant="accent">Diproses</Badge>
                           ) : (
                             <Badge variant="glass">Menunggu</Badge>
@@ -748,17 +738,8 @@ export function RequestPage() {
                       </div>
                     </div>
 
-                    {/* Right Actions: Watch CTA (if added) + Upvote / Downvote Controls */}
+                    {/* Right Actions: Upvote / Downvote Controls */}
                     <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line pt-2.5 sm:border-0 sm:pt-0">
-                      {availableWatchUrl ? (
-                        <Button asChild size="sm">
-                          <Link to={availableWatchUrl}>
-                            <Play className="size-3.5 fill-current" />
-                            Tonton
-                          </Link>
-                        </Button>
-                      ) : null}
-
                       <div className="inline-flex items-center gap-1 rounded-full border border-line bg-elevated p-1">
                         <button
                           type="button"

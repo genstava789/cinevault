@@ -472,15 +472,6 @@ function VpsVideoProcessDialogBody({
     ? 'force'
     : preferredVideoMode;
 
-  const hasSelectedSource =
-    sourceKind === 'vps'
-      ? Boolean(vpsRelPath.trim())
-      : sourceKind === 'gdrive'
-        ? Boolean(driveFile)
-        : sourceKind === 's3'
-          ? Boolean(s3File)
-          : Boolean(manualUrl.trim());
-
   const normalizedTargetUrlLabel = /^url\b/i.test(targetLabel.trim())
     ? targetLabel.trim()
     : `URL ${targetLabel.trim()}`;
@@ -763,20 +754,11 @@ function VpsVideoProcessDialogBody({
   return (
     <>
       <DialogContent mobileFullScreen className="sm:max-w-xl">
-        {/* Compact Sticky Header (Title + status dot + Close Button only) */}
+        {/* Compact Sticky Header (Title + Close Button only) */}
         <DialogHeader className="mb-0 shrink-0 border-b border-line px-4 pt-[max(0.625rem,env(safe-area-inset-top))] pr-11 pb-2.5 sm:px-5 sm:py-3 sm:pr-12">
-          <div className="flex items-center gap-2">
-            <DialogTitle className="truncate text-sm font-semibold sm:text-base">
-              Encode Video &amp; Subtitle
-            </DialogTitle>
-            <span
-              title={vpsReachable ? 'FFmpeg + mkvmerge Ready' : 'Cek Koneksi VPS'}
-              className={cn(
-                'size-2 shrink-0 rounded-full',
-                vpsReachable ? 'bg-emerald-400' : 'bg-amber-400'
-              )}
-            />
-          </div>
+          <DialogTitle className="truncate text-sm font-semibold sm:text-base">
+            Encode Video &amp; Subtitle
+          </DialogTitle>
           <DialogDescription className="sr-only">Target: {targetLabel}</DialogDescription>
         </DialogHeader>
 
@@ -794,15 +776,6 @@ function VpsVideoProcessDialogBody({
               )}
             >
               <span className="truncate">Video &amp; Tujuan</span>
-              {hasSelectedSource ? (
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'size-1.5 shrink-0 rounded-full',
-                    processTab === 'video' ? 'bg-emerald-300' : 'bg-emerald-400'
-                  )}
-                />
-              ) : null}
             </button>
 
             <button

@@ -399,12 +399,6 @@ export function Navbar() {
             : 'border-transparent font-medium text-zinc-300 hover:bg-white/6 hover:text-white'
         )}
       >
-        {active ? (
-          <span
-            aria-hidden="true"
-            className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-indigo-400 shadow-[0_0_8px_rgba(124,92,255,0.85)]"
-          />
-        ) : null}
         <Icon
           className={cn(
             'size-[18px] shrink-0 transition-colors',
@@ -420,8 +414,6 @@ export function Navbar() {
           >
             {item.badgeCount! > 99 ? '99+' : item.badgeCount}
           </span>
-        ) : active ? (
-          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-indigo-400" />
         ) : null}
       </Link>
     );
@@ -511,9 +503,6 @@ export function Navbar() {
                 aria-current={active ? 'page' : undefined}
                 className={cn(railButton, active && 'bg-white/10 text-foreground')}
               >
-                {active ? (
-                  <span className="absolute -left-[14px] h-5 w-[3px] rounded-r-full bg-primary" />
-                ) : null}
                 <Icon className={cn('size-5', active && 'fill-current')} strokeWidth={1.75} />
                 {railBadge > 0 ? (
                   <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-bold text-black ring-2 ring-background">

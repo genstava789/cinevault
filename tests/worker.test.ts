@@ -1914,6 +1914,270 @@ describe('Community Content Requests, Anti-Duplicate, CMS Check & Voting', () =>
     expect(voteDownJson.score).toBe(0);
     expect(voteDownJson.user_vote).toBe(-1);
   });
+
+  it('automatically removes already-posted and CMS-existing requests from /api/requests and on post publish', async () => {
+    const requestRows: Array<{
+      id: number;
+      account_key: string;
+      requester_username: string;
+      tmdb_id: number | null;
+      media_type: 'movie' | 'tv';
+      title: string;
+      normalized_title: string;
+      release_year: string | null;
+      poster_url: string | null;
+      backdrop_url: string | null;
+      vote_average: number | null;
+      notes: string | null;
+      status: 'pending' | 'approved' | 'added' | 'rejected';
+      upvotes: number;
+      downvotes: number;
+      score: number;
+      created_at: string;
+      updated_at: string;
+    }> = [
+      {
+        id: 1,
+        account_key: 'user:1',
+        requester_username: 'budi',
+        tmdb_id: 157336,
+        media_type: 'movie',
+        title: 'Interstellar',
+        normalized_title: 'interstellar',
+        release_year: '2014',
+        poster_url: null,
+        backdrop_url: null,
+        vote_average: 8.6,
+        notes: null,
+        status: 'pending',
+        upvotes: 4,
+        downvotes: 0,
+        score: 4,
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 2,
+        account_key: 'user:2',
+        requester_username: 'siti',
+        tmdb_id: null,
+        media_type: 'movie',
+        title: 'Already Marked Added',
+        normalized_title: 'already marked added',
+        release_year: '2023',
+        poster_url: null,
+        backdrop_url: null,
+        vote_average: null,
+        notes: null,
+        status: 'added',
+        upvotes: 2,
+        downvotes: 0,
+        score: 2,
+        created_at: '2026-01-02T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
+      },
+      {
+        id: 3,
+        account_key: 'user:3',
+        requester_username: 'andi',
+        tmdb_id: 94605,
+        media_type: 'tv',
+        title: 'Arcane',
+        normalized_title: 'arcane',
+        release_year: '2021',
+        poster_url: null,
+        backdrop_url: null,
+        vote_average: 8.7,
+        notes: null,
+        status: 'pending',
+        upvotes: 5,
+        downvotes: 0,
+        score: 5,
+        created_at: '2026-01-03T00:00:00.000Z',
+        updated_at: '2026-01-03T00:00:00.000Z',
+      },
+    ];
+    const voteRows: Array<{ request_id: number; account_key: string; vote: number }> = [
+      { request_id: 1, account_key: 'user:1', vote: 1 },
+      { request_id: 2, account_key: 'user:2', vote: 1 },
+      { request_id: 3, account_key: 'user:3', vote: 1 },
+    ];
+    const postsTable: Array<{
+      id: number;
+      tmdb_id: number;
+      media_type: 'movie' | 'tv';
+      title: string;
+      slug: string;
+      release_year: string | null;
+      status: 'published' | 'draft';
+      published_at: string;
+    }> = [
+      {
+        id: 7,
+        tmdb_id: 157336,
+        media_type: 'movie',
+        title: 'Interstellar',
+        slug: 'interstellar',
+        release_year: '2014',
+        status: 'published',
+        published_at: '2025-01-01T00:00:00.000Z',
+      },
+    ];
+
+    const matchesPublishedPost = (req: (typeof requestRows)[number]) =>
+      postsTable.some(
+        (p) =>
+          p.status === 'published' &&
+          ((req.tmdb_id !== null && p.tmdb_id === req.tmdb_id && p.media_type === req.media_type) ||
+            (p.title.trim().toLowerCase() === req.normalized_title &&
+              (!req.release_year || !p.release_year || p.release_year === req.release_year)))
+      );
+
+    const mockDb = {
+      async batch(stmts: Array<{ run?: () => Promise<unknown> }>) {
+        for (const s of stmts) {
+          if (s.run) await s.run();
+        }
+        return [];
+      },
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        const stmt = {
+          bind(...args: unknown[]) {
+            bound = args;
+            return stmt;
+          },
+          async all<T>() {
+            if (
+              sql.includes('SELECT id FROM content_requests') &&
+              sql.includes("status = 'added'")
+            ) {
+              const ids = requestRows
+                .filter((r) => r.status === 'added' || matchesPublishedPost(r))
+                .map((r) => ({ id: r.id }));
+              return { results: ids as T[] };
+            }
+            if (
+              sql.includes('SELECT id FROM content_requests') &&
+              sql.includes('tmdb_id = ? AND media_type = ?')
+            ) {
+              const [tmdbId, mediaType, normTitle, releaseYear] = bound;
+              const ids = requestRows
+                .filter(
+                  (r) =>
+                    (r.tmdb_id !== null && r.tmdb_id === tmdbId && r.media_type === mediaType) ||
+                    (r.normalized_title === normTitle &&
+                      (!releaseYear || !r.release_year || r.release_year === releaseYear))
+                )
+                .map((r) => ({ id: r.id }));
+              return { results: ids as T[] };
+            }
+            if (sql.includes('FROM content_requests r')) {
+              const viewerKey = String(bound[0] ?? '');
+              const items = requestRows
+                .filter((r) => r.status !== 'added' && !matchesPublishedPost(r))
+                .map((r) => {
+                  const v = voteRows.find(
+                    (vr) => vr.request_id === r.id && vr.account_key === viewerKey
+                  );
+                  return {
+                    ...r,
+                    user_vote: v ? v.vote : 0,
+                    available_post_slug: null,
+                    available_tmdb_id: null,
+                    available_media_type: null,
+                  };
+                });
+              return { results: items as T[] };
+            }
+            return { results: [] as T[] };
+          },
+          async first<T>() {
+            if (sql.includes('SELECT id FROM posts WHERE slug = ?')) {
+              return null;
+            }
+            if (sql.includes('INSERT INTO posts')) {
+              const inserted = {
+                id: 8,
+                tmdb_id: Number(bound[0]),
+                media_type: bound[1] as 'movie' | 'tv',
+                title: String(bound[2]),
+                slug: String(bound[3]),
+                release_year: (bound[12] as string | null) ?? null,
+                status: bound[18] as 'published' | 'draft',
+                published_at: String(bound[19]),
+              };
+              postsTable.push(inserted);
+              return inserted as T;
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes('DELETE FROM content_request_votes WHERE request_id IN')) {
+              const idSet = new Set(bound.map((x) => Number(x)));
+              for (let i = voteRows.length - 1; i >= 0; i--) {
+                if (idSet.has(voteRows[i].request_id)) voteRows.splice(i, 1);
+              }
+            }
+            if (sql.includes('DELETE FROM content_requests WHERE id IN')) {
+              const idSet = new Set(bound.map((x) => Number(x)));
+              for (let i = requestRows.length - 1; i >= 0; i--) {
+                if (idSet.has(requestRows[i].id)) requestRows.splice(i, 1);
+              }
+            }
+            return { success: true, meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+    } as unknown as D1Database;
+
+    const testEnv: Env = {
+      DB: mockDb,
+      JWT_SECRET: 'demo-jwt-secret-32-characters-minimum',
+      ADMIN_USERNAME: 'admin',
+      ADMIN_PASSWORD: 'demo-admin-password',
+    };
+
+    // 1. GET /api/requests prunes Interstellar (in CMS) & status='added', leaving only Arcane
+    const listRes = await app.request('/api/requests', {}, testEnv);
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { items: Array<{ id: number; title: string }> };
+    expect(listJson.items.map((x) => x.title)).toEqual(['Arcane']);
+    expect(requestRows.map((x) => x.id)).toEqual([3]);
+    expect(voteRows.map((x) => x.request_id)).toEqual([3]);
+
+    // 2. Admin publishes Arcane via POST /api/admin/posts -> Arcane request is deleted immediately
+    const { token: adminToken } = await signJwt('admin', testEnv.JWT_SECRET!, 3600, {
+      role: 'admin',
+      username: 'admin',
+    });
+    const createPostRes = await app.request(
+      '/api/admin/posts',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          tmdb_id: 94605,
+          media_type: 'tv',
+          title: 'Arcane',
+          slug: 'arcane',
+          video_url: 'https://cdn.example.com/arcane-s1e1.mp4',
+          thumbnail_url: 'https://image.tmdb.org/t/p/w500/arcane.jpg',
+          release_year: '2021',
+          status: 'published',
+          published_at: '2025-02-01T00:00:00.000Z',
+        }),
+      },
+      testEnv
+    );
+    expect(createPostRes.status).toBe(201);
+    expect(requestRows).toHaveLength(0);
+    expect(voteRows).toHaveLength(0);
+  });
 });
 
 describe('Performance & Resilience Guards (/api/tmdb, /api/home, getFallbackDetail)', () => {
