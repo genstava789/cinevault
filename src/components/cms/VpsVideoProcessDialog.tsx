@@ -1373,7 +1373,7 @@ function VpsVideoProcessDialogBody({
                             : 'text-zinc-400 hover:text-white'
                         )}
                       >
-                        MKV (mkvmerge)
+                        MKV
                       </button>
                     </div>
                   </div>
@@ -1391,6 +1391,14 @@ function VpsVideoProcessDialogBody({
                     />
                   </div>
                 </div>
+
+                {outputContainer === 'mkv' ? (
+                  <p className="rounded-lg border border-indigo-400/25 bg-indigo-500/8 px-3 py-2 text-[11px] text-indigo-100/90">
+                    {optimizeStream
+                      ? 'Output MKV: proses encode/konversi video & audio tetap dikerjakan oleh FFmpeg terlebih dahulu, lalu mkvmerge hanya dipakai untuk muxing softsub (mkvmerge tidak melakukan re-encode).'
+                      : 'Output MKV: remux cepat tanpa re-encode menggunakan mkvmerge (menjaga gaya subtitle .ass/.ssa tetap utuh).'}
+                  </p>
+                ) : null}
 
                 {outputDestination === 'gdrive' && (!gdriveConnected || !gdriveCanUpload) ? (
                   <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
@@ -1505,6 +1513,12 @@ function VpsVideoProcessDialogBody({
                               ? 'Burn Subtitle (Hardsub)'
                               : 'Auto-Crop Black Bar'}{' '}
                           sedang aktif.
+                        </p>
+                      ) : null}
+                      {outputContainer === 'mkv' && effectiveVideoMode === 'force' ? (
+                        <p className="mt-1 text-[10px] text-indigo-200/90">
+                          Container <strong>MKV</strong>: re-encode H.264 dijalankan oleh{' '}
+                          <strong>FFmpeg</strong> (mkvmerge hanya untuk muxing softsub).
                         </p>
                       ) : null}
                     </div>
@@ -1945,9 +1959,9 @@ function VpsVideoProcessDialogBody({
               {hasAssSub && outputContainer === 'mp4' && !effectiveBurnSubtitle ? (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
                   <span>
-                    File <strong>.ass/.ssa</strong> terdeteksi. Format{' '}
-                    <strong>MKV (mkvmerge)</strong> atau aktifkan <strong>Burn Subtitle</strong>{' '}
-                    disarankan agar gaya subtitle tetap utuh.
+                    File <strong>.ass/.ssa</strong> terdeteksi. Format <strong>MKV</strong> atau
+                    aktifkan <strong>Burn Subtitle</strong> disarankan agar gaya subtitle tetap
+                    utuh.
                   </span>
                   <button
                     type="button"
@@ -2020,37 +2034,30 @@ function VpsVideoProcessDialogBody({
         </div>
 
         {/* Compact Single-Row Sticky Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-card/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3">
-          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-zinc-400">
-            {optimizeStream
-              ? `${outputContainer.toUpperCase()} • ${effectiveVideoMode === 'force' ? 'H.264' : 'Smart Copy'}${effectiveCropBlackBars ? ' + Crop' : ''}${effectiveBurnSubtitle ? ' + Hardsub' : subtitles.length > 0 ? ` + ${subtitles.length} Sub` : ''}${convertAudioAac ? ` • AAC ${audioBitrate}` : ''} → ${outputDestination === 'gdrive' ? 'Drive' : outputDestination === 's3' ? 'S3' : 'VPS'}`
-              : `Softsub ${outputContainer.toUpperCase()}${subtitles.length > 0 ? ` (${subtitles.length} Sub)` : ''} → ${outputDestination === 'gdrive' ? 'Drive' : outputDestination === 's3' ? 'S3' : 'VPS'}`}
-          </span>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-              className="h-8 px-3 text-xs"
-            >
-              Tutup
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={starting || isJobActive}
-              onClick={() => void handleStartProcess()}
-              className="h-8 px-3.5 text-xs"
-            >
-              {starting || isJobActive ? <Loader2 className="size-3.5 animate-spin" /> : null}
-              {isJobActive
-                ? 'Memproses...'
-                : activeBackgroundJobs.length > 0
-                  ? 'Antrikan di VPS'
-                  : 'Mulai Proses di VPS'}
-            </Button>
-          </div>
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-card/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            className="h-8 px-3 text-xs"
+          >
+            Kembali
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={starting || isJobActive}
+            onClick={() => void handleStartProcess()}
+            className="h-8 px-3.5 text-xs"
+          >
+            {starting || isJobActive ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            {isJobActive
+              ? 'Memproses...'
+              : activeBackgroundJobs.length > 0
+                ? 'Antrikan di VPS'
+                : 'Mulai Proses di VPS'}
+          </Button>
         </div>
       </DialogContent>
 
