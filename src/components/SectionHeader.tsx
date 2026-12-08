@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 
 interface SectionHeaderProps {
   title: string;
-  titleExtra?: React.ReactNode;
+  titleNode?: React.ReactNode;
   actionHref?: string;
   actionLabel?: string;
   rightSlot?: React.ReactNode;
@@ -14,36 +14,32 @@ interface SectionHeaderProps {
 
 export function SectionHeader({
   title,
-  titleExtra,
+  titleNode,
   actionHref,
   actionLabel = 'Lihat Semua',
   rightSlot,
   className,
 }: SectionHeaderProps) {
   return (
-    <div
-      className={cn(
-        'mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 md:mb-5',
-        className
-      )}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
+    <div className={cn('mb-4 flex items-center justify-between gap-3 md:mb-5', className)}>
+      {titleNode ? (
+        <h2 className="flex min-w-0 items-center">{titleNode}</h2>
+      ) : (
         <h2 className="min-w-0 truncate text-xl font-medium tracking-[-0.04em] text-foreground md:text-2xl">
           {title}
         </h2>
-        {titleExtra}
-      </div>
+      )}
 
       {rightSlot || actionHref ? (
-        <div className="ml-auto flex shrink-0 items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2.5">
           {rightSlot}
           {actionHref ? (
             <Link
               to={actionHref}
-              className="group inline-flex items-center gap-1.5 rounded-full border border-line bg-card/85 px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-all duration-200 hover:border-primary/50 hover:bg-primary/15 hover:text-white"
+              className="group inline-flex items-center gap-1 py-1 text-xs font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground focus-visible:rounded focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none sm:text-[13px]"
             >
               <span>{actionLabel}</span>
-              <ChevronRight className="size-3.5 text-indigo-300 transition-transform duration-200 group-hover:translate-x-0.5" />
+              <ChevronRight className="size-3.5 text-muted-foreground transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-foreground" />
             </Link>
           ) : null}
         </div>

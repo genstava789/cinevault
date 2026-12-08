@@ -323,10 +323,8 @@ export function HomePage() {
 
         {/* 5. Series Terbaru (CMS /admin + fallback API TMDB per kategori: Semua, K-Drama, C-Drama, J-Drama, Anime) */}
         <MediaCarousel
-          title="Series Terbaru"
-          titleExtra={
-            <SeriesCategoryDropdown value={seriesCategory} onChange={setSeriesCategory} />
-          }
+          title={activeSeriesCategory.pillLabel}
+          titleNode={<SeriesCategoryDropdown value={seriesCategory} onChange={setSeriesCategory} />}
           items={visibleSeriesItems}
           viewAllTo={activeSeriesCategory.viewAllTo}
           loading={isSeriesLoading}

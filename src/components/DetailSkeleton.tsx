@@ -38,7 +38,7 @@ export function CarouselRowSkeleton({
               <div className="h-full w-14 skeleton-block rounded-full" />
             </div>
           ) : null}
-          {showViewAll ? <div className="h-7 w-28 skeleton-block rounded-full" /> : null}
+          {showViewAll ? <div className="h-4 w-20 skeleton-block rounded" /> : null}
         </div>
       </div>
 

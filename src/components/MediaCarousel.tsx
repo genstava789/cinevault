@@ -9,7 +9,7 @@ import type { MediaCardItem } from '@/types/media';
 
 interface MediaCarouselProps {
   title: string;
-  titleExtra?: React.ReactNode;
+  titleNode?: React.ReactNode;
   items: MediaCardItem[];
   viewAllTo?: string;
   headerExtra?: React.ReactNode;
@@ -23,7 +23,7 @@ interface MediaCarouselProps {
 
 export function MediaCarousel({
   title,
-  titleExtra,
+  titleNode,
   items,
   viewAllTo,
   headerExtra,
@@ -80,7 +80,7 @@ export function MediaCarousel({
     <section>
       <SectionHeader
         title={title}
-        titleExtra={titleExtra}
+        titleNode={titleNode}
         actionHref={viewAllTo}
         rightSlot={headerExtra}
       />

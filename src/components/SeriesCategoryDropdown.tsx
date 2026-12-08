@@ -19,7 +19,6 @@ export function SeriesCategoryDropdown({
   className,
 }: SeriesCategoryDropdownProps) {
   const activeConfig = getSeriesCategoryConfig(value);
-  const isFiltered = value !== 'all';
 
   return (
     <DropdownMenuPrimitive.Root>
@@ -28,17 +27,14 @@ export function SeriesCategoryDropdown({
           type="button"
           aria-label={`Pilih kategori Series Terbaru (${activeConfig.dropdownLabel})`}
           className={cn(
-            'group inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
-            isFiltered
-              ? 'border-primary/50 bg-primary/15 text-indigo-100 hover:border-primary/70 hover:bg-primary/20 hover:text-white data-[state=open]:border-primary/70 data-[state=open]:bg-primary/20'
-              : 'border-line bg-card/85 text-zinc-200 hover:border-primary/50 hover:bg-primary/15 hover:text-white data-[state=open]:border-primary/60 data-[state=open]:bg-primary/15 data-[state=open]:text-white',
+            'group inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-left text-xl font-medium tracking-[-0.04em] text-foreground transition-colors duration-200 hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none md:text-2xl',
             className
           )}
         >
-          <span>{activeConfig.pillLabel}</span>
+          <span className="truncate">{activeConfig.pillLabel}</span>
           <ChevronDown
             aria-hidden="true"
-            className="size-3.5 shrink-0 text-indigo-300 transition-transform duration-200 group-data-[state=open]:rotate-180"
+            className="size-4.5 shrink-0 text-muted-foreground transition-all duration-200 group-hover:text-foreground group-data-[state=open]:rotate-180 group-data-[state=open]:text-indigo-300 md:size-5"
           />
         </button>
       </DropdownMenuPrimitive.Trigger>
