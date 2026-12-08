@@ -2223,6 +2223,7 @@ app.get('/api/admin/posts', async (c) => {
            COALESCE(SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END), 0) AS total_draft,
            COALESCE(SUM(CASE WHEN is_featured = 1 THEN 1 ELSE 0 END), 0) AS total_featured,
            COALESCE(SUM(CASE WHEN is_trending = 1 THEN 1 ELSE 0 END), 0) AS total_trending,
+           COALESCE(SUM(CASE WHEN is_featured = 1 AND is_trending = 1 THEN 1 ELSE 0 END), 0) AS total_featured_and_trending,
            COALESCE(SUM(CASE WHEN original_language IS NULL OR TRIM(original_language) = '' THEN 1 ELSE 0 END), 0) AS total_missing_language
          FROM posts`
       )
@@ -2234,6 +2235,7 @@ app.get('/api/admin/posts', async (c) => {
         total_draft: number;
         total_featured: number;
         total_trending: number;
+        total_featured_and_trending: number;
         total_missing_language: number;
       }>();
 
@@ -2312,6 +2314,7 @@ app.get('/api/admin/posts', async (c) => {
       totalDraft: Number(statsRes?.total_draft ?? 0),
       totalFeatured: Number(statsRes?.total_featured ?? 0),
       totalTrending: Number(statsRes?.total_trending ?? 0),
+      totalFeaturedAndTrending: Number(statsRes?.total_featured_and_trending ?? 0),
       totalMissingLanguage: Number(statsRes?.total_missing_language ?? 0),
     },
   });

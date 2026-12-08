@@ -13,6 +13,7 @@ export interface AdminStatsSnapshot {
   totalDraft: number;
   totalFeatured?: number;
   totalTrending?: number;
+  totalFeaturedAndTrending?: number;
   totalMissingLanguage?: number;
 }
 

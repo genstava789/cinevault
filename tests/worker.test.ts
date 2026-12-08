@@ -2700,6 +2700,9 @@ describe('Performance & Resilience Guards (/api/tmdb, /api/home, getFallbackDeta
                 total_draft: samplePosts.filter((p) => p.status === 'draft').length,
                 total_featured: samplePosts.filter((p) => p.is_featured === 1).length,
                 total_trending: samplePosts.filter((p) => p.is_trending === 1).length,
+                total_featured_and_trending: samplePosts.filter(
+                  (p) => p.is_featured === 1 && p.is_trending === 1
+                ).length,
                 total_missing_language: samplePosts.filter((p) => !p.original_language).length,
               } as T;
             }
@@ -2725,12 +2728,18 @@ describe('Performance & Resilience Guards (/api/tmdb, /api/home, getFallbackDeta
       items: { title: string }[];
       limits: { featured: number; trending: number };
       languages: { code: string; count: number }[];
-      stats: { totalFeatured: number; totalTrending: number; totalMissingLanguage: number };
+      stats: {
+        totalFeatured: number;
+        totalTrending: number;
+        totalFeaturedAndTrending: number;
+        totalMissingLanguage: number;
+      };
     };
     expect(featuredJson.items.map((p) => p.title)).toEqual(['Alpha Movie', 'Zeta Movie']);
     expect(featuredJson.limits).toEqual({ featured: 12, trending: 20 });
     expect(featuredJson.stats.totalFeatured).toBe(2);
     expect(featuredJson.stats.totalTrending).toBe(2);
+    expect(featuredJson.stats.totalFeaturedAndTrending).toBe(1);
     expect(featuredJson.stats.totalMissingLanguage).toBe(1);
     expect(featuredJson.languages.map((l) => l.code).sort()).toEqual(['en', 'id', 'ko']);
 

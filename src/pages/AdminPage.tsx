@@ -5,7 +5,6 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   CalendarClock,
-  Check,
   CheckCircle2,
   ChevronDown,
   Edit3,
@@ -35,6 +34,10 @@ import { Link } from 'react-router';
 import { AuthForm, type AuthModalMode } from '@/components/AuthModal';
 import { GoogleDriveAuthCard } from '@/components/cms/GoogleDriveAuthCard';
 import { PostFormDialog } from '@/components/cms/PostFormDialog';
+import {
+  type ResponsiveOptionItem,
+  ResponsiveOptionMenu,
+} from '@/components/cms/ResponsiveOptionMenu';
 import { S3BucketSettingsCard } from '@/components/cms/S3BucketSettingsCard';
 import { SubSourceSettingsCard } from '@/components/cms/SubSourceSettingsCard';
 import { VpsBackendSettingsCard } from '@/components/cms/VpsBackendSettingsCard';
@@ -369,10 +372,12 @@ export function AdminPage() {
   const featuredLimit = postsQuery.data?.limits?.featured ?? DEFAULT_FEATURED_LIMIT;
   const trendingLimit = postsQuery.data?.limits?.trending ?? DEFAULT_TRENDING_LIMIT;
   const remoteLanguages = postsQuery.data?.languages;
+  const languagesResolved = remoteLanguages !== undefined;
   const missingLanguageCount =
     stats?.totalMissingLanguage ?? cachedSnapshot?.stats?.totalMissingLanguage;
+  const statsTotalAll = stats?.totalAll ?? cachedSnapshot?.stats?.totalAll;
 
-  const languageOptions = useMemo(() => {
+  const languageMenuOptions = useMemo<ResponsiveOptionItem<string>[]>(() => {
     const countMap = new Map<string, number>();
     for (const item of remoteLanguages ?? []) {
       const code = item.code.trim().toLowerCase();
@@ -399,25 +404,40 @@ export function AdminPage() {
       orderedCodes.unshift(languageFilter);
     }
 
-    const opts: { value: string; label: string; codeTag?: string; count?: number }[] = [
-      { value: 'all', label: 'Semua Bahasa' },
-      ...orderedCodes.map((code) => ({
-        value: code,
-        label: formatLanguageLabel(code),
-        codeTag: code.toUpperCase(),
-        count: countMap.has(code) ? countMap.get(code) : undefined,
-      })),
+    const opts: ResponsiveOptionItem<string>[] = [
+      {
+        value: 'all',
+        label: 'Semua Bahasa',
+        ...(typeof statsTotalAll === 'number'
+          ? { countText: String(statsTotalAll), isZeroCount: statsTotalAll === 0 }
+          : {}),
+      },
+      ...orderedCodes.map((code) => {
+        const count = languagesResolved ? (countMap.get(code) ?? 0) : undefined;
+        return {
+          value: code,
+          label: formatLanguageLabel(code),
+          codeTag: code.toUpperCase(),
+          ...(typeof count === 'number'
+            ? { countText: String(count), isZeroCount: count === 0 }
+            : {}),
+        };
+      }),
     ];
 
     if ((missingLanguageCount ?? 0) > 0 || languageFilter === 'unknown') {
+      const unknownCount =
+        typeof missingLanguageCount === 'number' ? missingLanguageCount : undefined;
       opts.push({
         value: 'unknown',
         label: 'Tanpa Bahasa',
-        count: missingLanguageCount,
+        ...(typeof unknownCount === 'number'
+          ? { countText: String(unknownCount), isZeroCount: unknownCount === 0 }
+          : {}),
       });
     }
     return opts;
-  }, [remoteLanguages, languageFilter, missingLanguageCount]);
+  }, [remoteLanguages, languagesResolved, languageFilter, missingLanguageCount, statsTotalAll]);
 
   // Derived system & config readiness (computed before early returns to obey Rules of Hooks)
   const s3Configured = Boolean(s3StatusQuery.data?.configured);
@@ -534,6 +554,7 @@ export function AdminPage() {
   const statsDraft = stats?.totalDraft;
   const statsFeatured = stats?.totalFeatured;
   const statsTrending = stats?.totalTrending;
+  const statsFeaturedAndTrending = stats?.totalFeaturedAndTrending;
   const statsMissingLanguage = stats?.totalMissingLanguage;
   useEffect(() => {
     if (
@@ -555,6 +576,9 @@ export function AdminPage() {
         totalDraft: statsDraft,
         ...(typeof statsFeatured === 'number' ? { totalFeatured: statsFeatured } : {}),
         ...(typeof statsTrending === 'number' ? { totalTrending: statsTrending } : {}),
+        ...(typeof statsFeaturedAndTrending === 'number'
+          ? { totalFeaturedAndTrending: statsFeaturedAndTrending }
+          : {}),
         ...(typeof statsMissingLanguage === 'number'
           ? { totalMissingLanguage: statsMissingLanguage }
           : {}),
@@ -569,6 +593,7 @@ export function AdminPage() {
     statsDraft,
     statsFeatured,
     statsTrending,
+    statsFeaturedAndTrending,
     statsMissingLanguage,
   ]);
 
@@ -757,72 +782,95 @@ export function AdminPage() {
     { value: 'tv', label: 'TV Series', icon: Tv, count: displayStats?.totalTv },
   ];
 
-  const statusOptions: {
-    value: PostStatus | 'all';
-    label: string;
-    dotClass: string;
-    count?: number;
-  }[] = [
+  const statusMenuOptions: ResponsiveOptionItem<PostStatus | 'all'>[] = [
     {
       value: 'all',
       label: 'Semua Status',
-      dotClass: 'bg-indigo-400',
-      count: displayStats?.totalAll,
+      leading: <span className="size-2 rounded-full bg-indigo-400" />,
+      ...(typeof displayStats?.totalAll === 'number'
+        ? {
+            countText: String(displayStats.totalAll),
+            isZeroCount: displayStats.totalAll === 0,
+          }
+        : {}),
     },
     {
       value: 'published',
       label: 'Published',
-      dotClass: 'bg-emerald-400',
-      count: displayStats?.totalPublished,
+      leading: <span className="size-2 rounded-full bg-emerald-400" />,
+      ...(typeof displayStats?.totalPublished === 'number'
+        ? {
+            countText: String(displayStats.totalPublished),
+            isZeroCount: displayStats.totalPublished === 0,
+          }
+        : {}),
     },
     {
       value: 'draft',
       label: 'Draft',
-      dotClass: 'bg-amber-400',
-      count: displayStats?.totalDraft,
+      leading: <span className="size-2 rounded-full bg-amber-400" />,
+      ...(typeof displayStats?.totalDraft === 'number'
+        ? {
+            countText: String(displayStats.totalDraft),
+            isZeroCount: displayStats.totalDraft === 0,
+          }
+        : {}),
     },
   ];
 
-  const highlightOptions: {
-    value: AdminPostHighlightFilter;
-    label: string;
-    countLabel?: string;
-    icon: typeof Layers;
-    iconClass: string;
-  }[] = [
+  const highlightMenuOptions: ResponsiveOptionItem<AdminPostHighlightFilter>[] = [
     {
       value: 'all',
       label: 'Semua Sorotan',
-      icon: Layers,
-      iconClass: 'text-zinc-400',
+      leading: <Layers className="size-3.5 text-zinc-400" />,
+      ...(typeof displayStats?.totalAll === 'number'
+        ? {
+            countText: String(displayStats.totalAll),
+            isZeroCount: displayStats.totalAll === 0,
+          }
+        : {}),
     },
     {
       value: 'featured',
       label: 'Featured Hero',
-      countLabel:
-        typeof displayStats?.totalFeatured === 'number'
-          ? `${displayStats.totalFeatured}/${featuredLimit}`
-          : undefined,
-      icon: Sparkles,
-      iconClass: 'text-amber-300',
+      leading: <Sparkles className="size-3.5 text-amber-300" />,
+      ...(typeof displayStats?.totalFeatured === 'number'
+        ? {
+            countText: `${displayStats.totalFeatured}/${featuredLimit}`,
+            isZeroCount: displayStats.totalFeatured === 0,
+          }
+        : {}),
     },
     {
       value: 'trending',
       label: 'Trending',
-      countLabel:
-        typeof displayStats?.totalTrending === 'number'
-          ? `${displayStats.totalTrending}/${trendingLimit}`
-          : undefined,
-      icon: Flame,
-      iconClass: 'text-indigo-300',
+      leading: <Flame className="size-3.5 text-indigo-300" />,
+      ...(typeof displayStats?.totalTrending === 'number'
+        ? {
+            countText: `${displayStats.totalTrending}/${trendingLimit}`,
+            isZeroCount: displayStats.totalTrending === 0,
+          }
+        : {}),
     },
     {
       value: 'both',
       label: 'Featured & Trending',
-      icon: Star,
-      iconClass: 'text-amber-300',
+      leading: <Star className="size-3.5 text-amber-300" />,
+      ...(typeof displayStats?.totalFeaturedAndTrending === 'number'
+        ? {
+            countText: String(displayStats.totalFeaturedAndTrending),
+            isZeroCount: displayStats.totalFeaturedAndTrending === 0,
+          }
+        : {}),
     },
   ];
+
+  const sortMenuOptions: ResponsiveOptionItem<AdminPostSortOption>[] = ADMIN_SORT_OPTIONS.map(
+    (opt) => ({
+      value: opt.value,
+      label: opt.label,
+    })
+  );
 
   const selectedSortOption =
     ADMIN_SORT_OPTIONS.find((opt) => opt.value === sortBy) ?? ADMIN_SORT_OPTIONS[0];
@@ -1060,77 +1108,81 @@ export function AdminPage() {
         </div>
       </header>
 
-      {/* Quick Summary Metrics (always mounted with fixed value height to prevent layout shift) */}
+      {/* Compact Summary Metrics: single-row scrollable strip on mobile, 4-card grid on sm+ */}
       <section
         aria-label="Ringkasan katalog"
-        className="mb-3.5 grid grid-cols-2 gap-2 sm:mb-4 sm:grid-cols-4 sm:gap-2.5"
+        className="mb-3 scrollbar-none flex items-center gap-1.5 overflow-x-auto sm:mb-4 sm:grid sm:grid-cols-4 sm:gap-2.5 sm:overflow-visible"
       >
-        <div className="rounded-xl border border-line bg-card px-3 py-2">
+        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-2.5 py-1.5 sm:block sm:px-3 sm:py-2">
           <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-            Total Konten
+            <span className="sm:hidden">Total</span>
+            <span className="hidden sm:inline">Total Konten</span>
           </p>
-          <div className="mt-1 flex h-6 items-center sm:h-7">
+          <div className="flex h-4 items-center sm:mt-1 sm:h-7">
             {displayStats ? (
-              <p className="font-mono text-base leading-none font-semibold text-white sm:text-lg">
+              <p className="font-mono text-xs leading-none font-semibold text-white tabular-nums sm:text-lg">
                 {displayStats.totalAll}
               </p>
             ) : (
               <span
                 aria-hidden="true"
-                className="inline-block h-5 w-10 animate-pulse rounded bg-white/10 sm:h-6"
+                className="inline-block h-3.5 w-6 animate-pulse rounded bg-white/10 sm:h-6 sm:w-10"
               />
             )}
           </div>
         </div>
-        <div className="rounded-xl border border-line bg-card px-3 py-2">
+        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-2.5 py-1.5 sm:block sm:px-3 sm:py-2">
           <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-            Movie / Film
+            <span className="sm:hidden">Movie</span>
+            <span className="hidden sm:inline">Movie / Film</span>
           </p>
-          <div className="mt-1 flex h-6 items-center sm:h-7">
+          <div className="flex h-4 items-center sm:mt-1 sm:h-7">
             {displayStats ? (
-              <p className="font-mono text-base leading-none font-semibold text-indigo-300 sm:text-lg">
+              <p className="font-mono text-xs leading-none font-semibold text-indigo-300 tabular-nums sm:text-lg">
                 {displayStats.totalMovies}
               </p>
             ) : (
               <span
                 aria-hidden="true"
-                className="inline-block h-5 w-10 animate-pulse rounded bg-white/10 sm:h-6"
+                className="inline-block h-3.5 w-6 animate-pulse rounded bg-white/10 sm:h-6 sm:w-10"
               />
             )}
           </div>
         </div>
-        <div className="rounded-xl border border-line bg-card px-3 py-2">
+        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-2.5 py-1.5 sm:block sm:px-3 sm:py-2">
           <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-            TV Series
+            <span className="sm:hidden">TV</span>
+            <span className="hidden sm:inline">TV Series</span>
           </p>
-          <div className="mt-1 flex h-6 items-center sm:h-7">
+          <div className="flex h-4 items-center sm:mt-1 sm:h-7">
             {displayStats ? (
-              <p className="font-mono text-base leading-none font-semibold text-sky-300 sm:text-lg">
+              <p className="font-mono text-xs leading-none font-semibold text-sky-300 tabular-nums sm:text-lg">
                 {displayStats.totalTv}
               </p>
             ) : (
               <span
                 aria-hidden="true"
-                className="inline-block h-5 w-10 animate-pulse rounded bg-white/10 sm:h-6"
+                className="inline-block h-3.5 w-6 animate-pulse rounded bg-white/10 sm:h-6 sm:w-10"
               />
             )}
           </div>
         </div>
-        <div className="rounded-xl border border-line bg-card px-3 py-2">
+        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-2.5 py-1.5 sm:block sm:px-3 sm:py-2">
           <p className="font-mono text-[10px] leading-none tracking-wider text-muted-foreground uppercase">
-            Published / Draft
+            <span className="sm:hidden">Live / Draft</span>
+            <span className="hidden sm:inline">Published / Draft</span>
           </p>
-          <div className="mt-1 flex h-6 items-center sm:h-7">
+          <div className="flex h-4 items-center sm:mt-1 sm:h-7">
             {displayStats ? (
-              <p className="font-mono text-base leading-none font-semibold text-emerald-300 sm:text-lg">
+              <p className="font-mono text-xs leading-none font-semibold text-emerald-300 tabular-nums sm:text-lg">
                 {displayStats.totalPublished}
-                <span className="mx-1 text-xs text-zinc-600 sm:text-sm">/</span>
-                <span className="text-xs text-amber-300 sm:text-sm">{displayStats.totalDraft}</span>
+                <span className="mx-0.5 text-zinc-600 sm:mx-1 sm:text-sm">/</span>
+                <span className="text-amber-300 sm:text-sm">{displayStats.totalDraft}</span>
               </p>
             ) : (
               <span
                 aria-hidden="true"
-                className="inline-block h-5 w-14 animate-pulse rounded bg-white/10 sm:h-6"
+                className="inline-block h-3.5 w-10 animate-pulse rounded bg-white/10 sm:h-6 sm:w-14"
               />
             )}
           </div>
@@ -1261,19 +1313,27 @@ export function AdminPage() {
           </div>
         </div>
 
-        {/* Filter & Sorting Controls Row: Status, Sorotan (Featured/Trending), Bahasa, Urutkan */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Status Filter Dropdown */}
-          <DropdownMenuPrimitive.Root>
-            <DropdownMenuPrimitive.Trigger asChild>
+        {/* Single-row Filter Pills (Status, Sorotan, Bahasa + contextual Reset); Sort sits on counter bar below */}
+        <div className="scrollbar-none flex items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
+          {/* Status Filter */}
+          <ResponsiveOptionMenu
+            title="Status Publikasi"
+            value={statusFilter}
+            options={statusMenuOptions}
+            onValueChange={(next) => {
+              setStatusFilter(next);
+              setPage(1);
+            }}
+            contentWidthClass="w-48"
+            trigger={
               <button
                 type="button"
                 aria-label="Filter status publikasi"
                 className={cn(
-                  'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
+                  'inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none sm:h-9',
                   statusFilter !== 'all'
-                    ? 'border-primary/45 bg-primary/14 text-white'
-                    : 'border-line bg-card text-zinc-200 hover:border-white/20 hover:text-white'
+                    ? 'border-indigo-400/60 bg-indigo-500/20 text-white shadow-sm shadow-indigo-950/40'
+                    : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
                 )}
               >
                 <span
@@ -1293,63 +1353,35 @@ export function AdminPage() {
                       ? 'Draft'
                       : 'Status'}
                 </span>
-                <ChevronDown className="size-3.5 text-zinc-400" />
+                <ChevronDown
+                  className={cn(
+                    'size-3.5',
+                    statusFilter !== 'all' ? 'text-indigo-200' : 'text-zinc-400'
+                  )}
+                />
               </button>
-            </DropdownMenuPrimitive.Trigger>
-            <DropdownMenuPrimitive.Portal>
-              <DropdownMenuPrimitive.Content
-                side="bottom"
-                align="start"
-                sideOffset={6}
-                collisionPadding={12}
-                className="z-50 w-44 rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
-              >
-                {statusOptions.map((opt) => {
-                  const selected = statusFilter === opt.value;
-                  return (
-                    <DropdownMenuPrimitive.Item
-                      key={opt.value}
-                      onSelect={() => {
-                        setStatusFilter(opt.value);
-                        setPage(1);
-                      }}
-                      className={cn(
-                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
-                        selected
-                          ? 'bg-primary/18 text-white'
-                          : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
-                      )}
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <span className={cn('size-2 shrink-0 rounded-full', opt.dotClass)} />
-                        <span>{opt.label}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        {typeof opt.count === 'number' ? (
-                          <span className="font-mono text-[10px] text-zinc-400">{opt.count}</span>
-                        ) : null}
-                        {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
-                      </span>
-                    </DropdownMenuPrimitive.Item>
-                  );
-                })}
-              </DropdownMenuPrimitive.Content>
-            </DropdownMenuPrimitive.Portal>
-          </DropdownMenuPrimitive.Root>
+            }
+          />
 
-          {/* Highlight Filter Dropdown: Featured / Trending */}
-          <DropdownMenuPrimitive.Root>
-            <DropdownMenuPrimitive.Trigger asChild>
+          {/* Highlight Filter: Featured / Trending */}
+          <ResponsiveOptionMenu
+            title="Filter Sorotan"
+            value={highlightFilter}
+            options={highlightMenuOptions}
+            onValueChange={(next) => {
+              setHighlightFilter(next);
+              setPage(1);
+            }}
+            contentWidthClass="w-60"
+            trigger={
               <button
                 type="button"
                 aria-label="Filter Featured atau Trending"
                 className={cn(
-                  'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
-                  highlightFilter === 'featured'
-                    ? 'border-amber-400/45 bg-amber-500/14 text-amber-100'
-                    : highlightFilter !== 'all'
-                      ? 'border-primary/45 bg-primary/14 text-white'
-                      : 'border-line bg-card text-zinc-200 hover:border-white/20 hover:text-white'
+                  'inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none sm:h-9',
+                  highlightFilter !== 'all'
+                    ? 'border-indigo-400/60 bg-indigo-500/20 text-white shadow-sm shadow-indigo-950/40'
+                    : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
                 )}
               >
                 {highlightFilter === 'trending' ? (
@@ -1377,64 +1409,35 @@ export function AdminPage() {
                         ? 'Featured & Trending'
                         : 'Sorotan'}
                 </span>
-                <ChevronDown className="size-3.5 text-zinc-400" />
+                <ChevronDown
+                  className={cn(
+                    'size-3.5',
+                    highlightFilter !== 'all' ? 'text-indigo-200' : 'text-zinc-400'
+                  )}
+                />
               </button>
-            </DropdownMenuPrimitive.Trigger>
-            <DropdownMenuPrimitive.Portal>
-              <DropdownMenuPrimitive.Content
-                side="bottom"
-                align="start"
-                sideOffset={6}
-                collisionPadding={12}
-                className="z-50 w-56 rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
-              >
-                {highlightOptions.map((opt) => {
-                  const Icon = opt.icon;
-                  const selected = highlightFilter === opt.value;
-                  return (
-                    <DropdownMenuPrimitive.Item
-                      key={opt.value}
-                      onSelect={() => {
-                        setHighlightFilter(opt.value);
-                        setPage(1);
-                      }}
-                      className={cn(
-                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
-                        selected
-                          ? 'bg-primary/18 text-white'
-                          : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
-                      )}
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <Icon className={cn('size-3.5 shrink-0', opt.iconClass)} />
-                        <span>{opt.label}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        {opt.countLabel ? (
-                          <span className="font-mono text-[10px] text-zinc-400">
-                            {opt.countLabel}
-                          </span>
-                        ) : null}
-                        {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
-                      </span>
-                    </DropdownMenuPrimitive.Item>
-                  );
-                })}
-              </DropdownMenuPrimitive.Content>
-            </DropdownMenuPrimitive.Portal>
-          </DropdownMenuPrimitive.Root>
+            }
+          />
 
-          {/* Language Filter Dropdown */}
-          <DropdownMenuPrimitive.Root>
-            <DropdownMenuPrimitive.Trigger asChild>
+          {/* Language Filter */}
+          <ResponsiveOptionMenu
+            title="Filter Bahasa"
+            value={languageFilter}
+            options={languageMenuOptions}
+            onValueChange={(next) => {
+              setLanguageFilter(next);
+              setPage(1);
+            }}
+            contentWidthClass="w-60"
+            trigger={
               <button
                 type="button"
                 aria-label="Filter bahasa asli konten"
                 className={cn(
-                  'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
+                  'inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none sm:h-9',
                   languageFilter !== 'all'
-                    ? 'border-primary/45 bg-primary/14 text-white'
-                    : 'border-line bg-card text-zinc-200 hover:border-white/20 hover:text-white'
+                    ? 'border-indigo-400/60 bg-indigo-500/20 text-white shadow-sm shadow-indigo-950/40'
+                    : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
                 )}
               >
                 <Globe
@@ -1443,123 +1446,33 @@ export function AdminPage() {
                     languageFilter !== 'all' ? 'text-indigo-300' : 'text-zinc-400'
                   )}
                 />
-                <span>
-                  {languageFilter === 'all'
-                    ? 'Bahasa'
-                    : languageFilter === 'unknown'
-                      ? 'Tanpa Bahasa'
-                      : `${formatLanguageLabel(languageFilter)} (${languageFilter.toUpperCase()})`}
-                </span>
-                <ChevronDown className="size-3.5 text-zinc-400" />
-              </button>
-            </DropdownMenuPrimitive.Trigger>
-            <DropdownMenuPrimitive.Portal>
-              <DropdownMenuPrimitive.Content
-                side="bottom"
-                align="start"
-                sideOffset={6}
-                collisionPadding={12}
-                className="z-50 max-h-72 w-56 overflow-y-auto rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
-              >
-                {languageOptions.map((opt) => {
-                  const selected = languageFilter === opt.value;
-                  return (
-                    <DropdownMenuPrimitive.Item
-                      key={opt.value}
-                      onSelect={() => {
-                        setLanguageFilter(opt.value);
-                        setPage(1);
-                      }}
-                      className={cn(
-                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
-                        selected
-                          ? 'bg-primary/18 text-white'
-                          : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
-                      )}
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <span className="truncate">{opt.label}</span>
-                        {opt.codeTag ? (
-                          <span className="rounded bg-white/8 px-1 py-0.5 font-mono text-[9px] text-zinc-400">
-                            {opt.codeTag}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="inline-flex shrink-0 items-center gap-1.5">
-                        {typeof opt.count === 'number' ? (
-                          <span className="font-mono text-[10px] text-zinc-400">{opt.count}</span>
-                        ) : null}
-                        {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
-                      </span>
-                    </DropdownMenuPrimitive.Item>
-                  );
-                })}
-              </DropdownMenuPrimitive.Content>
-            </DropdownMenuPrimitive.Portal>
-          </DropdownMenuPrimitive.Root>
-
-          {/* Sort Dropdown */}
-          <DropdownMenuPrimitive.Root>
-            <DropdownMenuPrimitive.Trigger asChild>
-              <button
-                type="button"
-                aria-label="Urutkan daftar konten"
-                className={cn(
-                  'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
-                  sortBy !== 'updated_desc'
-                    ? 'border-primary/45 bg-primary/14 text-white'
-                    : 'border-line bg-card text-zinc-200 hover:border-white/20 hover:text-white'
+                {languageFilter === 'all' ? (
+                  <span>Bahasa</span>
+                ) : languageFilter === 'unknown' ? (
+                  <span>Tanpa Bahasa</span>
+                ) : (
+                  <>
+                    <span className="font-mono sm:hidden">{languageFilter.toUpperCase()}</span>
+                    <span className="hidden sm:inline">
+                      {formatLanguageLabel(languageFilter)} ({languageFilter.toUpperCase()})
+                    </span>
+                  </>
                 )}
-              >
-                <ArrowUpDown
+                <ChevronDown
                   className={cn(
                     'size-3.5',
-                    sortBy !== 'updated_desc' ? 'text-indigo-300' : 'text-zinc-400'
+                    languageFilter !== 'all' ? 'text-indigo-200' : 'text-zinc-400'
                   )}
                 />
-                <span className="hidden sm:inline">{selectedSortOption.label}</span>
-                <span className="sm:hidden">{selectedSortOption.shortLabel}</span>
-                <ChevronDown className="size-3.5 text-zinc-400" />
               </button>
-            </DropdownMenuPrimitive.Trigger>
-            <DropdownMenuPrimitive.Portal>
-              <DropdownMenuPrimitive.Content
-                side="bottom"
-                align="start"
-                sideOffset={6}
-                collisionPadding={12}
-                className="z-50 w-52 rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none"
-              >
-                {ADMIN_SORT_OPTIONS.map((opt) => {
-                  const selected = sortBy === opt.value;
-                  return (
-                    <DropdownMenuPrimitive.Item
-                      key={opt.value}
-                      onSelect={() => {
-                        setSortBy(opt.value);
-                        setPage(1);
-                      }}
-                      className={cn(
-                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
-                        selected
-                          ? 'bg-primary/18 text-white'
-                          : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
-                      )}
-                    >
-                      <span>{opt.label}</span>
-                      {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
-                    </DropdownMenuPrimitive.Item>
-                  );
-                })}
-              </DropdownMenuPrimitive.Content>
-            </DropdownMenuPrimitive.Portal>
-          </DropdownMenuPrimitive.Root>
+            }
+          />
 
           {hasActiveFilters ? (
             <button
               type="button"
               onClick={resetAllFilters}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-line bg-transparent px-2.5 text-xs font-medium text-zinc-400 transition-colors hover:border-white/20 hover:bg-white/6 hover:text-white"
+              className="inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-rose-400/35 bg-rose-500/12 px-2.5 text-xs font-medium whitespace-nowrap text-rose-200 transition-colors hover:border-rose-400/55 hover:bg-rose-500/20 hover:text-white sm:h-9"
             >
               <X className="size-3.5" />
               <span>Reset</span>
@@ -1567,28 +1480,57 @@ export function AdminPage() {
           ) : null}
         </div>
 
-        {/* Active Filter & Result Counter Bar (fixed h-5 slot prevents ~24px shift on load) */}
-        <div className="flex h-5 items-center justify-between text-xs text-muted-foreground">
-          {postsQuery.isLoading ? (
-            <span
-              aria-hidden="true"
-              className="inline-block h-3.5 w-44 animate-pulse rounded bg-white/10"
-            />
-          ) : totalItems > 0 ? (
-            <span>
-              Menampilkan <strong className="font-mono text-zinc-200">{rangeStart}</strong>–
-              <strong className="font-mono text-zinc-200">{rangeEnd}</strong> dari{' '}
-              <strong className="font-mono text-zinc-200">{totalItems}</strong> konten
-            </span>
-          ) : (
-            <span className="text-zinc-500">Menampilkan 0 konten</span>
-          )}
-          {!postsQuery.isLoading && postsQuery.isFetching ? (
-            <span className="inline-flex items-center gap-1.5 text-indigo-300">
-              <Loader2 className="size-3.5 animate-spin" />
-              Memperbarui...
-            </span>
-          ) : null}
+        {/* Result Counter (left) + Lightweight Ghost Sort Trigger (right) */}
+        <div className="flex min-h-7 items-center justify-between gap-2 text-xs text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-2">
+            {postsQuery.isLoading ? (
+              <span
+                aria-hidden="true"
+                className="inline-block h-3.5 w-40 animate-pulse rounded bg-white/10"
+              />
+            ) : totalItems > 0 ? (
+              <span className="truncate">
+                Menampilkan <strong className="font-mono text-zinc-200">{rangeStart}</strong>–
+                <strong className="font-mono text-zinc-200">{rangeEnd}</strong> dari{' '}
+                <strong className="font-mono text-zinc-200">{totalItems}</strong> konten
+              </span>
+            ) : (
+              <span className="text-zinc-500">Menampilkan 0 konten</span>
+            )}
+            {!postsQuery.isLoading && postsQuery.isFetching ? (
+              <Loader2
+                aria-label="Memperbarui daftar konten"
+                className="size-3.5 shrink-0 animate-spin text-indigo-300"
+              />
+            ) : null}
+          </div>
+
+          <ResponsiveOptionMenu
+            title="Urutkan Konten"
+            value={sortBy}
+            options={sortMenuOptions}
+            align="end"
+            contentWidthClass="w-56"
+            onValueChange={(next) => {
+              setSortBy(next);
+              setPage(1);
+            }}
+            trigger={
+              <button
+                type="button"
+                aria-label="Urutkan daftar konten"
+                className={cn(
+                  'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors hover:bg-white/6 hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
+                  sortBy !== 'updated_desc' ? 'text-indigo-300' : 'text-zinc-300'
+                )}
+              >
+                <ArrowUpDown className="size-3.5 opacity-80" />
+                <span className="hidden sm:inline">{selectedSortOption.label}</span>
+                <span className="sm:hidden">{selectedSortOption.shortLabel}</span>
+                <ChevronDown className="size-3 opacity-70" />
+              </button>
+            }
+          />
         </div>
       </section>
 

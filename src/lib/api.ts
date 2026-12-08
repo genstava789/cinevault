@@ -444,6 +444,7 @@ export interface AdminPostsStats {
   totalDraft: number;
   totalFeatured?: number;
   totalTrending?: number;
+  totalFeaturedAndTrending?: number;
   totalMissingLanguage?: number;
 }
 
