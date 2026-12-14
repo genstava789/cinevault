@@ -1,24 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowUpDown,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  Film,
-  Globe,
   RotateCcw,
-  Shapes,
-  Tv,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import {
-  type ResponsiveOptionItem,
-  ResponsiveOptionMenu,
-} from '@/components/cms/ResponsiveOptionMenu';
 import { MovieCardSkeleton } from '@/components/DetailSkeleton';
 import { MovieCard } from '@/components/MovieCard';
 import { fetchPublicPosts, postRecordToCard } from '@/lib/api';
@@ -50,44 +42,24 @@ interface CatalogPageProps {
   mediaType: MediaType;
 }
 
-const SORT_OPTIONS: { value: CatalogSortOption; label: string; shortLabel: string }[] = [
-  { value: 'newest', label: 'Terbaru', shortLabel: 'Terbaru' },
-  { value: 'oldest', label: 'Terlama', shortLabel: 'Terlama' },
-  { value: 'title_asc', label: 'Judul A–Z', shortLabel: 'A–Z' },
-  { value: 'rating_desc', label: 'Rating Tertinggi', shortLabel: 'Rating' },
-  { value: 'release_desc', label: 'Tahun Rilis', shortLabel: 'Rilis' },
+const SORT_OPTIONS: { value: CatalogSortOption; label: string }[] = [
+  { value: 'newest', label: 'Terbaru' },
+  { value: 'oldest', label: 'Terlama' },
+  { value: 'title_asc', label: 'Judul A–Z' },
+  { value: 'rating_desc', label: 'Rating Tertinggi' },
+  { value: 'release_desc', label: 'Tahun Rilis' },
 ];
 
-const LANGUAGE_OPTIONS: { value: string; label: string; shortLabel: string; codeTag?: string }[] = [
-  { value: 'all', label: 'Semua Bahasa', shortLabel: 'Bahasa' },
-  { value: 'id', label: 'Indonesia', shortLabel: 'Indonesia', codeTag: 'ID' },
-  { value: 'en', label: 'Inggris', shortLabel: 'Inggris', codeTag: 'EN' },
-  { value: 'ko', label: 'Korea', shortLabel: 'Korea', codeTag: 'KO' },
-  { value: 'ja', label: 'Jepang', shortLabel: 'Jepang', codeTag: 'JA' },
-  { value: 'zh', label: 'Mandarin', shortLabel: 'Mandarin', codeTag: 'ZH' },
+const LANGUAGE_OPTIONS: { value: string; label: string; pillLabel: string }[] = [
+  { value: 'all', label: 'Semua Bahasa', pillLabel: 'Semua' },
+  { value: 'id', label: 'Indonesia', pillLabel: 'Indonesia' },
+  { value: 'en', label: 'Inggris', pillLabel: 'Inggris' },
+  { value: 'ko', label: 'Korea', pillLabel: 'Korea' },
+  { value: 'ja', label: 'Jepang', pillLabel: 'Jepang' },
+  { value: 'zh', label: 'Mandarin', pillLabel: 'Mandarin' },
 ];
 
-const MOVIE_CATEGORY_MENU_OPTIONS: ResponsiveOptionItem[] = MOVIE_CATEGORIES.map((cat) => ({
-  value: cat.key,
-  label: cat.dropdownLabel,
-  codeTag: cat.codeTag,
-}));
-
-const SERIES_CATEGORY_MENU_OPTIONS: ResponsiveOptionItem[] = SERIES_CATEGORIES.map((cat) => ({
-  value: cat.key,
-  label: cat.key === 'all' ? 'Semua Kategori' : cat.dropdownLabel,
-}));
-
-const SORT_MENU_OPTIONS: ResponsiveOptionItem<CatalogSortOption>[] = SORT_OPTIONS.map((opt) => ({
-  value: opt.value,
-  label: opt.label,
-}));
-
-const LANGUAGE_MENU_OPTIONS: ResponsiveOptionItem[] = LANGUAGE_OPTIONS.map((opt) => ({
-  value: opt.value,
-  label: opt.label,
-  codeTag: opt.codeTag,
-}));
+const DESKTOP_SIDEBAR_QUERY = '(min-width: 1024px)';
 
 function parseSortParam(raw: string | null): CatalogSortOption {
   if (raw === 'oldest' || raw === 'title_asc' || raw === 'rating_desc' || raw === 'release_desc') {
@@ -124,16 +96,6 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
   const isSeriesCategoryActive = mediaType === 'tv' && seriesCategory !== 'all';
 
   const mediaGenres = useMemo(() => getGenresByMediaType(mediaType), [mediaType]);
-  const genreMenuOptions = useMemo<ResponsiveOptionItem[]>(
-    () => [
-      { value: 'all', label: 'Semua Genre' },
-      ...mediaGenres.map((g) => ({
-        value: String(g.id),
-        label: g.name,
-      })),
-    ],
-    [mediaGenres]
-  );
 
   const genre = searchParams.get('genre')?.trim() || 'all';
   const rawLanguage = searchParams.get('lang')?.trim() || 'all';
@@ -435,37 +397,24 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const filterRailRef = useRef<HTMLDivElement | null>(null);
-  const [filterFadeLeft, setFilterFadeLeft] = useState(false);
-  const [filterFadeRight, setFilterFadeRight] = useState(false);
-
-  const updateFilterFade = useCallback(() => {
-    const el = filterRailRef.current;
-    if (!el) return;
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    setFilterFadeLeft(el.scrollLeft > 4);
-    setFilterFadeRight(maxScroll - el.scrollLeft > 4);
-  }, []);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(DESKTOP_SIDEBAR_QUERY).matches
+      : false
+  );
 
   useEffect(() => {
-    const el = filterRailRef.current;
-    if (!el) return;
-    updateFilterFade();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateFilterFade) : null;
-    ro?.observe(el);
-    return () => {
-      ro?.disconnect();
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(DESKTOP_SIDEBAR_QUERY);
+    const handleViewportChange = (event: MediaQueryListEvent) => {
+      setFilterOpen(event.matches);
     };
-  }, [
-    mediaType,
-    movieCategory,
-    seriesCategory,
-    sort,
-    genre,
-    language,
-    searchQuery,
-    updateFilterFade,
-  ]);
+    mq.addEventListener('change', handleViewportChange);
+    return () => {
+      mq.removeEventListener('change', handleViewportChange);
+    };
+  }, []);
 
   const activeSortOption = SORT_OPTIONS.find((opt) => opt.value === sort) ?? SORT_OPTIONS[0];
   const activeGenreOption = mediaGenres.find((g) => String(g.id) === genre) ?? null;
@@ -475,20 +424,26 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
   const isSortFiltered = sort !== 'newest';
   const isGenreFiltered = genre !== 'all';
   const isLanguageFiltered = !categoryLockedLanguage && language !== 'all';
-  const hasActiveFilter =
-    isMovieCategoryActive ||
-    isSeriesCategoryActive ||
-    isSortFiltered ||
-    isGenreFiltered ||
-    isLanguageFiltered ||
-    Boolean(searchQuery);
+  const activeFilterCount =
+    (isMovieCategoryActive || isSeriesCategoryActive ? 1 : 0) +
+    (isGenreFiltered ? 1 : 0) +
+    (isLanguageFiltered ? 1 : 0);
+  const hasActiveFilter = activeFilterCount > 0 || isSortFiltered || Boolean(searchQuery);
 
   const handleResetFilters = () => {
     updateParams({ category: null, sort: null, genre: null, lang: null, q: null, page: '1' });
   };
 
-  const filterChipBase =
-    'group inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:ring-offset-1 focus-visible:ring-offset-card focus-visible:outline-none active:scale-[0.98] sm:h-9.5 sm:px-3';
+  const handleSelectSort = (nextSort: CatalogSortOption) => {
+    updateParams({ sort: nextSort, page: '1' });
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      !window.matchMedia(DESKTOP_SIDEBAR_QUERY).matches
+    ) {
+      setSortOpen(false);
+    }
+  };
 
   return (
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-18 pb-10 sm:px-6 md:px-10 md:pt-24 lg:px-14">
@@ -506,365 +461,534 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
         </h1>
       </div>
 
-      {/* Single-Row 4-Chip Filter Tray (consistent across /movies & /tv, 44px mobile touch targets) */}
-      <div className="mb-5 max-w-full overflow-x-clip">
-        <div className="relative inline-flex max-w-full overflow-hidden rounded-xl border border-line bg-card p-1">
-          <div
-            ref={filterRailRef}
-            onScroll={updateFilterFade}
-            role="toolbar"
-            aria-label="Filter dan urutan katalog"
-            className="scrollbar-none flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto scroll-smooth"
-          >
-            {mediaType === 'tv' ? (
-              <ResponsiveOptionMenu
-                title="Kategori Serial"
-                value={seriesCategory}
-                options={SERIES_CATEGORY_MENU_OPTIONS}
-                onValueChange={(next) => updateParams({ category: next, lang: null, page: '1' })}
-                contentWidthClass="w-52"
-                trigger={
-                  <button
-                    type="button"
-                    aria-label="Filter kategori serial"
-                    className={cn(
-                      filterChipBase,
-                      isSeriesCategoryActive
-                        ? 'border-primary/55 bg-[#162442] font-semibold text-indigo-100 hover:border-primary/80 hover:bg-[#1a2c50]'
-                        : 'border-transparent bg-elevated text-zinc-200 hover:border-line-strong hover:bg-surface-hover hover:text-white'
-                    )}
-                  >
-                    <Tv
-                      className={cn(
-                        'size-3.5 shrink-0 transition-colors',
-                        isSeriesCategoryActive
-                          ? 'text-primary-light'
-                          : 'text-zinc-400 group-hover:text-primary-light'
-                      )}
-                    />
-                    <span className="sm:hidden">
-                      {isSeriesCategoryActive ? activeSeriesCategory.dropdownLabel : 'Kategori'}
-                    </span>
-                    <span className="hidden sm:inline">
-                      {isSeriesCategoryActive
-                        ? activeSeriesCategory.dropdownLabel
-                        : 'Semua Kategori'}
-                    </span>
-                    <ChevronDown
-                      className={cn(
-                        'size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180',
-                        isSeriesCategoryActive ? 'text-indigo-200' : 'text-zinc-500'
-                      )}
-                    />
-                  </button>
-                }
-              />
-            ) : (
-              <ResponsiveOptionMenu
-                title="Kategori Film"
-                value={movieCategory}
-                options={MOVIE_CATEGORY_MENU_OPTIONS}
-                onValueChange={(next) => {
-                  const nextCfg = getMovieCategoryConfig(parseMovieCategory(next));
-                  updateParams({
-                    category: next,
-                    lang: nextCfg.originalLanguage ? null : rawLanguage,
-                    page: '1',
-                  });
-                }}
-                contentWidthClass="w-60"
-                trigger={
-                  <button
-                    type="button"
-                    aria-label="Filter kategori film"
-                    className={cn(
-                      filterChipBase,
-                      isMovieCategoryActive
-                        ? 'border-primary/55 bg-[#162442] font-semibold text-indigo-100 hover:border-primary/80 hover:bg-[#1a2c50]'
-                        : 'border-transparent bg-elevated text-zinc-200 hover:border-line-strong hover:bg-surface-hover hover:text-white'
-                    )}
-                  >
-                    <Film
-                      className={cn(
-                        'size-3.5 shrink-0 transition-colors',
-                        isMovieCategoryActive
-                          ? 'text-primary-light'
-                          : 'text-zinc-400 group-hover:text-primary-light'
-                      )}
-                    />
-                    <span className="sm:hidden">{activeMovieCategory.shortLabel}</span>
-                    <span className="hidden sm:inline">{activeMovieCategory.dropdownLabel}</span>
-                    <ChevronDown
-                      className={cn(
-                        'size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180',
-                        isMovieCategoryActive ? 'text-indigo-200' : 'text-zinc-500'
-                      )}
-                    />
-                  </button>
-                }
-              />
-            )}
-
-            <ResponsiveOptionMenu
-              title="Urutkan Katalog"
-              value={sort}
-              options={SORT_MENU_OPTIONS}
-              onValueChange={(next) => updateParams({ sort: next, page: '1' })}
-              contentWidthClass="w-52"
-              trigger={
-                <button
-                  type="button"
-                  aria-label="Urutkan katalog"
+      {/* Responsive Browse Layout: Stacked Collapsible Cards on Mobile + Sticky Sidebar on Desktop */}
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-7">
+        <aside
+          aria-label="Filter dan urutan katalog"
+          className="scrollbar-none w-full space-y-3 lg:sticky lg:top-22 lg:max-h-[calc(100dvh-6.5rem)] lg:w-[272px] lg:shrink-0 lg:overflow-y-auto"
+        >
+          {/* Card 1: Collapsible Sort Card */}
+          <section className="overflow-hidden rounded-xl border border-line bg-card transition-colors">
+            <button
+              type="button"
+              aria-expanded={sortOpen}
+              aria-controls="catalog-sort-panel"
+              onClick={() => setSortOpen((prev) => !prev)}
+              className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-elevated/60 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none focus-visible:ring-inset"
+            >
+              <span className="text-sm font-semibold tracking-[-0.01em] text-foreground">
+                Urutkan
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span
                   className={cn(
-                    filterChipBase,
-                    isSortFiltered
-                      ? 'border-primary/55 bg-[#162442] font-semibold text-indigo-100 hover:border-primary/80 hover:bg-[#1a2c50]'
-                      : 'border-transparent bg-elevated text-zinc-200 hover:border-line-strong hover:bg-surface-hover hover:text-white'
+                    'text-xs font-medium',
+                    isSortFiltered ? 'text-primary-light' : 'text-muted-foreground'
                   )}
                 >
-                  <ArrowUpDown
-                    className={cn(
-                      'size-3.5 shrink-0 transition-colors',
-                      isSortFiltered
-                        ? 'text-primary-light'
-                        : 'text-zinc-400 group-hover:text-primary-light'
-                    )}
-                  />
-                  <span className="sm:hidden">{activeSortOption.shortLabel}</span>
-                  <span className="hidden sm:inline">{activeSortOption.label}</span>
-                  <ChevronDown
-                    className={cn(
-                      'size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180',
-                      isSortFiltered ? 'text-indigo-200' : 'text-zinc-500'
-                    )}
-                  />
-                </button>
-              }
-            />
-
-            <ResponsiveOptionMenu
-              title="Pilih Genre"
-              value={genre}
-              options={genreMenuOptions}
-              onValueChange={(next) => updateParams({ genre: next, page: '1' })}
-              contentWidthClass="w-56"
-              trigger={
-                <button
-                  type="button"
-                  aria-label="Filter genre"
+                  {activeSortOption.label}
+                </span>
+                <ChevronDown
                   className={cn(
-                    filterChipBase,
-                    isGenreFiltered
-                      ? 'border-primary/55 bg-[#162442] font-semibold text-indigo-100 hover:border-primary/80 hover:bg-[#1a2c50]'
-                      : 'border-transparent bg-elevated text-zinc-200 hover:border-line-strong hover:bg-surface-hover hover:text-white'
+                    'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                    sortOpen && 'rotate-180 text-foreground'
                   )}
-                >
-                  <Shapes
-                    className={cn(
-                      'size-3.5 shrink-0 transition-colors',
-                      isGenreFiltered
-                        ? 'text-primary-light'
-                        : 'text-zinc-400 group-hover:text-primary-light'
-                    )}
-                  />
-                  <span className="sm:hidden">
-                    {activeGenreOption ? activeGenreOption.name : 'Genre'}
-                  </span>
-                  <span className="hidden sm:inline">
-                    {activeGenreOption ? activeGenreOption.name : 'Semua Genre'}
-                  </span>
-                  <ChevronDown
-                    className={cn(
-                      'size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180',
-                      isGenreFiltered ? 'text-indigo-200' : 'text-zinc-500'
-                    )}
-                  />
-                </button>
-              }
-            />
+                />
+              </span>
+            </button>
 
-            <ResponsiveOptionMenu
-              title="Pilih Bahasa / Negara"
-              value={language}
-              options={LANGUAGE_MENU_OPTIONS}
-              onValueChange={(next) =>
-                updateParams({
-                  lang: next,
-                  category: categoryLockedLanguage ? null : rawCategoryParam,
-                  page: '1',
-                })
-              }
-              contentWidthClass="w-52"
-              trigger={
-                <button
-                  type="button"
-                  aria-label="Filter bahasa atau negara"
-                  className={cn(
-                    filterChipBase,
-                    isLanguageFiltered
-                      ? 'border-primary/55 bg-[#162442] font-semibold text-indigo-100 hover:border-primary/80 hover:bg-[#1a2c50]'
-                      : 'border-transparent bg-elevated text-zinc-200 hover:border-line-strong hover:bg-surface-hover hover:text-white'
-                  )}
-                >
-                  <Globe
-                    className={cn(
-                      'size-3.5 shrink-0 transition-colors',
-                      isLanguageFiltered
-                        ? 'text-primary-light'
-                        : 'text-zinc-400 group-hover:text-primary-light'
-                    )}
-                  />
-                  <span className="sm:hidden">{activeLanguageOption.shortLabel}</span>
-                  <span className="hidden sm:inline">{activeLanguageOption.label}</span>
-                  <ChevronDown
-                    className={cn(
-                      'size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180',
-                      isLanguageFiltered ? 'text-indigo-200' : 'text-zinc-500'
-                    )}
-                  />
-                </button>
-              }
-            />
-
-            {searchQuery ? (
-              <button
-                type="button"
-                onClick={() => updateParams({ q: null, page: '1' })}
-                className={cn(
-                  filterChipBase,
-                  'border-primary/55 bg-[#162442] font-semibold text-indigo-100 hover:border-primary/80 hover:bg-[#1a2c50]'
-                )}
-              >
-                <span className="max-w-36 truncate sm:max-w-52">&ldquo;{searchQuery}&rdquo;</span>
-                <X className="size-3.5 shrink-0 text-indigo-200" />
-              </button>
+            {sortOpen ? (
+              <div id="catalog-sort-panel" className="border-t border-line px-3 py-3">
+                <p className="px-1.5 pb-2 text-xs font-medium text-muted-foreground">
+                  Urutkan hasil berdasarkan
+                </p>
+                <div role="radiogroup" aria-label="Urutkan katalog" className="space-y-1">
+                  {SORT_OPTIONS.map((opt) => {
+                    const selected = sort === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => handleSelectSort(opt.value)}
+                        className={cn(
+                          'flex min-h-9.5 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-all duration-150 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none',
+                          selected
+                            ? 'border-primary/50 bg-[#162442] font-semibold text-indigo-100'
+                            : 'border-transparent text-zinc-300 hover:bg-nav-hover hover:text-white'
+                        )}
+                      >
+                        <span>{opt.label}</span>
+                        {selected ? (
+                          <Check className="size-3.5 shrink-0 text-primary-light" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             ) : null}
+          </section>
 
-            {hasActiveFilter ? (
+          {/* Card 2: Collapsible TMDB-Style Multi-Section Filter Card */}
+          <section
+            className={cn(
+              'overflow-hidden rounded-xl border bg-card transition-colors',
+              activeFilterCount > 0 ? 'border-primary/45' : 'border-line'
+            )}
+          >
+            <button
+              type="button"
+              aria-expanded={filterOpen}
+              aria-controls="catalog-filter-panel"
+              onClick={() => setFilterOpen((prev) => !prev)}
+              className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-elevated/60 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none focus-visible:ring-inset"
+            >
+              <span className="inline-flex items-center gap-2">
+                <span className="text-sm font-semibold tracking-[-0.01em] text-foreground">
+                  Filter
+                </span>
+                {activeFilterCount > 0 ? (
+                  <span className="rounded-full border border-primary/45 bg-[#162442] px-2 py-0.5 font-mono text-[10px] leading-none font-semibold text-primary-light tabular-nums">
+                    {activeFilterCount} aktif
+                  </span>
+                ) : null}
+              </span>
+              <ChevronDown
+                className={cn(
+                  'size-4 shrink-0 transition-transform duration-150',
+                  filterOpen
+                    ? 'rotate-180 text-foreground'
+                    : activeFilterCount > 0
+                      ? 'text-primary-light'
+                      : 'text-muted-foreground'
+                )}
+              />
+            </button>
+
+            {filterOpen ? (
+              <div id="catalog-filter-panel" className="divide-y divide-line border-t border-line">
+                {/* Section 1: Kategori (Radio list — TMDB Show Me style) */}
+                <div className="px-4 py-3.5">
+                  <p className="mb-2.5 text-xs font-medium text-muted-foreground">Kategori</p>
+                  {mediaType === 'tv' ? (
+                    <div role="radiogroup" aria-label="Kategori serial TV" className="space-y-0.5">
+                      {SERIES_CATEGORIES.map((cat) => {
+                        const selected = seriesCategory === cat.key;
+                        const label = cat.key === 'all' ? 'Semua Kategori' : cat.dropdownLabel;
+                        const codeTag = cat.originalLanguage
+                          ? cat.originalLanguage.toUpperCase()
+                          : undefined;
+                        return (
+                          <button
+                            key={cat.key}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() =>
+                              updateParams({ category: cat.key, lang: null, page: '1' })
+                            }
+                            className="flex min-h-9.5 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-nav-hover/70 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none"
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'grid size-4 shrink-0 place-items-center rounded-full border transition-colors',
+                                  selected
+                                    ? 'border-primary-light bg-primary-strong'
+                                    : 'border-line-strong bg-background'
+                                )}
+                              >
+                                {selected ? (
+                                  <span className="size-1.5 rounded-full bg-white" />
+                                ) : null}
+                              </span>
+                              <span
+                                className={cn(
+                                  'truncate text-[13px]',
+                                  selected ? 'font-semibold text-white' : 'text-zinc-300'
+                                )}
+                              >
+                                {label}
+                              </span>
+                            </span>
+                            {codeTag ? (
+                              <span
+                                className={cn(
+                                  'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold',
+                                  selected
+                                    ? 'border border-primary/45 bg-[#162442] text-primary-light'
+                                    : 'bg-elevated text-zinc-400'
+                                )}
+                              >
+                                {codeTag}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div role="radiogroup" aria-label="Kategori film" className="space-y-0.5">
+                      {MOVIE_CATEGORIES.map((cat) => {
+                        const selected = movieCategory === cat.key;
+                        return (
+                          <button
+                            key={cat.key}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() =>
+                              updateParams({
+                                category: cat.key,
+                                lang: cat.originalLanguage ? null : rawLanguage,
+                                page: '1',
+                              })
+                            }
+                            className="flex min-h-9.5 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-nav-hover/70 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none"
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'grid size-4 shrink-0 place-items-center rounded-full border transition-colors',
+                                  selected
+                                    ? 'border-primary-light bg-primary-strong'
+                                    : 'border-line-strong bg-background'
+                                )}
+                              >
+                                {selected ? (
+                                  <span className="size-1.5 rounded-full bg-white" />
+                                ) : null}
+                              </span>
+                              <span
+                                className={cn(
+                                  'truncate text-[13px]',
+                                  selected ? 'font-semibold text-white' : 'text-zinc-300'
+                                )}
+                              >
+                                {cat.dropdownLabel}
+                              </span>
+                            </span>
+                            {cat.codeTag ? (
+                              <span
+                                className={cn(
+                                  'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold',
+                                  selected
+                                    ? 'border border-primary/45 bg-[#162442] text-primary-light'
+                                    : 'bg-elevated text-zinc-400'
+                                )}
+                              >
+                                {cat.codeTag}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 2: Bahasa / Negara (Wrapped pills — zero horizontal scroll) */}
+                <div className="px-4 py-3.5">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">Bahasa / Negara</p>
+                    {isLanguageFiltered ? (
+                      <button
+                        type="button"
+                        onClick={() => updateParams({ lang: null, page: '1' })}
+                        className="cursor-pointer text-[11px] font-medium text-primary-light transition-colors hover:text-white"
+                      >
+                        Reset
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {LANGUAGE_OPTIONS.map((opt) => {
+                      const selected = language === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() =>
+                            updateParams({
+                              lang: opt.value,
+                              category: categoryLockedLanguage ? null : rawCategoryParam,
+                              page: '1',
+                            })
+                          }
+                          className={cn(
+                            'inline-flex min-h-8.5 cursor-pointer items-center rounded-full border px-3 py-1 text-xs font-medium transition-all duration-150 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.97]',
+                            selected
+                              ? 'border-primary-light/70 bg-primary-strong font-semibold text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
+                              : 'border-line-strong bg-background/60 text-zinc-300 hover:border-primary/50 hover:bg-primary/10 hover:text-white'
+                          )}
+                        >
+                          {opt.pillLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Section 3: Genre (Wrapped TMDB-style pill cloud — zero horizontal scroll) */}
+                <div className="px-4 py-3.5">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">Genre</p>
+                    {isGenreFiltered ? (
+                      <button
+                        type="button"
+                        onClick={() => updateParams({ genre: null, page: '1' })}
+                        className="cursor-pointer text-[11px] font-medium text-primary-light transition-colors hover:text-white"
+                      >
+                        Reset
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {mediaGenres.map((g) => {
+                      const selected = genre === String(g.id);
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() =>
+                            updateParams({
+                              genre: selected ? null : String(g.id),
+                              page: '1',
+                            })
+                          }
+                          className={cn(
+                            'inline-flex min-h-8.5 cursor-pointer items-center rounded-full border px-3 py-1 text-xs font-medium transition-all duration-150 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.97]',
+                            selected
+                              ? 'border-primary-light/70 bg-primary-strong font-semibold text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
+                              : 'border-line-strong bg-background/60 text-zinc-300 hover:border-primary/50 hover:bg-primary/10 hover:text-white'
+                          )}
+                        >
+                          {g.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Footer Actions (Mobile: Reset + Lihat Hasil; Desktop: Reset Semua Filter when active) */}
+                <div className={cn('px-4 py-3.5', !hasActiveFilter && 'lg:hidden')}>
+                  <div className="flex items-center gap-2 lg:hidden">
+                    {hasActiveFilter ? (
+                      <button
+                        type="button"
+                        onClick={handleResetFilters}
+                        className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3.5 text-xs font-medium text-zinc-200 transition-colors hover:border-primary/50 hover:bg-surface-hover hover:text-white focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.98]"
+                      >
+                        <RotateCcw className="size-3.5" />
+                        <span>Reset</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setFilterOpen(false)}
+                      className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center rounded-lg bg-primary-strong px-4 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(38,99,235,0.34)] transition-all hover:bg-primary focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.98]"
+                    >
+                      Lihat Hasil
+                    </button>
+                  </div>
+
+                  {hasActiveFilter ? (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="hidden h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-primary/50 hover:bg-surface-hover hover:text-white focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.98] lg:inline-flex"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>Reset Semua Filter</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </section>
+        </aside>
+
+        {/* Main Content Column: Wrapped Active Filter Tags + Poster Grid + Pagination */}
+        <div className="min-w-0 flex-1">
+          {hasActiveFilter ? (
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              {isSeriesCategoryActive ? (
+                <button
+                  type="button"
+                  onClick={() => updateParams({ category: null, lang: null, page: '1' })}
+                  className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-primary/45 bg-[#162442] px-3 text-xs font-medium text-indigo-100 transition-colors hover:border-primary/80 hover:bg-[#1a2c50]"
+                >
+                  <span>{activeSeriesCategory.dropdownLabel}</span>
+                  <X className="size-3 text-indigo-200" />
+                </button>
+              ) : null}
+              {isMovieCategoryActive ? (
+                <button
+                  type="button"
+                  onClick={() => updateParams({ category: null, lang: null, page: '1' })}
+                  className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-primary/45 bg-[#162442] px-3 text-xs font-medium text-indigo-100 transition-colors hover:border-primary/80 hover:bg-[#1a2c50]"
+                >
+                  <span>{activeMovieCategory.dropdownLabel}</span>
+                  <X className="size-3 text-indigo-200" />
+                </button>
+              ) : null}
+              {isGenreFiltered && activeGenreOption ? (
+                <button
+                  type="button"
+                  onClick={() => updateParams({ genre: null, page: '1' })}
+                  className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-primary/45 bg-[#162442] px-3 text-xs font-medium text-indigo-100 transition-colors hover:border-primary/80 hover:bg-[#1a2c50]"
+                >
+                  <span>{activeGenreOption.name}</span>
+                  <X className="size-3 text-indigo-200" />
+                </button>
+              ) : null}
+              {isLanguageFiltered ? (
+                <button
+                  type="button"
+                  onClick={() => updateParams({ lang: null, page: '1' })}
+                  className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-primary/45 bg-[#162442] px-3 text-xs font-medium text-indigo-100 transition-colors hover:border-primary/80 hover:bg-[#1a2c50]"
+                >
+                  <span>{activeLanguageOption.label}</span>
+                  <X className="size-3 text-indigo-200" />
+                </button>
+              ) : null}
+              {isSortFiltered ? (
+                <button
+                  type="button"
+                  onClick={() => updateParams({ sort: null, page: '1' })}
+                  className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-primary/45 bg-[#162442] px-3 text-xs font-medium text-indigo-100 transition-colors hover:border-primary/80 hover:bg-[#1a2c50]"
+                >
+                  <span>Urut: {activeSortOption.label}</span>
+                  <X className="size-3 text-indigo-200" />
+                </button>
+              ) : null}
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => updateParams({ q: null, page: '1' })}
+                  className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-primary/45 bg-[#162442] px-3 text-xs font-medium text-indigo-100 transition-colors hover:border-primary/80 hover:bg-[#1a2c50]"
+                >
+                  <span className="max-w-44 truncate">&ldquo;{searchQuery}&rdquo;</span>
+                  <X className="size-3 text-indigo-200" />
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={handleResetFilters}
-                aria-label="Reset semua filter"
-                title="Reset filter"
-                className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-transparent bg-surface-hover px-2.5 text-xs font-medium text-zinc-300 transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-line-strong hover:bg-zinc-700 hover:text-white focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.97] sm:h-9.5 sm:px-3"
+                className="inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-elevated hover:text-white"
               >
-                <RotateCcw className="size-3.5 shrink-0" />
-                <span className="hidden sm:inline">Reset</span>
+                <RotateCcw className="size-3" />
+                <span>Reset</span>
               </button>
-            ) : null}
-          </div>
-
-          {filterFadeLeft ? (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-1 left-1 w-6 rounded-l-lg bg-linear-to-r from-card via-card/85 to-transparent"
-            />
+            </div>
           ) : null}
-          {filterFadeRight ? (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-1 right-1 w-8 rounded-r-lg bg-linear-to-l from-card via-card/85 to-transparent"
-            />
+
+          {isLoading ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-6 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+              {Array.from({ length: 12 }).map((_, idx) => (
+                <MovieCardSkeleton key={idx} />
+              ))}
+            </div>
+          ) : items.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-line bg-card p-8 text-center sm:p-10">
+              <p className="text-sm font-medium text-zinc-200">
+                {isSeriesCategoryActive
+                  ? activeSeriesCategory.emptyMessage
+                  : isMovieCategoryActive
+                    ? activeMovieCategory.emptyMessage
+                    : 'Tidak ada judul untuk filter ini'}
+              </p>
+              {hasActiveFilter ? (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="cursor-pointer rounded-lg border border-line-strong bg-elevated px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-primary/50 hover:bg-surface-hover hover:text-white"
+                >
+                  {mediaType === 'tv' ? 'Lihat Semua Serial TV' : 'Lihat Semua Film'}
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-6 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+              {items.map((item) => (
+                <MovieCard key={item.id} item={item} />
+              ))}
+            </div>
+          )}
+
+          {/* Compact Single-Row Icon Pagination Bar */}
+          {totalPages > 1 ? (
+            <nav
+              aria-label="Navigasi halaman katalog"
+              className="mt-10 flex flex-nowrap items-center justify-center gap-1.5"
+            >
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => handlePageChange(1)}
+                aria-label="Halaman pertama"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronsLeft className="size-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => handlePageChange(page - 1)}
+                aria-label="Halaman sebelumnya"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronLeft className="size-4" />
+              </button>
+
+              {pageNumbers.map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => handlePageChange(num)}
+                  aria-label={`Halaman ${num}`}
+                  aria-current={num === page ? 'page' : undefined}
+                  className={cn(
+                    'flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border font-mono text-xs font-semibold tabular-nums transition-all duration-150 active:scale-[0.97]',
+                    num === page
+                      ? 'border-indigo-400/35 bg-primary-strong text-white shadow-[0_4px_12px_rgba(38,99,235,0.34)]'
+                      : 'border-line bg-card text-zinc-300 hover:border-line-strong hover:bg-elevated hover:text-white'
+                  )}
+                >
+                  {num}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => handlePageChange(page + 1)}
+                aria-label="Halaman berikutnya"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronRight className="size-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => handlePageChange(totalPages)}
+                aria-label="Halaman terakhir"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronsRight className="size-4" />
+              </button>
+            </nav>
           ) : null}
         </div>
       </div>
-      {isLoading ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-6 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-          {Array.from({ length: 14 }).map((_, idx) => (
-            <MovieCardSkeleton key={idx} />
-          ))}
-        </div>
-      ) : items.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-line bg-card p-8 text-center sm:p-10">
-          <p className="text-sm font-medium text-zinc-200">
-            {isSeriesCategoryActive
-              ? activeSeriesCategory.emptyMessage
-              : isMovieCategoryActive
-                ? activeMovieCategory.emptyMessage
-                : 'Tidak ada judul untuk filter ini'}
-          </p>
-          {hasActiveFilter ? (
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="cursor-pointer rounded-lg border border-line-strong bg-elevated px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-primary/50 hover:bg-surface-hover hover:text-white"
-            >
-              {mediaType === 'tv' ? 'Lihat Semua Serial TV' : 'Lihat Semua Film'}
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-6 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-          {items.map((item) => (
-            <MovieCard key={item.id} item={item} />
-          ))}
-        </div>
-      )}
-      {/* Compact Single-Row Icon Pagination Bar */}
-      {totalPages > 1 ? (
-        <nav
-          aria-label="Navigasi halaman katalog"
-          className="mt-10 flex flex-nowrap items-center justify-center gap-1.5"
-        >
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => handlePageChange(1)}
-            aria-label="Halaman pertama"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ChevronsLeft className="size-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => handlePageChange(page - 1)}
-            aria-label="Halaman sebelumnya"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ChevronLeft className="size-4" />
-          </button>
-
-          {pageNumbers.map((num) => (
-            <button
-              key={num}
-              type="button"
-              onClick={() => handlePageChange(num)}
-              aria-label={`Halaman ${num}`}
-              aria-current={num === page ? 'page' : undefined}
-              className={cn(
-                'flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border font-mono text-xs font-semibold tabular-nums transition-all duration-150 active:scale-[0.97]',
-                num === page
-                  ? 'border-indigo-400/35 bg-primary-strong text-white shadow-[0_4px_12px_rgba(38,99,235,0.34)]'
-                  : 'border-line bg-card text-zinc-300 hover:border-line-strong hover:bg-elevated hover:text-white'
-              )}
-            >
-              {num}
-            </button>
-          ))}
-
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => handlePageChange(page + 1)}
-            aria-label="Halaman berikutnya"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ChevronRight className="size-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => handlePageChange(totalPages)}
-            aria-label="Halaman terakhir"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ChevronsRight className="size-4" />
-          </button>
-        </nav>
-      ) : null}
     </main>
   );
 }

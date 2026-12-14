@@ -244,20 +244,61 @@ export function GridSkeleton({ variant = 'catalog' }: { variant?: 'catalog' | 'l
         <div className="h-8 w-36 skeleton-block rounded-lg md:h-12 md:w-48" />
       </div>
 
-      {/* Exact 4-chip single-row tray matching /movies and /tv (Kategori, Urutkan, Genre, Bahasa) */}
-      <div className="mb-5 max-w-full overflow-x-clip">
-        <div className="inline-flex max-w-full flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border border-line bg-card p-1">
-          <div className="h-11 w-24 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-34" />
-          <div className="h-11 w-22 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-26" />
-          <div className="h-11 w-20 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-30" />
-          <div className="h-11 w-22 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-30" />
-        </div>
-      </div>
+      {/* Responsive 2-card filter stack (mobile) + sticky sidebar (desktop) matching /movies & /tv */}
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-7">
+        <div className="w-full space-y-3 lg:w-[272px] lg:shrink-0">
+          {/* Urutkan collapsed bar skeleton */}
+          <div className="flex min-h-12 items-center justify-between rounded-xl border border-line bg-card px-4 py-3">
+            <div className="h-4 w-16 skeleton-block rounded" />
+            <div className="h-3.5 w-20 skeleton-block rounded" />
+          </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-6 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-        {Array.from({ length: 14 }).map((_, idx) => (
-          <MovieCardSkeleton key={idx} />
-        ))}
+          {/* Filter card skeleton (collapsed on mobile, expanded on desktop lg+) */}
+          <div className="overflow-hidden rounded-xl border border-line bg-card">
+            <div className="flex min-h-12 items-center justify-between px-4 py-3">
+              <div className="h-4 w-12 skeleton-block rounded" />
+              <div className="size-4 skeleton-block rounded" />
+            </div>
+
+            <div className="hidden divide-y divide-line border-t border-line lg:block">
+              <div className="space-y-2.5 px-4 py-3.5">
+                <div className="h-3 w-16 skeleton-block rounded" />
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <div key={idx} className="flex items-center gap-2.5 py-1">
+                    <div className="size-4 shrink-0 skeleton-block rounded-full" />
+                    <div className="h-3.5 w-28 skeleton-block rounded" />
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-2.5 px-4 py-3.5">
+                <div className="h-3 w-24 skeleton-block rounded" />
+                <div className="flex flex-wrap gap-1.5">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="h-8 w-16 skeleton-block rounded-full" />
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 px-4 py-3.5">
+                <div className="h-3 w-14 skeleton-block rounded" />
+                <div className="flex flex-wrap gap-1.5">
+                  {Array.from({ length: 10 }).map((_, idx) => (
+                    <div key={idx} className="h-8 w-18 skeleton-block rounded-full" />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-6 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+            {Array.from({ length: 12 }).map((_, idx) => (
+              <MovieCardSkeleton key={idx} />
+            ))}
+          </div>
+        </div>
       </div>
     </main>
   );
