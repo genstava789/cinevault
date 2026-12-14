@@ -210,10 +210,10 @@ export function GridSkeleton() {
         <div className="h-9 w-40 skeleton-block rounded-lg md:h-12 md:w-52" />
       </div>
 
-      <div className="mb-5 flex flex-wrap items-center gap-2 pb-1">
-        <div className="h-9 w-36 skeleton-block rounded-full border border-line" />
-        <div className="h-9 w-34 skeleton-block rounded-full border border-line" />
-        <div className="h-9 w-36 skeleton-block rounded-full border border-line" />
+      <div className="mb-5 inline-flex max-w-full flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border border-line bg-card p-1">
+        <div className="h-11 w-24 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-28" />
+        <div className="h-11 w-22 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-32" />
+        <div className="h-11 w-24 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-32" />
       </div>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-8 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">

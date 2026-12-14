@@ -77,7 +77,12 @@ export function ResponsiveOptionMenu<T extends string>({
         ) : null}
         <span className="truncate">{opt.label}</span>
         {opt.codeTag ? (
-          <span className="shrink-0 rounded bg-white/8 px-1 py-0.5 font-mono text-[9px] text-zinc-400">
+          <span
+            className={cn(
+              'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+              selected ? 'bg-white/15 text-white' : 'bg-white/8 text-zinc-400'
+            )}
+          >
             {opt.codeTag}
           </span>
         ) : null}
