@@ -270,30 +270,25 @@ export function GenreSkeleton() {
       aria-busy="true"
       aria-label="Memuat genre"
     >
-      <div className="mb-4 flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between md:mb-5">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3 md:mb-6">
         <div className="space-y-2">
           <div className="h-3 w-24 skeleton-block rounded" />
           <div className="h-8 w-44 skeleton-block rounded-lg md:h-12 md:w-56" />
         </div>
-        <div className="grid w-full grid-cols-2 items-center gap-1 rounded-xl border border-line bg-card p-1 sm:inline-flex sm:w-auto">
-          <div className="h-11 w-full skeleton-block rounded-lg sm:h-9.5 sm:w-26" />
-          <div className="h-11 w-full skeleton-block rounded-lg sm:h-9.5 sm:w-28" />
+        <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-card p-1">
+          <div className="h-10 w-22 skeleton-block rounded-lg sm:h-9 sm:w-24" />
+          <div className="h-10 w-26 skeleton-block rounded-lg sm:h-9 sm:w-28" />
         </div>
       </div>
 
-      <div className="mb-5 h-10 w-full skeleton-block rounded-xl border border-line" />
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-3.5 lg:grid-cols-4 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5">
         {Array.from({ length: 16 }).map((_, idx) => (
           <div
             key={idx}
-            className="flex items-start gap-3 rounded-xl border border-line bg-card p-3.5 sm:p-4"
+            className="flex items-center justify-between rounded-xl border border-line bg-card px-4 py-4.5 sm:px-5 sm:py-5"
           >
-            <div className="size-9 shrink-0 skeleton-block rounded-lg" />
-            <div className="min-w-0 flex-1 space-y-2 pt-0.5">
-              <div className="h-4 w-24 skeleton-block rounded" />
-              <div className="h-3 w-full skeleton-block rounded" />
-            </div>
+            <div className="h-5 w-24 skeleton-block rounded" />
+            <div className="size-4 skeleton-block rounded" />
           </div>
         ))}
       </div>

@@ -802,21 +802,12 @@ export function RequestPage() {
           }
         }}
       >
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <MessageSquarePlus className="size-4 text-primary" />
-              Buat Request Film / Serial
-            </DialogTitle>
-            <DialogDescription>
-              Cari judul secara universal dari TMDB agar poster, tipe konten, dan tahun rilis terisi
-              otomatis.
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent aria-describedby={undefined} className="max-w-xl">
+          <DialogTitle className="sr-only">Buat Request Film / Serial</DialogTitle>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {error ? (
-              <div className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
+              <div className="rounded-lg border border-rose-500/35 bg-[#2a171c] px-3.5 py-2.5 text-xs text-rose-300">
                 {error}
               </div>
             ) : null}
@@ -825,7 +816,7 @@ export function RequestPage() {
             <div>
               <label
                 htmlFor="request-title"
-                className="mb-2 block font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
+                className="mb-2 block pr-8 font-mono text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase"
               >
                 Judul Film atau Serial TV <span className="text-rose-400">*</span>
               </label>
@@ -1022,7 +1013,7 @@ export function RequestPage() {
                   id="request-year"
                   value={releaseYear}
                   onChange={(e) => setReleaseYear(e.target.value)}
-                  className="flex h-10 w-full cursor-pointer rounded-lg border border-line bg-card pr-8 pl-10 text-sm text-foreground transition-colors hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
+                  className="flex h-10 w-full cursor-pointer rounded-lg border border-line bg-elevated pr-8 pl-10 text-sm text-foreground transition-colors hover:border-line-strong focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
                 >
                   <option value="" className="bg-card text-zinc-300">
                     Pilih Tahun Rilis (Opsional)
@@ -1051,7 +1042,7 @@ export function RequestPage() {
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Misal: butuh subtitle Indonesia, season tertentu, atau resolusi BluRay..."
                 maxLength={1000}
-                className="w-full rounded-lg border border-line bg-card px-3.5 py-2.5 text-sm text-foreground transition-colors placeholder:text-zinc-500 hover:border-white/20 focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
+                className="w-full rounded-lg border border-line bg-elevated px-3.5 py-2.5 text-sm text-foreground transition-colors placeholder:text-zinc-500 hover:border-line-strong focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
               />
             </div>
 
