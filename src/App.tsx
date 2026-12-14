@@ -53,7 +53,7 @@ export function App() {
               <Route
                 path="/movies"
                 element={
-                  <Suspense fallback={<GridSkeleton />}>
+                  <Suspense fallback={<GridSkeleton variant="catalog" />}>
                     <CatalogPage mediaType="movie" />
                   </Suspense>
                 }
@@ -61,7 +61,7 @@ export function App() {
               <Route
                 path="/tv"
                 element={
-                  <Suspense fallback={<GridSkeleton />}>
+                  <Suspense fallback={<GridSkeleton variant="catalog" />}>
                     <CatalogPage mediaType="tv" />
                   </Suspense>
                 }
@@ -85,7 +85,7 @@ export function App() {
               <Route
                 path="/bookmark"
                 element={
-                  <Suspense fallback={<GridSkeleton />}>
+                  <Suspense fallback={<GridSkeleton variant="library" />}>
                     <BookmarkPage />
                   </Suspense>
                 }
@@ -93,7 +93,7 @@ export function App() {
               <Route
                 path="/history"
                 element={
-                  <Suspense fallback={<GridSkeleton />}>
+                  <Suspense fallback={<GridSkeleton variant="library" />}>
                     <HistoryPage />
                   </Suspense>
                 }
@@ -109,7 +109,7 @@ export function App() {
               <Route
                 path="/admin"
                 element={
-                  <Suspense fallback={<GridSkeleton />}>
+                  <Suspense fallback={<GridSkeleton variant="library" />}>
                     <AdminPage />
                   </Suspense>
                 }

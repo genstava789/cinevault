@@ -524,9 +524,9 @@ export function RequestPage() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
+    <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-18 pb-12 sm:px-6 md:px-10 md:pt-24 lg:px-14">
       {/* Compact Top Header + Primary "Buat Request" Modal Trigger */}
-      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end md:mb-8">
+      <div className="mb-5 flex flex-col justify-between gap-4 sm:flex-row sm:items-end md:mb-6">
         <div>
           <p className="eyebrow">Komunitas &amp; Katalog</p>
           <h1 className="mt-2 text-[2rem] leading-[1.05] font-semibold tracking-[-0.03em] text-foreground sm:text-5xl">
@@ -631,7 +631,7 @@ export function RequestPage() {
             ))}
           </div>
         ) : filteredCommunityItems.length === 0 ? (
-          <div className="rounded-2xl border border-line bg-card p-10 text-center sm:p-12">
+          <div className="rounded-2xl border border-line bg-card p-8 text-center sm:p-10">
             <Sparkles className="mx-auto mb-3 size-8 text-indigo-400" />
             <p className="text-sm font-medium text-white sm:text-base">
               {boardSearch.trim()

@@ -749,7 +749,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
   }
 
   return (
-    <main className="relative flex-1 pb-12" style={{ overflowAnchor: 'none' }}>
+    <main className="relative flex-1 pb-10" style={{ overflowAnchor: 'none' }}>
       {/* Ambient Backdrop */}
       {displayBackdrop ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 h-[460px] overflow-hidden opacity-30">
@@ -762,7 +762,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
         </div>
       ) : null}
 
-      <div className="relative z-10 mx-auto max-w-[1600px] px-4 pt-20 sm:px-6 md:px-10 md:pt-28 lg:px-14">
+      <div className="relative z-10 mx-auto max-w-[1600px] px-4 pt-18 sm:px-6 md:px-10 md:pt-24 lg:px-14">
         {/* 1. History-aware Back button + Bookmark + Video source toggle */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -864,7 +864,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
         </div>
 
         {/* 2. Video Player */}
-        <section className="mb-6 sm:mb-8">
+        <section className="mb-5 sm:mb-6">
           {activeVideoUrl ? (
             <VideoPlayer
               url={activeVideoUrl}
@@ -1127,7 +1127,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
         ) : null}
 
         {/* 3 & 4. Metadata + Synopsis */}
-        <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
           {/* Desktop Full Poster Column */}
           <div className="hidden lg:col-span-3 lg:block">
             <div className="aspect-[2/3] overflow-hidden rounded-2xl border border-line bg-zinc-900">
@@ -1297,7 +1297,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
 
         {/* 5. Recommendations */}
         {recommendationItems.length > 0 || fallbackRecsQuery.isLoading ? (
-          <section className="mt-12">
+          <section className="mt-10">
             <MediaCarousel
               title="Rekomendasi Serupa"
               items={recommendationItems}

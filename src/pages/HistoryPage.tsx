@@ -115,8 +115,8 @@ export function HistoryPage() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14">
-      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+    <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-18 pb-10 sm:px-6 md:px-10 md:pt-24 lg:px-14">
+      <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="flex items-center gap-2 text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
@@ -198,7 +198,7 @@ export function HistoryPage() {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-2xl border border-line bg-card p-10 text-center sm:p-12">
+        <div className="rounded-2xl border border-line bg-card p-8 text-center sm:p-10">
           <History className="mx-auto mb-3 size-9 text-zinc-500" />
           <p className="text-base font-semibold text-white">Belum ada riwayat tonton</p>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400 sm:text-sm">

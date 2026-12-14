@@ -285,7 +285,7 @@ export function HomePage() {
   ) : null;
 
   return (
-    <main className="flex-1 pb-10 md:pb-16">
+    <main className="flex-1 pb-8 md:pb-12">
       {/* 1. Featured Hero Banner */}
       <HeroBanner
         recentItems={featuredCards}
@@ -293,7 +293,7 @@ export function HomePage() {
         loading={isInitialLoading}
       />
 
-      <div className="mt-8 space-y-10 px-4 sm:px-6 md:mt-2 md:space-y-12 md:px-14 lg:px-16">
+      <div className="mt-6 space-y-8 px-4 sm:px-6 md:mt-5 md:space-y-10 md:px-14 lg:px-16">
         {/* 2. Trending Hari Ini */}
         <MediaCarousel
           title="Trending Hari Ini"

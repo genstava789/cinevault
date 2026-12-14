@@ -15,7 +15,7 @@ export function MovieCardSkeleton({ className }: { className?: string }) {
           <div className="h-3.5 w-4/5 skeleton-block rounded" />
           <div className="h-3.5 w-1/2 skeleton-block rounded" />
         </div>
-        <div className="h-4 w-13 skeleton-block rounded-md" />
+        <div className="h-5 w-14 skeleton-block rounded-md" />
       </div>
     </div>
   );
@@ -34,8 +34,10 @@ export function CarouselRowSkeleton({
         <div className="h-6 w-40 skeleton-block rounded-lg md:h-7 md:w-48" />
         <div className="flex items-center gap-2">
           {showFilterPills ? (
-            <div className="h-7 w-40 rounded-full border border-line bg-card p-1">
-              <div className="h-full w-14 skeleton-block rounded-full" />
+            <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-card p-1">
+              <div className="h-6 w-14 skeleton-block rounded-lg" />
+              <div className="h-6 w-11 skeleton-block rounded-lg" />
+              <div className="h-6 w-14 skeleton-block rounded-lg" />
             </div>
           ) : null}
           {showViewAll ? <div className="h-4 w-20 skeleton-block rounded" /> : null}
@@ -67,10 +69,10 @@ export function HeroBannerSkeleton() {
               <div className="h-8 w-44 skeleton-block rounded-lg sm:h-12 sm:w-64 md:h-16 md:w-96" />
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="h-5 w-11 skeleton-block rounded-[4px]" />
+                <div className="h-5 w-11 skeleton-block rounded-md" />
                 <div className="h-4 w-10 skeleton-block rounded" />
                 <div className="h-4 w-14 skeleton-block rounded" />
-                <div className="h-5 w-14 skeleton-block rounded-[4px]" />
+                <div className="h-5 w-14 skeleton-block rounded-md" />
               </div>
 
               <div className="hidden w-full max-w-xl space-y-2 md:block">
@@ -79,18 +81,18 @@ export function HeroBannerSkeleton() {
               </div>
 
               <div className="pt-0.5 md:pt-2">
-                <div className="h-7 w-22 skeleton-block rounded-full sm:h-10 sm:w-28 md:h-12 md:w-36 md:rounded-md" />
+                <div className="h-8 w-24 skeleton-block rounded-lg sm:h-10 sm:w-28 md:h-12 md:w-36 md:rounded-xl" />
               </div>
             </div>
           </div>
 
           <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-10 flex items-center justify-between px-3.5 sm:bottom-4 sm:px-6 md:bottom-6 md:px-14 lg:px-16">
             <div className="flex items-center gap-1.5 sm:gap-2">
-              <div className="size-7.5 skeleton-block rounded-full sm:size-8.5 md:size-10" />
-              <div className="size-7.5 skeleton-block rounded-full sm:size-8.5 md:size-10" />
+              <div className="size-8 skeleton-block rounded-lg sm:size-9 md:size-10" />
+              <div className="size-8 skeleton-block rounded-lg sm:size-9 md:size-10" />
             </div>
             <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/35 px-3 py-2 md:absolute md:left-1/2 md:-translate-x-1/2">
-              <div className="h-1.5 w-5 skeleton-block rounded-full sm:w-6" />
+              <div className="h-1.5 w-6 skeleton-block rounded-full sm:w-7" />
               <div className="size-1.5 rounded-full bg-white/20" />
               <div className="size-1.5 rounded-full bg-white/20" />
               <div className="size-1.5 rounded-full bg-white/20" />
@@ -104,9 +106,9 @@ export function HeroBannerSkeleton() {
 
 export function HomeSkeleton() {
   return (
-    <main className="flex-1 pb-10 md:pb-16" aria-busy="true" aria-label="Memuat beranda">
+    <main className="flex-1 pb-8 md:pb-12" aria-busy="true" aria-label="Memuat beranda">
       <HeroBannerSkeleton />
-      <div className="mt-8 space-y-10 px-4 sm:px-6 md:mt-2 md:space-y-12 md:px-14 lg:px-16">
+      <div className="mt-6 space-y-8 px-4 sm:px-6 md:mt-5 md:space-y-10 md:px-14 lg:px-16">
         <CarouselRowSkeleton showFilterPills />
         <CarouselRowSkeleton showViewAll />
         <CarouselRowSkeleton showViewAll />
@@ -118,22 +120,22 @@ export function HomeSkeleton() {
 
 export function WatchDetailSkeleton() {
   return (
-    <main className="relative flex-1 pb-12" aria-busy="true" aria-label="Memuat halaman video">
-      <div className="mx-auto max-w-[1600px] px-4 pt-20 pb-12 sm:px-6 md:px-10 md:pt-28 lg:px-14">
+    <main className="relative flex-1 pb-10" aria-busy="true" aria-label="Memuat halaman video">
+      <div className="mx-auto max-w-[1600px] px-4 pt-18 pb-10 sm:px-6 md:px-10 md:pt-24 lg:px-14">
         {/* 1. Top action bar: Back + Bookmark left, Server pill right */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
-            <div className="h-8 w-24 skeleton-block rounded-full" />
-            <div className="h-8 w-28 skeleton-block rounded-full" />
+            <div className="h-8 w-24 skeleton-block rounded-lg" />
+            <div className="h-8 w-28 skeleton-block rounded-lg" />
           </div>
-          <div className="h-8 w-24 skeleton-block rounded-full" />
+          <div className="h-8 w-24 skeleton-block rounded-lg" />
         </div>
 
         {/* 2. 16:9 Video Player container */}
-        <div className="mb-6 aspect-video w-full skeleton-block rounded-xl border border-line sm:mb-8" />
+        <div className="mb-5 aspect-video w-full skeleton-block rounded-xl border border-line sm:mb-6" />
 
         {/* 3. Poster + Metadata + Synopsis + Cast */}
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
           <div className="hidden lg:col-span-3 lg:block">
             <div className="aspect-[2/3] w-full skeleton-block rounded-2xl border border-line" />
           </div>
@@ -144,18 +146,18 @@ export function WatchDetailSkeleton() {
               <div className="min-w-0 flex-1 space-y-3">
                 <div className="h-7 w-3/4 skeleton-block rounded-lg sm:h-10 lg:h-12" />
                 <div className="flex flex-wrap gap-2">
-                  <div className="h-5 w-16 skeleton-block rounded-[4px]" />
-                  <div className="h-5 w-14 skeleton-block rounded-[4px]" />
-                  <div className="h-5 w-18 skeleton-block rounded-[4px]" />
-                  <div className="h-5 w-14 skeleton-block rounded-[4px]" />
+                  <div className="h-5 w-16 skeleton-block rounded-md" />
+                  <div className="h-5 w-14 skeleton-block rounded-md" />
+                  <div className="h-5 w-18 skeleton-block rounded-md" />
+                  <div className="h-5 w-14 skeleton-block rounded-md" />
                 </div>
               </div>
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              <div className="h-7 w-16 skeleton-block rounded-full border border-line" />
-              <div className="h-7 w-20 skeleton-block rounded-full border border-line" />
-              <div className="h-7 w-18 skeleton-block rounded-full border border-line" />
+              <div className="h-6 w-16 skeleton-block rounded-md border border-line" />
+              <div className="h-6 w-20 skeleton-block rounded-md border border-line" />
+              <div className="h-6 w-18 skeleton-block rounded-md border border-line" />
             </div>
 
             <div className="rounded-2xl border border-line bg-card p-5 sm:p-6">
@@ -188,7 +190,7 @@ export function WatchDetailSkeleton() {
         </div>
 
         {/* 4. Recommendations Carousel */}
-        <div className="mt-12">
+        <div className="mt-10">
           <CarouselRowSkeleton />
         </div>
       </div>
@@ -198,25 +200,61 @@ export function WatchDetailSkeleton() {
 
 export const DetailSkeleton = WatchDetailSkeleton;
 
-export function GridSkeleton() {
+export function GridSkeleton({ variant = 'catalog' }: { variant?: 'catalog' | 'library' }) {
+  if (variant === 'library') {
+    return (
+      <main
+        className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-18 pb-10 sm:px-6 md:px-10 md:pt-24 lg:px-14"
+        aria-busy="true"
+        aria-label="Memuat daftar"
+      >
+        <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="h-8 w-40 skeleton-block rounded-lg sm:h-10 sm:w-48" />
+              <div className="h-5 w-20 skeleton-block rounded-md" />
+            </div>
+            <div className="h-3.5 w-64 max-w-full skeleton-block rounded" />
+          </div>
+
+          <div className="inline-flex w-fit items-center gap-1 rounded-xl border border-line bg-card p-1">
+            <div className="h-7 w-16 skeleton-block rounded-lg" />
+            <div className="h-7 w-14 skeleton-block rounded-lg" />
+            <div className="h-7 w-18 skeleton-block rounded-lg" />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {Array.from({ length: 12 }).map((_, idx) => (
+            <MovieCardSkeleton key={idx} />
+          ))}
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main
-      className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-12 sm:px-6 md:px-10 md:pt-28 lg:px-14"
+      className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-18 pb-10 sm:px-6 md:px-10 md:pt-24 lg:px-14"
       aria-busy="true"
       aria-label="Memuat katalog"
     >
-      <div className="mb-6 space-y-2.5 md:mb-8">
-        <div className="h-3 w-16 skeleton-block rounded" />
-        <div className="h-9 w-40 skeleton-block rounded-lg md:h-12 md:w-52" />
+      <div className="mb-4 space-y-2 md:mb-6">
+        <div className="h-3 w-18 skeleton-block rounded" />
+        <div className="h-8 w-36 skeleton-block rounded-lg md:h-12 md:w-48" />
       </div>
 
-      <div className="mb-5 inline-flex max-w-full flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border border-line bg-card p-1">
-        <div className="h-11 w-24 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-28" />
-        <div className="h-11 w-22 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-32" />
-        <div className="h-11 w-24 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-32" />
+      {/* Exact 4-chip single-row tray matching /movies and /tv (Kategori, Urutkan, Genre, Bahasa) */}
+      <div className="mb-5 max-w-full overflow-x-clip">
+        <div className="inline-flex max-w-full flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border border-line bg-card p-1">
+          <div className="h-11 w-24 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-34" />
+          <div className="h-11 w-22 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-26" />
+          <div className="h-11 w-20 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-30" />
+          <div className="h-11 w-22 shrink-0 skeleton-block rounded-lg sm:h-9.5 sm:w-30" />
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-8 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 md:gap-x-5 md:gap-y-6 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
         {Array.from({ length: 14 }).map((_, idx) => (
           <MovieCardSkeleton key={idx} />
         ))}
@@ -228,22 +266,34 @@ export function GridSkeleton() {
 export function GenreSkeleton() {
   return (
     <main
-      className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-20 pb-12 sm:px-6 md:px-10 md:pt-28 lg:px-14"
+      className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-18 pb-10 sm:px-6 md:px-10 md:pt-24 lg:px-14"
       aria-busy="true"
       aria-label="Memuat genre"
     >
-      <div className="mb-8 flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-2.5">
-          <div className="h-3 w-16 skeleton-block rounded" />
-          <div className="h-9 w-32 skeleton-block rounded-lg md:h-12 md:w-44" />
+      <div className="mb-4 flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between md:mb-5">
+        <div className="space-y-2">
+          <div className="h-3 w-24 skeleton-block rounded" />
+          <div className="h-8 w-44 skeleton-block rounded-lg md:h-12 md:w-56" />
         </div>
-        <div className="h-9 w-40 skeleton-block rounded-full border border-line" />
+        <div className="grid w-full grid-cols-2 items-center gap-1 rounded-xl border border-line bg-card p-1 sm:inline-flex sm:w-auto">
+          <div className="h-11 w-full skeleton-block rounded-lg sm:h-9.5 sm:w-26" />
+          <div className="h-11 w-full skeleton-block rounded-lg sm:h-9.5 sm:w-28" />
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5">
-        {Array.from({ length: 15 }).map((_, idx) => (
-          <div key={idx} className="h-16 rounded-xl border border-line bg-card px-5 py-5">
-            <div className="h-4 w-24 skeleton-block rounded" />
+      <div className="mb-5 h-10 w-full skeleton-block rounded-xl border border-line" />
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-3.5 lg:grid-cols-4 xl:grid-cols-5">
+        {Array.from({ length: 16 }).map((_, idx) => (
+          <div
+            key={idx}
+            className="flex items-start gap-3 rounded-xl border border-line bg-card p-3.5 sm:p-4"
+          >
+            <div className="size-9 shrink-0 skeleton-block rounded-lg" />
+            <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+              <div className="h-4 w-24 skeleton-block rounded" />
+              <div className="h-3 w-full skeleton-block rounded" />
+            </div>
           </div>
         ))}
       </div>
@@ -254,36 +304,38 @@ export function GenreSkeleton() {
 export function RequestSkeleton() {
   return (
     <main
-      className="mx-auto w-full max-w-5xl flex-1 px-4 pt-20 pb-16 sm:px-6 md:px-10 md:pt-28 lg:px-14"
+      className="mx-auto w-full max-w-5xl flex-1 px-4 pt-18 pb-12 sm:px-6 md:px-10 md:pt-24 lg:px-14"
       aria-busy="true"
       aria-label="Memuat halaman request"
     >
-      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end md:mb-8">
-        <div className="space-y-2.5">
+      <div className="mb-5 flex flex-col justify-between gap-4 sm:flex-row sm:items-end md:mb-6">
+        <div className="space-y-2">
           <div className="h-3 w-28 skeleton-block rounded" />
-          <div className="h-9 w-72 max-w-full skeleton-block rounded-lg sm:h-12 sm:w-96" />
-          <div className="h-4 w-full max-w-lg skeleton-block rounded" />
+          <div className="h-8 w-64 max-w-full skeleton-block rounded-lg sm:h-12 sm:w-88" />
         </div>
-        <div className="h-10 w-36 skeleton-block rounded-full" />
+        <div className="h-10 w-full skeleton-block rounded-lg sm:w-36" />
       </div>
 
       <div className="mb-4 flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
-        <div className="h-9 w-full skeleton-block rounded-full sm:w-64" />
-        <div className="h-9 w-44 skeleton-block rounded-full" />
+        <div className="h-9 w-full skeleton-block rounded-lg sm:w-64" />
+        <div className="inline-flex w-fit items-center gap-1 rounded-xl border border-line bg-card p-1">
+          <div className="h-7 w-22 skeleton-block rounded-lg" />
+          <div className="h-7 w-18 skeleton-block rounded-lg" />
+        </div>
       </div>
 
       <div className="space-y-3">
         {Array.from({ length: 5 }).map((_, idx) => (
           <div
             key={idx}
-            className="flex items-center gap-4 rounded-2xl border border-line bg-card p-4"
+            className="flex items-center gap-4 rounded-xl border border-line bg-card p-3.5 sm:p-4"
           >
             <div className="aspect-[2/3] w-14 shrink-0 skeleton-block rounded-lg sm:w-16" />
             <div className="flex-1 space-y-2">
               <div className="h-4 w-48 max-w-full skeleton-block rounded" />
               <div className="h-3 w-28 skeleton-block rounded" />
             </div>
-            <div className="h-9 w-24 skeleton-block rounded-full" />
+            <div className="h-9 w-24 skeleton-block rounded-xl" />
           </div>
         ))}
       </div>

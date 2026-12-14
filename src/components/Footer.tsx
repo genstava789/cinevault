@@ -9,8 +9,8 @@ export function Footer() {
   return (
     <footer
       className={cn(
-        'border-t border-line bg-sidebar/80 pt-6 md:py-8',
-        isAdminRoute ? 'pb-6' : 'pb-24'
+        'border-t border-line bg-sidebar/80 pt-5 md:py-6',
+        isAdminRoute ? 'pb-5' : 'pb-20'
       )}
     >
       <div className="mx-auto flex max-w-[1600px] items-center justify-center px-4 text-center sm:px-6 lg:px-10">
