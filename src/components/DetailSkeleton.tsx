@@ -270,14 +270,14 @@ export function GenreSkeleton() {
       aria-busy="true"
       aria-label="Memuat genre"
     >
-      <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between md:mb-6">
+      <div className="mb-5 flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between md:mb-6">
         <div className="space-y-2">
           <div className="h-3 w-24 skeleton-block rounded" />
           <div className="h-8 w-44 skeleton-block rounded-lg md:h-12 md:w-56" />
         </div>
-        <div className="inline-flex shrink-0 items-center gap-1.5 self-center rounded-xl border border-line bg-card p-1 sm:self-auto">
-          <div className="h-10 w-24 skeleton-block rounded-lg sm:h-9" />
-          <div className="h-10 w-28 skeleton-block rounded-lg sm:h-9" />
+        <div className="grid w-full grid-cols-2 items-center gap-1.5 rounded-xl border border-line bg-card p-1 sm:inline-flex sm:w-auto">
+          <div className="h-11 w-full skeleton-block rounded-lg sm:h-9.5 sm:w-24" />
+          <div className="h-11 w-full skeleton-block rounded-lg sm:h-9.5 sm:w-28" />
         </div>
       </div>
 
