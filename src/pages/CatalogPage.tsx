@@ -388,7 +388,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
         next.set(k, v);
       }
     }
-    setSearchParams(next);
+    setSearchParams(next, { preventScrollReset: true });
   };
 
   const handlePageChange = (nextPage: number) => {
@@ -791,7 +791,12 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
                     ) : null}
                     <button
                       type="button"
-                      onClick={() => setFilterOpen(false)}
+                      onClick={() => {
+                        setFilterOpen(false);
+                        if (typeof window !== 'undefined' && window.scrollY > 140) {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      }}
                       className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center rounded-lg bg-primary-strong px-4 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(38,99,235,0.34)] transition-all hover:bg-primary focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.98]"
                     >
                       Lihat Hasil

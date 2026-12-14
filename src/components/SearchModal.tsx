@@ -154,6 +154,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
     const qs = params.toString();
     const basePath = filterType === 'tv' ? '/tv' : '/movies';
     navigate(qs ? `${basePath}?${qs}` : basePath);
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   };
 
   const handleSelectResult = (item: MediaCardItem) => {
