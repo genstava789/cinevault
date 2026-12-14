@@ -45,7 +45,7 @@ export function GenrePage() {
 
   return (
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pt-18 pb-10 sm:px-6 md:px-10 md:pt-24 lg:px-14">
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3 md:mb-6">
+      <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between md:mb-6">
         <div>
           <p className="eyebrow">
             {mediaType === 'tv' ? 'Jelajahi • Serial TV' : 'Jelajahi • Film'}
@@ -58,7 +58,7 @@ export function GenrePage() {
         <div
           role="tablist"
           aria-label="Pilih kategori genre"
-          className="inline-flex items-center gap-1 rounded-xl border border-line bg-card p-1"
+          className="inline-flex shrink-0 items-center gap-1.5 self-center rounded-xl border border-line bg-card p-1 sm:self-auto"
         >
           {(
             [
@@ -75,7 +75,7 @@ export function GenrePage() {
                 aria-selected={isSelected}
                 onClick={() => setMediaType(opt.value)}
                 className={cn(
-                  'inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-medium whitespace-nowrap transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.98] sm:h-9 sm:px-4',
+                  'inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 text-xs font-medium whitespace-nowrap transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.98] sm:h-9 sm:px-4',
                   isSelected
                     ? 'bg-primary-strong font-semibold text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
                     : 'text-muted-foreground hover:bg-nav-hover hover:text-foreground'
