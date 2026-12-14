@@ -1139,10 +1139,10 @@ export function AdminPage() {
                     setPage(1);
                   }}
                   className={cn(
-                    'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all sm:gap-2 sm:px-3.5 sm:py-2',
+                    'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all duration-150 sm:gap-2 sm:px-3.5 sm:py-2',
                     active
-                      ? 'bg-primary-strong text-white shadow-sm shadow-primary/25'
-                      : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+                      ? 'bg-primary-strong font-semibold text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
+                      : 'text-muted-foreground hover:bg-nav-hover hover:text-foreground'
                   )}
                 >
                   <Icon className="size-3.5 shrink-0" />
@@ -1262,8 +1262,8 @@ export function AdminPage() {
                 className={cn(
                   'inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none sm:h-9',
                   statusFilter !== 'all'
-                    ? 'border-indigo-400/60 bg-indigo-500/20 text-white shadow-sm shadow-indigo-950/40'
-                    : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
+                    ? 'border-primary/60 bg-[#162442] text-indigo-100 shadow-sm'
+                    : 'border-line bg-elevated text-zinc-300 hover:border-line-strong hover:bg-surface-hover hover:text-white'
                 )}
               >
                 <span
@@ -1310,8 +1310,8 @@ export function AdminPage() {
                 className={cn(
                   'inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none sm:h-9',
                   highlightFilter !== 'all'
-                    ? 'border-indigo-400/60 bg-indigo-500/20 text-white shadow-sm shadow-indigo-950/40'
-                    : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
+                    ? 'border-primary/60 bg-[#162442] text-indigo-100 shadow-sm'
+                    : 'border-line bg-elevated text-zinc-300 hover:border-line-strong hover:bg-surface-hover hover:text-white'
                 )}
               >
                 {highlightFilter === 'trending' ? (
@@ -1366,8 +1366,8 @@ export function AdminPage() {
                 className={cn(
                   'inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none sm:h-9',
                   languageFilter !== 'all'
-                    ? 'border-indigo-400/60 bg-indigo-500/20 text-white shadow-sm shadow-indigo-950/40'
-                    : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
+                    ? 'border-primary/60 bg-[#162442] text-indigo-100 shadow-sm'
+                    : 'border-line bg-elevated text-zinc-300 hover:border-line-strong hover:bg-surface-hover hover:text-white'
                 )}
               >
                 <Globe
@@ -1531,7 +1531,7 @@ export function AdminPage() {
             return (
               <article
                 key={post.id}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-card transition-colors hover:border-white/20"
+                className="group flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/55 hover:bg-[#151822] hover:shadow-[0_12px_28px_-8px_rgba(0,0,0,0.7)]"
               >
                 <div className="relative aspect-[2/3] w-full overflow-hidden bg-elevated">
                   <PosterImage
@@ -1664,7 +1664,7 @@ export function AdminPage() {
             return (
               <article
                 key={post.id}
-                className="flex flex-col justify-between gap-3.5 rounded-2xl border border-line bg-card p-3.5 transition-colors hover:border-white/20 sm:flex-row sm:items-center sm:p-4"
+                className="flex flex-col justify-between gap-3.5 rounded-xl border border-line bg-card p-3.5 transition-all duration-150 hover:border-primary/45 hover:bg-[#151822] sm:flex-row sm:items-center sm:p-4"
               >
                 <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
                   <div className="aspect-[2/3] w-12 shrink-0 overflow-hidden rounded-xl border border-line bg-elevated sm:w-13">

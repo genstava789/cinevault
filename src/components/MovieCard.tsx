@@ -23,10 +23,10 @@ export function getWatchUrl(item: MediaCardItem): string {
   return `/watch/${item.mediaType}/${item.tmdbId}`;
 }
 
-/** Release-type chip style: BluRay gets the primary signal colour, everything else stays neutral. */
+/** Release-type chip style: BluRay gets the Cobalt primary signal colour, everything else stays neutral. */
 export function getReleaseTypeStyle(releaseType: string): string {
   return releaseType.toUpperCase().includes('BLURAY')
-    ? 'border-primary/40 bg-primary/15 text-indigo-200'
+    ? 'border-primary/45 bg-[#162442] text-indigo-200'
     : 'border-line bg-elevated text-zinc-300';
 }
 
@@ -39,53 +39,52 @@ export function MovieCard({ item, className }: MovieCardProps) {
     <article
       onPointerEnter={prefetchWatchPage}
       className={cn(
-        // Mobile: bordered slide card. Desktop (md+): borderless poster tile, streaming-TV style.
-        'group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-colors duration-200 hover:border-primary/50',
-        'md:overflow-visible md:rounded-none md:border-0 md:bg-transparent',
+        // Cobalt Obsidian framed card across mobile & desktop with crisp cobalt hover illumination
+        'group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/60 hover:bg-[#151822] hover:shadow-[0_14px_32px_-8px_rgba(0,0,0,0.72),0_0_0_1px_rgba(59,131,246,0.22)]',
         className
       )}
     >
       <Link
         to={watchUrl}
-        className="relative aspect-[2/3] w-full overflow-hidden bg-card md:rounded-lg md:ring-1 md:ring-white/10 md:transition-shadow md:duration-200 md:ring-inset md:group-hover:ring-2 md:group-hover:ring-primary"
+        className="relative aspect-[2/3] w-full overflow-hidden bg-elevated focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none"
       >
         <PosterImage
           src={item.posterUrl}
           alt={item.title}
           hideFallbackTitle
-          className="transition-transform duration-500 ease-out md:group-hover:scale-105"
+          className="transition-transform duration-500 ease-out group-hover:scale-105"
         />
 
         {/* Top-Left: Rating Only */}
         {typeof item.rating === 'number' && item.rating > 0 ? (
-          <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-[4px] bg-black/75 px-1.5 py-1 font-mono text-[10px] leading-none font-medium text-zinc-100 backdrop-blur-sm">
+          <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-md border border-white/10 bg-background/85 px-1.5 py-1 font-mono text-[10px] leading-none font-semibold text-amber-300 tabular-nums backdrop-blur-md">
             <Star className="size-2.5 fill-amber-400 text-amber-400" />
             {item.rating.toFixed(1)}
           </span>
         ) : null}
 
         {/* Top-Right: Media Type Category Only (Movie / TV) */}
-        <span className="pointer-events-none absolute top-2 right-2 z-10 rounded-[4px] bg-black/75 px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wider text-zinc-100 uppercase backdrop-blur-sm">
+        <span className="pointer-events-none absolute top-2 right-2 z-10 rounded-md border border-white/10 bg-background/85 px-1.5 py-1 font-mono text-[10px] leading-none font-semibold tracking-wider text-zinc-100 uppercase backdrop-blur-md">
           {mediaLabel}
         </span>
 
-        {/* Subtle Bottom Fade (mobile card only; desktop tiles sit on the page background) */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-linear-to-t from-card to-transparent md:hidden" />
+        {/* Subtle Bottom Fade into card surface */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-linear-to-t from-card via-card/40 to-transparent transition-colors duration-200 group-hover:from-[#151822]" />
 
-        {/* Lightweight Hover Play Overlay */}
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-strong px-4 py-2 text-xs font-medium text-white shadow-lg shadow-primary/30">
+        {/* Cobalt Hover Play Overlay */}
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0b0d14]/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+          <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/35 bg-primary-strong px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_18px_rgba(38,99,235,0.48)] transition-transform duration-150 group-hover:scale-100">
             <Play className="size-3.5 fill-current" />
             Tonton
           </span>
         </div>
       </Link>
 
-      {/* Card Footer: Title + Release Type label (resolution label intentionally removed) */}
-      <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5 md:px-0.5 md:pt-3 md:pb-0">
+      {/* Card Footer: Title + Release Type label */}
+      <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5 sm:p-3">
         <Link
           to={watchUrl}
-          className="line-clamp-2 min-h-[2.25rem] text-[13px] leading-tight font-medium tracking-[-0.01em] text-foreground transition-colors group-hover:text-indigo-300 sm:text-sm"
+          className="line-clamp-2 min-h-[2.25rem] text-[13px] leading-tight font-semibold tracking-[-0.01em] text-foreground transition-colors duration-150 group-hover:text-primary-light sm:text-sm"
           title={item.title}
         >
           {item.title}
@@ -94,7 +93,7 @@ export function MovieCard({ item, className }: MovieCardProps) {
         <div className="flex items-center gap-1.5">
           <span
             className={cn(
-              'truncate rounded-[4px] border px-1.5 py-1 font-mono text-[10px] leading-none font-medium tracking-wide',
+              'truncate rounded-md border px-1.5 py-1 font-mono text-[10px] leading-none font-semibold tracking-wide',
               getReleaseTypeStyle(releaseType)
             )}
           >

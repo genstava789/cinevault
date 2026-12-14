@@ -51,7 +51,7 @@ export function PaginationBar({
         disabled={safePage <= 1}
         onClick={() => go(1)}
         aria-label="Halaman pertama"
-        className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
       >
         <ChevronsLeft className="size-4" />
       </button>
@@ -61,7 +61,7 @@ export function PaginationBar({
         disabled={safePage <= 1}
         onClick={() => go(safePage - 1)}
         aria-label="Halaman sebelumnya"
-        className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
       >
         <ChevronLeft className="size-4" />
       </button>
@@ -74,10 +74,10 @@ export function PaginationBar({
           aria-label={`Halaman ${num}`}
           aria-current={num === safePage ? 'page' : undefined}
           className={cn(
-            'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border font-mono text-xs font-medium transition-colors',
+            'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border font-mono text-xs font-semibold tabular-nums transition-all duration-150 active:scale-[0.97]',
             num === safePage
-              ? 'border-primary bg-primary-strong text-white'
-              : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
+              ? 'border-indigo-400/35 bg-primary-strong text-white shadow-[0_4px_12px_rgba(38,99,235,0.34)]'
+              : 'border-line bg-card text-zinc-300 hover:border-line-strong hover:bg-elevated hover:text-white'
           )}
         >
           {num}
@@ -89,7 +89,7 @@ export function PaginationBar({
         disabled={safePage >= totalPages}
         onClick={() => go(safePage + 1)}
         aria-label="Halaman berikutnya"
-        className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
       >
         <ChevronRight className="size-4" />
       </button>
@@ -99,7 +99,7 @@ export function PaginationBar({
         disabled={safePage >= totalPages}
         onClick={() => go(totalPages)}
         aria-label="Halaman terakhir"
-        className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
       >
         <ChevronsRight className="size-4" />
       </button>

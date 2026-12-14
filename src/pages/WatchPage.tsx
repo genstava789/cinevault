@@ -785,7 +785,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
           </div>
 
           {serverList.length === 1 ? (
-            <div className="inline-flex h-8 items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 text-xs font-semibold text-white shadow-sm">
+            <div className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-indigo-400/25 bg-primary-strong px-3.5 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(38,99,235,0.34)]">
               <Server className="size-3.5 text-white/90" />
               <span>{serverList[0].label}</span>
             </div>
@@ -797,7 +797,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                 aria-expanded={serverMenuOpen}
                 aria-label="Pilih server video"
                 onClick={() => setServerMenuOpen((prev) => !prev)}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-400/25 bg-primary-strong px-3.5 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(38,99,235,0.34)] transition-all duration-150 hover:bg-primary active:scale-[0.98]"
               >
                 <Server className="size-3.5 text-white/90" />
                 <span>{serverList[safeServerIndex]?.label ?? 'Server 1'}</span>
@@ -813,7 +813,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                 <div
                   role="listbox"
                   aria-label="Daftar server video"
-                  className="absolute right-0 z-30 mt-1.5 min-w-[168px] overflow-hidden rounded-xl border border-white/15 bg-card/95 p-1 shadow-2xl backdrop-blur-xl"
+                  className="absolute right-0 z-30 mt-1.5 min-w-[168px] overflow-hidden rounded-xl border border-line-strong bg-card/98 p-1 shadow-2xl backdrop-blur-xl"
                 >
                   <p className="px-2.5 py-1 font-mono text-[10px] tracking-wider text-zinc-500 uppercase">
                     Pilih Server
@@ -831,25 +831,29 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                           setServerMenuOpen(false);
                         }}
                         className={cn(
-                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors duration-150',
                           isSelected
-                            ? 'bg-indigo-500/20 font-semibold text-white'
-                            : 'text-zinc-300 hover:bg-white/8 hover:text-white'
+                            ? 'bg-primary-strong font-semibold text-white'
+                            : 'text-zinc-300 hover:bg-nav-hover hover:text-white'
                         )}
                       >
                         <span className="inline-flex items-center gap-2">
                           <Server
-                            className={cn(
-                              'size-3.5',
-                              isSelected ? 'text-indigo-300' : 'text-zinc-500'
-                            )}
+                            className={cn('size-3.5', isSelected ? 'text-white' : 'text-zinc-500')}
                           />
                           <span>{srv.label}</span>
                           {idx === 0 ? (
-                            <span className="font-mono text-[10px] text-zinc-400">Utama</span>
+                            <span
+                              className={cn(
+                                'font-mono text-[10px]',
+                                isSelected ? 'text-indigo-100' : 'text-zinc-400'
+                              )}
+                            >
+                              Utama
+                            </span>
                           ) : null}
                         </span>
-                        {isSelected ? <Check className="size-3.5 text-indigo-300" /> : null}
+                        {isSelected ? <Check className="size-3.5 text-white" /> : null}
                       </button>
                     );
                   })}
@@ -923,10 +927,10 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                     setSelectedServerIndex(0);
                     setEpisodePageState({ season: nextSeason, page: 1 });
                   }}
-                  className="h-9 cursor-pointer rounded-xl border border-line bg-card px-3 text-xs font-medium text-zinc-100 focus:border-indigo-400/60 focus:outline-none sm:text-sm"
+                  className="h-9 cursor-pointer rounded-lg border border-line bg-elevated px-3 text-xs font-medium text-zinc-100 transition-colors hover:border-line-strong hover:bg-surface-hover focus:border-primary focus:outline-none sm:text-sm"
                 >
                   {availableSeasons.map((sNum) => (
-                    <option key={sNum} value={sNum}>
+                    <option key={sNum} value={sNum} className="bg-card text-zinc-100">
                       Season {sNum}
                     </option>
                   ))}
@@ -936,17 +940,17 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                 <div
                   role="group"
                   aria-label="Mode tampilan episode"
-                  className="inline-flex items-center rounded-xl border border-line bg-card p-0.5"
+                  className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-elevated p-0.5"
                 >
                   <button
                     type="button"
                     onClick={() => setEpisodeViewMode('list')}
                     aria-label="Tampilan List"
                     className={cn(
-                      'cursor-pointer rounded-lg p-1.5 transition-colors',
+                      'cursor-pointer rounded-md p-1.5 transition-all duration-150',
                       episodeViewMode === 'list'
-                        ? 'bg-indigo-500 text-white'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-primary-strong text-white shadow-[0_2px_8px_rgba(38,99,235,0.34)]'
+                        : 'text-muted-foreground hover:bg-surface-hover hover:text-white'
                     )}
                   >
                     <List className="size-4" />
@@ -956,10 +960,10 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                     onClick={() => setEpisodeViewMode('grid')}
                     aria-label="Tampilan Grid"
                     className={cn(
-                      'cursor-pointer rounded-lg p-1.5 transition-colors',
+                      'cursor-pointer rounded-md p-1.5 transition-all duration-150',
                       episodeViewMode === 'grid'
-                        ? 'bg-indigo-500 text-white'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-primary-strong text-white shadow-[0_2px_8px_rgba(38,99,235,0.34)]'
+                        : 'text-muted-foreground hover:bg-surface-hover hover:text-white'
                     )}
                   >
                     <LayoutGrid className="size-4" />
@@ -1008,12 +1012,12 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                       }}
                       title={ep.title}
                       className={cn(
-                        'flex h-11 items-center justify-center rounded-xl border text-xs font-semibold transition-colors',
+                        'flex h-11 items-center justify-center rounded-lg border text-xs font-semibold tabular-nums transition-all duration-150',
                         isActive
-                          ? 'border-indigo-400 bg-indigo-500 text-white shadow-sm shadow-indigo-500/30'
+                          ? 'border-indigo-400/45 bg-primary-strong text-white shadow-[0_4px_14px_rgba(38,99,235,0.36)]'
                           : ep.videoUrl
-                            ? 'cursor-pointer border-line bg-white/4 text-zinc-200 hover:border-white/25 hover:bg-white/10'
-                            : 'cursor-not-allowed border-white/6 bg-white/2 text-zinc-500 opacity-50'
+                            ? 'cursor-pointer border-line bg-elevated text-zinc-200 hover:border-primary/50 hover:bg-surface-hover hover:text-white active:scale-[0.97]'
+                            : 'cursor-not-allowed border-line bg-background/60 text-zinc-500 opacity-50'
                       )}
                     >
                       Ep {ep.episodeNumber}
@@ -1041,12 +1045,12 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                         setSelectedServerIndex(0);
                       }}
                       className={cn(
-                        'group flex items-center gap-3 rounded-xl border p-2.5 text-left transition-colors',
+                        'group flex items-center gap-3 rounded-xl border p-2.5 text-left transition-all duration-150',
                         isActive
-                          ? 'border-indigo-400/60 bg-indigo-500/15'
+                          ? 'border-primary/70 bg-[#141d33] shadow-[0_4px_18px_rgba(38,99,235,0.18)]'
                           : ep.videoUrl
-                            ? 'cursor-pointer border-line bg-white/3 hover:border-white/20 hover:bg-white/7'
-                            : 'cursor-not-allowed border-white/6 bg-white/2 opacity-55'
+                            ? 'cursor-pointer border-line bg-elevated/70 hover:border-line-strong hover:bg-elevated'
+                            : 'cursor-not-allowed border-line bg-background/40 opacity-55'
                       )}
                     >
                       <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
@@ -1055,7 +1059,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                           <Play
                             className={cn(
                               'size-4 fill-current',
-                              isActive ? 'text-indigo-300' : 'text-white'
+                              isActive ? 'text-primary-light' : 'text-white'
                             )}
                           />
                         </div>
@@ -1063,15 +1067,20 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
 
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-zinc-400">
+                          <span
+                            className={cn(
+                              'font-mono text-[11px] font-semibold',
+                              isActive ? 'text-primary-light' : 'text-zinc-400'
+                            )}
+                          >
                             Ep {ep.episodeNumber}
                           </span>
                           {isActive ? (
-                            <span className="rounded bg-indigo-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+                            <span className="rounded-md bg-primary-strong px-2 py-0.5 text-[10px] font-semibold text-white">
                               Sedang Diputar
                             </span>
                           ) : ep.runtimeMinutes ? (
-                            <span className="text-[10px] text-zinc-500">
+                            <span className="font-mono text-[10px] text-zinc-500">
                               {ep.runtimeMinutes} mnt
                             </span>
                           ) : null}
@@ -1134,7 +1143,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
               </div>
 
               <div className="min-w-0 flex-1 space-y-2.5">
-                <h1 className="text-2xl font-medium tracking-[-0.045em] text-white sm:text-4xl lg:text-5xl">
+                <h1 className="text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl lg:text-5xl">
                   {displayTitle}
                 </h1>
 
@@ -1193,7 +1202,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                 {detail.genres.map((genre) => (
                   <span
                     key={genre}
-                    className="rounded-full border border-line bg-card px-3 py-1 text-xs text-zinc-300"
+                    className="rounded-md border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-zinc-300"
                   >
                     {genre}
                   </span>
@@ -1269,7 +1278,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                   {detail.cast.map((actor) => (
                     <div
                       key={actor.id}
-                      className="w-26 shrink-0 overflow-hidden rounded-xl border border-line bg-card sm:w-28"
+                      className="w-26 shrink-0 overflow-hidden rounded-xl border border-line bg-card transition-colors duration-150 hover:border-primary/45 hover:bg-elevated sm:w-28"
                     >
                       <div className="aspect-[3/4] w-full overflow-hidden bg-zinc-900">
                         <PosterImage src={actor.profileUrl} alt={actor.name} compact />

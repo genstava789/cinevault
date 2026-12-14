@@ -43,14 +43,14 @@ export function SeriesCategoryDropdown({
           type="button"
           aria-label={`Pilih kategori Series Terbaru (${activeConfig.dropdownLabel})`}
           className={cn(
-            'group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-left text-xl font-medium tracking-[-0.04em] text-foreground transition-colors hover:bg-white/6 hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none md:text-2xl',
+            'group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-0.5 text-left text-xl font-semibold tracking-[-0.025em] text-foreground transition-colors duration-150 hover:bg-nav-hover hover:text-white focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none md:text-2xl',
             className
           )}
         >
           <span className="truncate">{activeConfig.pillLabel}</span>
           <ChevronDown
             aria-hidden="true"
-            className="size-4.5 shrink-0 text-muted-foreground transition-all duration-200 group-hover:text-foreground group-data-[state=open]:rotate-180 group-data-[state=open]:text-indigo-300 md:size-5"
+            className="size-4.5 shrink-0 text-muted-foreground transition-all duration-150 group-hover:text-primary-light group-data-[state=open]:rotate-180 group-data-[state=open]:text-primary-light md:size-5"
           />
         </button>
       }

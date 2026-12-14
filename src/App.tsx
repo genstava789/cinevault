@@ -45,7 +45,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <ScrollToTop />
-        <div className="flex min-h-dvh flex-col bg-background text-foreground md:pl-[72px]">
+        <div className="flex min-h-dvh flex-col app-canvas text-foreground md:pl-[72px]">
           <Navbar />
           <div className="flex flex-1 flex-col">
             <Routes>

@@ -309,7 +309,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
       {/* Page heading */}
       <div className="mb-6 md:mb-8">
         <p className="eyebrow">{isSeriesCategoryActive ? 'Katalog • Serial TV' : 'Katalog'}</p>
-        <h1 className="mt-2 text-[2rem] leading-[1.05] font-medium tracking-[-0.045em] text-foreground md:text-5xl">
+        <h1 className="mt-2 text-[2rem] leading-[1.05] font-semibold tracking-[-0.03em] text-foreground md:text-5xl">
           {typeLabel}
         </h1>
       </div>
@@ -318,13 +318,13 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
         {mediaType === 'tv' ? (
           <div
             className={cn(
-              'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-xs transition-colors',
+              'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs transition-all duration-150',
               isSeriesCategoryActive
-                ? 'border-primary/45 bg-primary/15 text-indigo-100'
-                : 'border-line bg-card text-zinc-300'
+                ? 'border-primary/50 bg-[#162442] text-indigo-200'
+                : 'border-line bg-elevated text-zinc-300 hover:border-line-strong hover:bg-surface-hover'
             )}
           >
-            <Tv className="size-3.5 text-indigo-400" />
+            <Tv className="size-3.5 text-primary-light" />
             <select
               aria-label="Filter kategori serial"
               value={seriesCategory}
@@ -340,8 +340,8 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           </div>
         ) : null}
 
-        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-2 text-xs text-zinc-300">
-          <ArrowUpDown className="size-3.5 text-indigo-400" />
+        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-zinc-300 transition-colors duration-150 hover:border-line-strong hover:bg-surface-hover">
+          <ArrowUpDown className="size-3.5 text-primary-light" />
           <select
             aria-label="Urutkan katalog"
             value={sort}
@@ -356,8 +356,8 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           </select>
         </div>
 
-        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-2 text-xs text-zinc-300">
-          <Shapes className="size-3.5 text-indigo-400" />
+        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-zinc-300 transition-colors duration-150 hover:border-line-strong hover:bg-surface-hover">
+          <Shapes className="size-3.5 text-primary-light" />
           <select
             aria-label="Filter genre"
             value={genre}
@@ -375,8 +375,8 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           </select>
         </div>
 
-        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-2 text-xs text-zinc-300">
-          <Globe className="size-3.5 text-indigo-400" />
+        <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-zinc-300 transition-colors duration-150 hover:border-line-strong hover:bg-surface-hover">
+          <Globe className="size-3.5 text-primary-light" />
           <select
             aria-label="Filter bahasa atau negara"
             value={language}
@@ -395,7 +395,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
           <button
             type="button"
             onClick={() => updateParams({ q: null, page: '1' })}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-2 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-primary/45 bg-[#162442] px-3 py-2 text-xs font-medium text-indigo-200 transition-colors duration-150 hover:border-primary/70 hover:bg-primary/25"
           >
             <span>Pencarian: &ldquo;{searchQuery}&rdquo;</span>
             <X className="size-3.5" />
@@ -443,7 +443,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             disabled={page <= 1}
             onClick={() => handlePageChange(1)}
             aria-label="Halaman pertama"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronsLeft className="size-4" />
           </button>
@@ -453,7 +453,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             disabled={page <= 1}
             onClick={() => handlePageChange(page - 1)}
             aria-label="Halaman sebelumnya"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronLeft className="size-4" />
           </button>
@@ -466,10 +466,10 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
               aria-label={`Halaman ${num}`}
               aria-current={num === page ? 'page' : undefined}
               className={cn(
-                'flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border text-xs font-medium transition-colors',
+                'flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border font-mono text-xs font-semibold tabular-nums transition-all duration-150 active:scale-[0.97]',
                 num === page
-                  ? 'border-primary bg-primary-strong text-white'
-                  : 'border-line bg-card text-zinc-300 hover:border-white/20 hover:text-white'
+                  ? 'border-indigo-400/35 bg-primary-strong text-white shadow-[0_4px_12px_rgba(38,99,235,0.34)]'
+                  : 'border-line bg-card text-zinc-300 hover:border-line-strong hover:bg-elevated hover:text-white'
               )}
             >
               {num}
@@ -481,7 +481,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             disabled={page >= totalPages}
             onClick={() => handlePageChange(page + 1)}
             aria-label="Halaman berikutnya"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronRight className="size-4" />
           </button>
@@ -491,7 +491,7 @@ export function CatalogPage({ mediaType }: CatalogPageProps) {
             disabled={page >= totalPages}
             onClick={() => handlePageChange(totalPages)}
             aria-label="Halaman terakhir"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-card text-zinc-300 transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-card text-zinc-300 transition-all duration-150 hover:border-line-strong hover:bg-elevated hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronsRight className="size-4" />
           </button>

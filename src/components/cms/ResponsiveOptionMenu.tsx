@@ -70,7 +70,7 @@ export function ResponsiveOptionMenu<T extends string>({
           aria-hidden="true"
           className="inline-flex size-4 shrink-0 items-center justify-center"
         >
-          {selected ? <Check className="size-3.5 text-indigo-300" /> : null}
+          {selected ? <Check className="size-3.5 text-white" /> : null}
         </span>
         {opt.leading ? (
           <span className="inline-flex shrink-0 items-center">{opt.leading}</span>
@@ -139,10 +139,10 @@ export function ResponsiveOptionMenu<T extends string>({
                       setSheetOpen(false);
                     }}
                     className={cn(
-                      'flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors',
+                      'flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors duration-150',
                       selected
-                        ? 'bg-primary/20 text-white'
-                        : 'text-zinc-200 hover:bg-white/6 active:bg-white/10'
+                        ? 'bg-primary-strong text-white shadow-[0_2px_10px_rgba(38,99,235,0.3)]'
+                        : 'text-zinc-200 hover:bg-nav-hover active:bg-surface-hover'
                     )}
                   >
                     {renderOptionInner(opt, selected, true)}
@@ -166,7 +166,7 @@ export function ResponsiveOptionMenu<T extends string>({
           sideOffset={6}
           collisionPadding={12}
           className={cn(
-            'z-50 max-h-72 overflow-y-auto rounded-xl border border-line bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none',
+            'z-50 max-h-72 overflow-y-auto rounded-xl border border-line-strong bg-card/98 p-1.5 text-zinc-100 shadow-2xl backdrop-blur-xl focus:outline-none',
             contentWidthClass
           )}
         >
@@ -177,10 +177,10 @@ export function ResponsiveOptionMenu<T extends string>({
                 key={opt.value}
                 onSelect={() => onValueChange(opt.value)}
                 className={cn(
-                  'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus:outline-none',
+                  'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors duration-150 focus:outline-none',
                   selected
-                    ? 'bg-primary/18 text-white'
-                    : 'text-zinc-300 hover:bg-white/8 hover:text-white focus:bg-white/8'
+                    ? 'bg-primary-strong text-white'
+                    : 'text-zinc-300 hover:bg-nav-hover hover:text-white focus:bg-nav-hover'
                 )}
               >
                 {renderOptionInner(opt, selected, false)}

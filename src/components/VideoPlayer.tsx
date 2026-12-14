@@ -889,20 +889,20 @@ function VideoPlayerInner({
           setActivated(true);
         }}
         aria-label={`Putar ${title || 'video'}`}
-        className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border border-line bg-background text-left shadow-2xl"
+        className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border border-line-strong bg-background text-left shadow-2xl transition-colors duration-200 hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none"
       >
         <PosterImage
           src={previewPoster}
           alt={title || 'Pratinjau Video'}
           className="transition-transform duration-500 group-hover:scale-103"
         />
-        <div className="absolute inset-0 bg-linear-to-t from-black/80 via-black/30 to-black/25 transition-colors group-hover:via-black/20" />
+        <div className="absolute inset-0 bg-linear-to-t from-background/85 via-background/35 to-background/25 transition-colors group-hover:via-background/20" />
 
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4">
-          <div className="flex size-16 items-center justify-center rounded-full border border-white/25 bg-black/65 text-white transition-transform duration-300 group-hover:scale-110 group-hover:bg-indigo-500 sm:size-20">
+          <div className="flex size-16 items-center justify-center rounded-full border border-indigo-400/40 bg-primary-strong/92 text-white shadow-[0_8px_28px_rgba(38,99,235,0.52)] transition-all duration-200 group-hover:scale-110 group-hover:bg-primary group-hover:shadow-[0_10px_34px_rgba(59,131,246,0.68)] group-active:scale-95 sm:size-20">
             <Play className="ml-1 size-7 fill-current sm:size-8" />
           </div>
-          <span className="rounded-full border border-white/15 bg-black/75 px-3.5 py-1 text-xs font-medium text-zinc-100">
+          <span className="rounded-lg border border-line-strong bg-card/85 px-3.5 py-1 text-xs font-medium text-zinc-100 backdrop-blur-md">
             {resumeSeconds > 0
               ? `Lanjutkan dari ${formatWatchTimestamp(resumeSeconds)}`
               : 'Putar Video'}

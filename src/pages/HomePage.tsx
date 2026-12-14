@@ -258,7 +258,7 @@ export function HomePage() {
     <div
       role="group"
       aria-label="Filter tipe Trending"
-      className="inline-flex items-center gap-1 rounded-full border border-line bg-card p-0.5"
+      className="inline-flex items-center gap-1 rounded-xl border border-line bg-card p-1"
     >
       {(
         [
@@ -272,10 +272,10 @@ export function HomePage() {
           type="button"
           onClick={() => setTrendingFilter(opt.key)}
           className={cn(
-            'cursor-pointer rounded-full px-3 py-1 text-[11px] font-medium transition-colors',
+            'cursor-pointer rounded-lg px-3 py-1 text-[11px] font-medium transition-all duration-150 active:scale-[0.97]',
             effectiveFilter === opt.key
-              ? 'bg-foreground text-background'
-              : 'text-muted-foreground hover:text-foreground'
+              ? 'bg-primary-strong font-semibold text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
+              : 'text-muted-foreground hover:bg-nav-hover hover:text-foreground'
           )}
         >
           {opt.label}
@@ -341,7 +341,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => setSeriesCategory('all')}
-                className="cursor-pointer rounded-full border border-line bg-elevated px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-primary/50 hover:bg-primary/15 hover:text-white"
+                className="cursor-pointer rounded-lg border border-line-strong bg-elevated px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-all duration-150 hover:border-primary/50 hover:bg-surface-hover hover:text-white active:scale-[0.98]"
               >
                 Tampilkan Semua Series
               </button>

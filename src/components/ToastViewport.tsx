@@ -29,20 +29,20 @@ export function ToastViewport() {
           key={item.id}
           role="status"
           className={cn(
-            'pointer-events-auto flex w-fit max-w-sm items-start gap-2.5 rounded-2xl border px-3.5 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-xl transition-all sm:max-w-md sm:text-sm',
+            'pointer-events-auto flex w-fit max-w-sm items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-xl transition-all sm:max-w-md sm:text-sm',
             item.variant === 'error'
-              ? 'border-rose-500/40 bg-card/95 text-rose-200'
+              ? 'border-rose-500/35 bg-[#2a171c]/95 text-rose-200'
               : item.variant === 'success'
-                ? 'border-primary/45 bg-card/95 text-foreground'
-                : 'border-line bg-card/95 text-foreground'
+                ? 'border-emerald-500/35 bg-[#162320]/95 text-emerald-100'
+                : 'border-line-strong bg-card/95 text-foreground'
           )}
         >
           {item.variant === 'error' ? (
             <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-400" />
           ) : item.variant === 'success' ? (
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />
           ) : (
-            <Info className="mt-0.5 size-4 shrink-0 text-indigo-300" />
+            <Info className="mt-0.5 size-4 shrink-0 text-primary-light" />
           )}
           <span className="line-clamp-3 min-w-0 flex-1 leading-snug wrap-anywhere">
             {item.message}

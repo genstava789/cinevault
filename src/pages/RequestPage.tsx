@@ -529,7 +529,7 @@ export function RequestPage() {
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end md:mb-8">
         <div>
           <p className="eyebrow">Komunitas &amp; Katalog</p>
-          <h1 className="mt-2 text-[2rem] leading-[1.05] font-medium tracking-[-0.045em] text-foreground sm:text-5xl">
+          <h1 className="mt-2 text-[2rem] leading-[1.05] font-semibold tracking-[-0.03em] text-foreground sm:text-5xl">
             Request film &amp; <span className="text-signal">serial</span>
           </h1>
         </div>
@@ -557,7 +557,7 @@ export function RequestPage() {
                 setPage(1);
               }}
               placeholder="Cari di daftar request..."
-              className="h-9 w-full rounded-full border border-line bg-card pr-8 pl-9 text-xs text-foreground placeholder:text-zinc-500 focus:border-primary focus:outline-none"
+              className="h-9 w-full rounded-lg border border-line bg-elevated pr-8 pl-9 text-xs text-foreground transition-all duration-150 placeholder:text-zinc-500 hover:border-line-strong focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
             />
             {boardSearch ? (
               <button
@@ -567,7 +567,7 @@ export function RequestPage() {
                   setPage(1);
                 }}
                 aria-label="Bersihkan pencarian"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-zinc-400 hover:text-white"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-md p-0.5 text-zinc-400 hover:text-white"
               >
                 <X className="size-3.5" />
               </button>
@@ -577,7 +577,7 @@ export function RequestPage() {
           <div
             role="group"
             aria-label="Urutkan request komunitas"
-            className="inline-flex w-fit items-center gap-1 rounded-full border border-line bg-card p-1"
+            className="inline-flex w-fit items-center gap-1 rounded-xl border border-line bg-card p-1"
           >
             <button
               type="button"
@@ -586,10 +586,10 @@ export function RequestPage() {
                 setPage(1);
               }}
               className={cn(
-                'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                'inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-1 text-xs font-medium transition-all duration-150',
                 boardSort === 'popular'
-                  ? 'bg-foreground text-background'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-primary-strong font-semibold text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
+                  : 'text-muted-foreground hover:bg-nav-hover hover:text-foreground'
               )}
             >
               <Flame className="size-3" />
@@ -602,10 +602,10 @@ export function RequestPage() {
                 setPage(1);
               }}
               className={cn(
-                'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                'inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-1 text-xs font-medium transition-all duration-150',
                 boardSort === 'newest'
-                  ? 'bg-foreground text-background'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-primary-strong font-semibold text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
+                  : 'text-muted-foreground hover:bg-nav-hover hover:text-foreground'
               )}
             >
               <Clock className="size-3" />
@@ -662,10 +662,10 @@ export function RequestPage() {
                     key={req.id}
                     id={`request-card-${req.id}`}
                     className={cn(
-                      'flex flex-col justify-between gap-4 rounded-2xl border bg-card p-3.5 transition-all sm:flex-row sm:items-center sm:p-4',
+                      'flex flex-col justify-between gap-4 rounded-xl border bg-card p-3.5 transition-all duration-150 sm:flex-row sm:items-center sm:p-4',
                       highlightedRequestId === req.id
                         ? 'border-primary ring-2 ring-primary/40'
-                        : 'border-line hover:border-white/20'
+                        : 'border-line hover:border-primary/45 hover:bg-[#151822]'
                     )}
                   >
                     <div className="flex min-w-0 items-start gap-3.5">
@@ -740,7 +740,7 @@ export function RequestPage() {
 
                     {/* Right Actions: Upvote / Downvote Controls */}
                     <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line pt-2.5 sm:border-0 sm:pt-0">
-                      <div className="inline-flex items-center gap-1 rounded-full border border-line bg-elevated p-1">
+                      <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-elevated p-1">
                         <button
                           type="button"
                           disabled={votingId === req.id}
@@ -748,10 +748,10 @@ export function RequestPage() {
                           aria-label={`Upvote ${req.title}`}
                           aria-pressed={req.user_vote === 1}
                           className={cn(
-                            'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-medium transition-colors',
+                            'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-xs font-semibold tabular-nums transition-all duration-150 active:scale-[0.97]',
                             req.user_vote === 1
-                              ? 'bg-primary-strong text-white shadow-sm'
-                              : 'text-zinc-300 hover:bg-white/8 hover:text-white'
+                              ? 'bg-primary-strong text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
+                              : 'text-zinc-300 hover:bg-surface-hover hover:text-white'
                           )}
                         >
                           <ThumbsUp className="size-3.5" />
@@ -765,10 +765,10 @@ export function RequestPage() {
                           aria-label={`Downvote ${req.title}`}
                           aria-pressed={req.user_vote === -1}
                           className={cn(
-                            'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-medium transition-colors',
+                            'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-xs font-semibold tabular-nums transition-all duration-150 active:scale-[0.97]',
                             req.user_vote === -1
-                              ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-500/40'
-                              : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-200'
+                              ? 'bg-[#2a171c] text-rose-300 ring-1 ring-rose-500/40'
+                              : 'text-zinc-400 hover:bg-surface-hover hover:text-zinc-200'
                           )}
                         >
                           <ThumbsDown className="size-3.5" />

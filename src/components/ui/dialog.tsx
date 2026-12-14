@@ -38,9 +38,9 @@ export const DialogContent = React.forwardRef<
           }
           className={cn(
             mobileSheet
-              ? 'fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-white/12 bg-card text-foreground shadow-2xl focus:outline-none sm:top-1/2 sm:right-auto sm:bottom-auto sm:left-1/2 sm:max-h-[90dvh] sm:w-[94vw] sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:border-line'
+              ? 'fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-line-strong bg-card text-foreground shadow-2xl focus:outline-none sm:top-1/2 sm:right-auto sm:bottom-auto sm:left-1/2 sm:max-h-[90dvh] sm:w-[94vw] sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:border-line-strong'
               : mobileFullScreen
-                ? 'fixed inset-0 z-50 flex h-dvh max-h-dvh w-full flex-col overflow-hidden bg-card text-foreground shadow-2xl focus:outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-auto sm:max-h-[90dvh] sm:w-[94vw] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:border-line'
+                ? 'fixed inset-0 z-50 flex h-dvh max-h-dvh w-full flex-col overflow-hidden bg-card text-foreground shadow-2xl focus:outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-auto sm:max-h-[90dvh] sm:w-[94vw] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:border-line-strong'
                 : 'fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[94vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl p-6 text-foreground glass-panel focus:outline-none',
             className
           )}
@@ -81,7 +81,7 @@ export const DialogContent = React.forwardRef<
             ref={closeRef}
             aria-label="Tutup"
             className={cn(
-              'absolute z-20 cursor-pointer rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white',
+              'absolute z-20 cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none',
               mobileSheet
                 ? 'top-3.5 right-3.5 sm:top-4 sm:right-4'
                 : mobileFullScreen
@@ -108,7 +108,7 @@ export const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={cn('text-lg font-medium tracking-[-0.03em] text-white', className)}
+    className={cn('text-lg font-semibold tracking-[-0.025em] text-foreground', className)}
     {...props}
   />
 ));

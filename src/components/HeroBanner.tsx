@@ -141,7 +141,7 @@ function HeroSlideCard({
               className="max-h-10 w-auto max-w-[68vw] object-contain object-left drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)] sm:max-h-16 md:max-h-32 md:max-w-xl"
             />
           ) : showFallbackTitle ? (
-            <h1 className="line-clamp-2 text-lg font-medium tracking-[-0.04em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)] sm:text-3xl md:text-6xl md:leading-[1.02] md:tracking-[-0.045em]">
+            <h1 className="line-clamp-2 text-lg font-semibold tracking-[-0.03em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)] sm:text-3xl md:text-6xl md:leading-[1.03] md:tracking-[-0.035em]">
               {item.title}
             </h1>
           ) : (
@@ -151,18 +151,18 @@ function HeroSlideCard({
           {/* Compact Single-line Metadata */}
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] font-medium text-zinc-100 drop-shadow-[0_1px_8px_rgba(0,0,0,0.85)] sm:gap-x-2 sm:text-sm md:gap-x-2.5 md:text-[15px]">
             {typeof item.rating === 'number' && item.rating > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-[4px] bg-black/45 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-white ring-1 ring-white/15 backdrop-blur-md sm:py-1 sm:text-[11px]">
+              <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/30 bg-[#291e12]/85 px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-amber-300 backdrop-blur-md sm:py-1 sm:text-[11px]">
                 <Star className="size-2.5 fill-amber-400 text-amber-400 sm:size-3" />
                 {item.rating.toFixed(1)}
               </span>
             ) : null}
-            {item.releaseYear ? <span>{item.releaseYear}</span> : null}
+            {item.releaseYear ? <span className="tabular-nums">{item.releaseYear}</span> : null}
             {item.releaseYear ? <span className="text-zinc-400">•</span> : null}
             <span className="text-zinc-100">{mediaLabel}</span>
             <span className="text-zinc-400">•</span>
             <span
               className={cn(
-                'rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tracking-wide backdrop-blur-sm sm:py-1 sm:text-[11px]',
+                'rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold tracking-wide backdrop-blur-sm sm:py-1 sm:text-[11px]',
                 getReleaseTypeStyle(releaseType)
               )}
             >
@@ -176,11 +176,11 @@ function HeroSlideCard({
             </p>
           ) : null}
 
-          {/* Primary CTA: compact pill on mobile, squared uppercase button on desktop */}
+          {/* Primary CTA: Cobalt Obsidian rounded button */}
           <div className="pt-0.5 md:pt-2">
             <Link
               to={watchUrl}
-              className="inline-flex w-fit items-center gap-1.5 rounded-full bg-primary-strong px-3.5 py-1.5 text-xs font-medium text-white shadow-lg shadow-primary/35 transition-all hover:bg-primary active:scale-[0.98] sm:px-5 sm:py-2.5 sm:text-sm md:gap-2.5 md:rounded-md md:px-8 md:py-3.5 md:text-sm md:tracking-[0.14em] md:uppercase"
+              className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-indigo-400/30 bg-primary-strong px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_20px_rgba(38,99,235,0.42)] transition-all duration-150 hover:border-indigo-300/45 hover:bg-primary hover:shadow-[0_8px_26px_rgba(59,131,246,0.52)] focus-visible:ring-2 focus-visible:ring-primary/80 focus-visible:outline-none active:scale-[0.98] active:bg-primary-pressed sm:px-5 sm:py-2.5 sm:text-sm md:gap-2.5 md:rounded-xl md:px-7 md:py-3.5 md:text-sm"
             >
               <Play className="size-3 fill-current sm:size-4" />
               Tonton
@@ -206,7 +206,7 @@ function HeroBottomControls({
   onSelect: (index: number) => void;
 }) {
   const arrowClass =
-    'flex size-7.5 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-black/45 text-white/90 shadow-lg shadow-black/40 backdrop-blur-md transition-all duration-200 hover:scale-105 hover:border-white/40 hover:bg-black/75 hover:text-white active:scale-95 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none sm:size-8.5 md:size-10';
+    'flex size-8 cursor-pointer items-center justify-center rounded-lg border border-line-strong bg-card/80 text-zinc-200 shadow-lg shadow-black/45 backdrop-blur-md transition-all duration-150 hover:scale-105 hover:border-primary/60 hover:bg-elevated hover:text-white active:scale-95 focus-visible:ring-2 focus-visible:ring-primary/80 focus-visible:outline-none sm:size-9 md:size-10';
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-30 flex items-center justify-between px-3.5 sm:bottom-4 sm:px-6 md:bottom-6 md:px-14 lg:px-16">
@@ -247,9 +247,9 @@ function HeroBottomControls({
                   'block h-1.5 rounded-full transition-all duration-300 ease-out',
                   isActive
                     ? compactDots
-                      ? 'w-4 bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)] sm:w-6'
-                      : 'w-5 bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)] sm:w-6'
-                    : 'w-1.5 bg-white/40 group-hover/dot:w-3 group-hover/dot:bg-white/85'
+                      ? 'w-5 bg-primary shadow-[0_0_10px_rgba(59,131,246,0.75)] sm:w-7'
+                      : 'w-6 bg-primary shadow-[0_0_10px_rgba(59,131,246,0.75)] sm:w-7'
+                    : 'w-1.5 bg-white/35 group-hover/dot:w-3 group-hover/dot:bg-indigo-300/85'
                 )}
               />
             </button>

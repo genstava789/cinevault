@@ -138,19 +138,19 @@ export function AuthForm({
     <Tabs value={mode} onValueChange={handleTabChange} className="w-full">
       <TabsList
         className={cn(
-          'mb-4 grid w-full grid-cols-2 gap-1 rounded-xl border border-line bg-zinc-950/90 p-1 backdrop-blur-none',
+          'mb-4 grid w-full grid-cols-2 gap-1 rounded-xl border border-line bg-background p-1',
           tabsListClassName
         )}
       >
         <TabsTrigger
           value="login"
-          className="w-full rounded-lg border border-transparent py-2 text-xs font-medium text-zinc-400 transition-all hover:text-zinc-200 data-[state=active]:border-white/10 data-[state=active]:bg-zinc-800 data-[state=active]:text-white data-[state=active]:shadow-sm sm:text-sm"
+          className="w-full rounded-lg border border-transparent py-2 text-xs font-medium text-muted-foreground transition-all duration-150 hover:bg-nav-hover hover:text-foreground data-[state=active]:border-indigo-400/30 data-[state=active]:bg-primary-strong data-[state=active]:font-semibold data-[state=active]:text-white data-[state=active]:shadow-[0_2px_10px_rgba(38,99,235,0.34)] sm:text-sm"
         >
           Masuk
         </TabsTrigger>
         <TabsTrigger
           value="register"
-          className="w-full rounded-lg border border-transparent py-2 text-xs font-medium text-zinc-400 transition-all hover:text-zinc-200 data-[state=active]:border-white/10 data-[state=active]:bg-zinc-800 data-[state=active]:text-white data-[state=active]:shadow-sm sm:text-sm"
+          className="w-full rounded-lg border border-transparent py-2 text-xs font-medium text-muted-foreground transition-all duration-150 hover:bg-nav-hover hover:text-foreground data-[state=active]:border-indigo-400/30 data-[state=active]:bg-primary-strong data-[state=active]:font-semibold data-[state=active]:text-white data-[state=active]:shadow-[0_2px_10px_rgba(38,99,235,0.34)] sm:text-sm"
         >
           Daftar
         </TabsTrigger>
@@ -164,7 +164,7 @@ export function AuthForm({
       ) : null}
 
       {error ? (
-        <div className="mb-4 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
+        <div className="mb-4 rounded-lg border border-rose-500/35 bg-[#2a171c] px-3.5 py-2.5 text-xs text-rose-300">
           {error}
         </div>
       ) : null}

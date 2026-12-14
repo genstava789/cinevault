@@ -234,11 +234,11 @@ export function Navbar() {
         side={side}
         align={align}
         collisionPadding={12}
-        className="z-50 w-[min(15.5rem,calc(100vw-1.5rem))] rounded-2xl border border-line bg-card p-2 text-zinc-100 shadow-2xl focus:outline-none"
+        className="z-50 w-[min(15.5rem,calc(100vw-1.5rem))] rounded-xl border border-line-strong bg-card p-2 text-zinc-100 shadow-2xl focus:outline-none"
       >
         <div className="flex flex-col gap-1">
           {isAuthenticated && sessionUser ? (
-            <div className="mb-0.5 rounded-xl border border-line bg-white/[0.03] px-3 py-2">
+            <div className="mb-0.5 rounded-lg border border-line bg-elevated px-3 py-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-sm font-semibold text-white">
@@ -282,10 +282,10 @@ export function Navbar() {
           <DropdownMenuPrimitive.Item asChild>
             <Link
               to="/bookmark"
-              className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+              className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-zinc-200 transition-colors duration-150 hover:bg-nav-hover hover:text-white focus:bg-nav-hover focus:outline-none"
             >
               <span className="inline-flex items-center gap-2.5">
-                <Bookmark className="size-4 shrink-0 text-indigo-400" />
+                <Bookmark className="size-4 shrink-0 text-primary-light" />
                 <span>Bookmark</span>
               </span>
               <ChevronRight className="size-3.5 text-zinc-500" />
@@ -295,10 +295,10 @@ export function Navbar() {
           <DropdownMenuPrimitive.Item asChild>
             <Link
               to="/history"
-              className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+              className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-zinc-200 transition-colors duration-150 hover:bg-nav-hover hover:text-white focus:bg-nav-hover focus:outline-none"
             >
               <span className="inline-flex items-center gap-2.5">
-                <History className="size-4 shrink-0 text-indigo-400" />
+                <History className="size-4 shrink-0 text-primary-light" />
                 <span>History</span>
               </span>
               <ChevronRight className="size-3.5 text-zinc-500" />
@@ -308,14 +308,14 @@ export function Navbar() {
           <DropdownMenuPrimitive.Item asChild>
             <Link
               to="/request"
-              className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+              className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-zinc-200 transition-colors duration-150 hover:bg-nav-hover hover:text-white focus:bg-nav-hover focus:outline-none"
             >
               <span className="inline-flex items-center gap-2.5">
-                <MessageSquarePlus className="size-4 shrink-0 text-indigo-400" />
+                <MessageSquarePlus className="size-4 shrink-0 text-primary-light" />
                 <span>Request</span>
               </span>
               {isAdmin && pendingRequestCount > 0 ? (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-amber-400/40 bg-amber-500/20 px-1.5 font-mono text-[10px] font-semibold text-amber-200">
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-amber-400/40 bg-[#291e12] px-1.5 font-mono text-[10px] font-semibold text-amber-300">
                   {pendingRequestCount > 99 ? '99+' : pendingRequestCount}
                 </span>
               ) : (
@@ -328,10 +328,10 @@ export function Navbar() {
             <DropdownMenuPrimitive.Item asChild>
               <Link
                 to="/admin"
-                className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/8 hover:text-white focus:bg-white/8 focus:outline-none"
+                className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-zinc-200 transition-colors duration-150 hover:bg-nav-hover hover:text-white focus:bg-nav-hover focus:outline-none"
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <LayoutDashboard className="size-4 shrink-0 text-indigo-400" />
+                  <LayoutDashboard className="size-4 shrink-0 text-primary-light" />
                   <span>CMS Studio</span>
                 </span>
                 <ChevronRight className="size-3.5 text-zinc-500" />
@@ -339,12 +339,12 @@ export function Navbar() {
             </DropdownMenuPrimitive.Item>
           ) : null}
 
-          <div className="my-1 h-px bg-white/8" />
+          <div className="my-1 h-px bg-line" />
 
           {isAuthenticated && sessionUser ? (
             <DropdownMenuPrimitive.Item
               onSelect={() => void handleLogout()}
-              className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-rose-400 transition-colors hover:bg-rose-500/10 focus:bg-rose-500/10 focus:outline-none"
+              className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-rose-400 transition-colors duration-150 hover:bg-[#2a171c] hover:text-rose-300 focus:bg-[#2a171c] focus:outline-none"
             >
               <LogOut className="size-4 shrink-0" />
               <span>Keluar</span>
@@ -354,7 +354,7 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={() => openAuthModal('login')}
-                className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 focus:outline-none"
+                className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-indigo-400/25 bg-primary-strong px-3 py-2.5 text-sm font-semibold text-white shadow-[0_4px_14px_rgba(38,99,235,0.34)] transition-all duration-150 hover:bg-primary focus:outline-none active:scale-[0.98]"
               >
                 <span className="inline-flex items-center gap-2.5">
                   <LogIn className="size-4 shrink-0" />
@@ -370,10 +370,10 @@ export function Navbar() {
   );
 
   const railButton =
-    'group relative grid size-11 cursor-pointer place-items-center rounded-xl text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none';
+    'group relative grid size-11 cursor-pointer place-items-center rounded-xl border border-transparent text-muted-foreground transition-all duration-150 hover:border-line-strong hover:bg-nav-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.96]';
 
   const railTip =
-    'pointer-events-none absolute left-full z-50 ml-3 -translate-x-1 rounded-md border border-line bg-card px-2 py-1.5 font-mono text-[10px] leading-none font-medium tracking-wider whitespace-nowrap text-foreground uppercase opacity-0 shadow-xl transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100';
+    'pointer-events-none absolute left-full z-50 ml-3 -translate-x-1 rounded-lg border border-line-strong bg-elevated px-2.5 py-1.5 text-[11px] leading-none font-medium tracking-wide whitespace-nowrap text-foreground opacity-0 shadow-2xl transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100';
 
   const avatarInitial = sessionUser ? displayUsername.charAt(0) : '';
 
@@ -393,16 +393,16 @@ export function Navbar() {
         onClick={() => setDrawerOpen(false)}
         aria-current={active ? 'page' : undefined}
         className={cn(
-          'group relative flex items-center gap-3 overflow-hidden rounded-xl border px-3 py-2.5 text-sm transition-all',
+          'group relative flex items-center gap-3 overflow-hidden rounded-lg border px-3 py-2.5 text-sm transition-all duration-150',
           active
-            ? 'border-indigo-400/35 bg-indigo-500/18 font-semibold text-white shadow-sm shadow-indigo-950/50'
-            : 'border-transparent font-medium text-zinc-300 hover:bg-white/6 hover:text-white'
+            ? 'border-indigo-400/35 bg-primary-strong font-semibold text-white cobalt-glow'
+            : 'border-transparent font-medium text-zinc-300 hover:border-line hover:bg-nav-hover hover:text-white'
         )}
       >
         <Icon
           className={cn(
             'size-[18px] shrink-0 transition-colors',
-            active ? 'text-indigo-300' : 'text-zinc-400 group-hover:text-zinc-200'
+            active ? 'text-white' : 'text-muted-foreground group-hover:text-foreground'
           )}
           strokeWidth={active ? 2 : 1.75}
         />
@@ -410,7 +410,7 @@ export function Navbar() {
         {hasBadge ? (
           <span
             aria-label={`${item.badgeCount} permintaan menunggu diproses`}
-            className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border border-amber-400/45 bg-amber-500/20 px-1.5 font-mono text-[10px] font-semibold text-amber-200"
+            className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md border border-amber-400/45 bg-[#291e12] px-1.5 font-mono text-[10px] font-semibold text-amber-300"
           >
             {item.badgeCount! > 99 ? '99+' : item.badgeCount}
           </span>
@@ -422,11 +422,11 @@ export function Navbar() {
   return (
     <>
       {/* ───────── Mobile top header (unchanged layout: wordmark left, profile + menu right) ───────── */}
-      <header className="fixed inset-x-0 top-0 z-40 border-b border-line bg-background/85 backdrop-blur-md md:hidden">
+      <header className="fixed inset-x-0 top-0 z-40 border-b border-line bg-sidebar/92 backdrop-blur-xl md:hidden">
         <nav className="mx-auto flex h-14 items-center justify-between gap-3 px-4 sm:px-6">
           <Link
             to="/"
-            className="inline-flex h-6 shrink-0 items-center text-[20px] leading-[24px] font-medium tracking-[-0.04em] select-none"
+            className="inline-flex h-6 shrink-0 items-center text-[20px] leading-[24px] font-semibold tracking-[-0.03em] select-none"
           >
             <span className="text-foreground">Levi</span>
             <span className="text-signal">Stream</span>
@@ -444,7 +444,7 @@ export function Navbar() {
                 <button
                   type="button"
                   aria-label="Menu akun"
-                  className="relative grid size-10 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white focus:outline-none active:scale-95"
+                  className="relative grid size-10 cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-zinc-300 transition-colors hover:bg-nav-hover hover:text-white focus:outline-none active:scale-95"
                 >
                   <User className="h-5 w-5" strokeWidth={1.75} />
                 </button>
@@ -454,7 +454,7 @@ export function Navbar() {
 
             <button
               type="button"
-              className="grid size-10 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-300 transition-colors hover:bg-muted-foreground/10 hover:text-white active:scale-95"
+              className="grid size-10 cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-zinc-300 transition-colors hover:bg-nav-hover hover:text-white active:scale-95"
               onClick={() => setDrawerOpen(true)}
               aria-label="Buka menu navigasi"
             >
@@ -464,15 +464,15 @@ export function Navbar() {
         </nav>
       </header>
 
-      {/* ───────── Desktop left icon rail (streaming-TV style sidebar) ───────── */}
+      {/* ───────── Desktop left icon rail (Cobalt Obsidian sidebar) ───────── */}
       <aside
         aria-label="Navigasi samping"
-        className="fixed inset-y-0 left-0 z-40 hidden w-[72px] flex-col items-center border-r border-line bg-background py-5 md:flex"
+        className="fixed inset-y-0 left-0 z-40 hidden w-[72px] flex-col items-center border-r border-line bg-sidebar py-5 md:flex"
       >
         <Link
           to="/"
           aria-label="LeviStream — Beranda"
-          className="grid size-10 place-items-center rounded-xl bg-linear-to-br from-primary-strong to-signal-cyan font-sans text-lg font-semibold tracking-[-0.06em] text-white shadow-lg shadow-primary/30 transition-transform hover:scale-105"
+          className="grid size-10 place-items-center rounded-xl bg-linear-to-br from-primary-strong to-signal-cyan font-sans text-lg font-bold tracking-[-0.05em] text-white shadow-[0_4px_16px_rgba(38,99,235,0.38)] transition-transform duration-150 hover:scale-105 active:scale-95"
         >
           L
         </Link>
@@ -501,11 +501,15 @@ export function Navbar() {
                 to={item.to}
                 aria-label={item.label}
                 aria-current={active ? 'page' : undefined}
-                className={cn(railButton, active && 'bg-white/10 text-foreground')}
+                className={cn(
+                  railButton,
+                  active &&
+                    'border-indigo-400/35 bg-primary-strong text-white cobalt-glow hover:border-indigo-300/45 hover:bg-primary hover:text-white'
+                )}
               >
-                <Icon className={cn('size-5', active && 'fill-current')} strokeWidth={1.75} />
+                <Icon className="size-5" strokeWidth={active ? 2.1 : 1.75} />
                 {railBadge > 0 ? (
-                  <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-bold text-black ring-2 ring-background">
+                  <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-bold text-black ring-2 ring-sidebar">
                     {railBadge > 9 ? '9+' : railBadge}
                   </span>
                 ) : null}
@@ -532,15 +536,15 @@ export function Navbar() {
             <button
               type="button"
               aria-label="Menu akun"
-              className="group relative grid size-10 cursor-pointer place-items-center rounded-full border border-line bg-card text-foreground transition-colors hover:border-primary/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              className="group relative grid size-10 cursor-pointer place-items-center rounded-full border border-line-strong bg-elevated text-foreground transition-all duration-150 hover:border-primary/70 hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 active:scale-95"
             >
               {isAuthenticated ? (
-                <span className="font-mono text-sm font-medium uppercase">{avatarInitial}</span>
+                <span className="font-mono text-sm font-semibold uppercase">{avatarInitial}</span>
               ) : (
                 <User className="size-[18px]" strokeWidth={1.75} />
               )}
               {isAuthenticated ? (
-                <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background bg-emerald-400" />
+                <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-sidebar bg-emerald-400" />
               ) : null}
             </button>
           </DropdownMenuPrimitive.Trigger>
@@ -548,11 +552,11 @@ export function Navbar() {
         </DropdownMenuPrimitive.Root>
       </aside>
 
-      {/* ───────── Desktop floating top tab pill + wordmark ───────── */}
+      {/* ───────── Desktop floating top segmented nav + wordmark + quick search ───────── */}
       <div className="pointer-events-none fixed top-0 right-0 left-[72px] z-30 hidden items-start justify-center px-8 pt-5 md:flex">
         <Link
           to="/"
-          className="pointer-events-auto absolute top-6 left-8 hidden items-center text-[22px] leading-none font-medium tracking-[-0.045em] select-none xl:inline-flex"
+          className="pointer-events-auto absolute top-6 left-8 hidden items-center text-[22px] leading-none font-semibold tracking-[-0.035em] select-none xl:inline-flex"
         >
           <span className="text-foreground">Levi</span>
           <span className="text-signal">Stream</span>
@@ -560,7 +564,7 @@ export function Navbar() {
 
         <nav
           aria-label="Navigasi utama"
-          className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-line bg-black/55 p-1 shadow-2xl shadow-black/50 backdrop-blur-xl"
+          className="pointer-events-auto inline-flex items-center gap-1 rounded-xl border border-line-strong bg-card/90 p-1 shadow-[0_12px_36px_rgba(0,0,0,0.58)] backdrop-blur-xl"
         >
           {tabNavItems.map((item) => {
             const active = isNavActive(item.to);
@@ -570,10 +574,10 @@ export function Navbar() {
                 to={item.to}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'rounded-full px-5 py-2 text-sm font-medium tracking-[-0.01em] transition-colors lg:px-6',
+                  'rounded-lg px-4 py-1.5 text-sm font-medium tracking-[-0.01em] transition-all duration-150 lg:px-5',
                   active
-                    ? 'bg-foreground text-background'
-                    : 'text-muted-foreground hover:text-foreground'
+                    ? 'bg-primary-strong font-semibold text-white shadow-[0_2px_12px_rgba(38,99,235,0.38)]'
+                    : 'text-muted-foreground hover:bg-nav-hover hover:text-foreground'
                 )}
               >
                 {item.label}
@@ -582,13 +586,26 @@ export function Navbar() {
           })}
         </nav>
 
-        {isAdmin ? (
-          <div className="pointer-events-auto absolute top-5 right-8">
+        <div className="pointer-events-auto absolute top-5 right-8 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openSearch(true)}
+            aria-label="Cari judul (Ctrl+K)"
+            className="hidden h-10 cursor-pointer items-center gap-3 rounded-xl border border-line-strong bg-card/90 px-3.5 text-xs text-muted-foreground shadow-lg backdrop-blur-xl transition-all duration-150 hover:border-zinc-600 hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-[0.98] xl:inline-flex"
+          >
+            <Search className="size-3.5 shrink-0 text-zinc-400" />
+            <span>Cari film &amp; serial...</span>
+            <kbd className="rounded border border-line bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-400">
+              Ctrl K
+            </kbd>
+          </button>
+
+          {isAdmin ? (
             <Suspense fallback={null}>
               <AdminNotificationBell variant="desktop" />
             </Suspense>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
 
       {/* Global Background VPS Jobs Monitor (Admin-only, mounted once) */}
@@ -797,10 +814,10 @@ export function Navbar() {
                           to={chip.to}
                           onClick={() => setDrawerOpen(false)}
                           className={cn(
-                            'rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition-colors',
+                            'rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition-all duration-150',
                             active
-                              ? 'border-indigo-400/45 bg-indigo-500/18 text-white'
-                              : 'border-line bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:bg-white/6 hover:text-white'
+                              ? 'border-indigo-400/35 bg-primary-strong text-white shadow-[0_2px_10px_rgba(38,99,235,0.3)]'
+                              : 'border-line bg-elevated text-zinc-300 hover:border-line-strong hover:bg-surface-hover hover:text-white'
                           )}
                         >
                           {chip.label}
@@ -835,7 +852,7 @@ export function Navbar() {
       {!isAdminRoute ? (
         <nav
           aria-label="Navigasi Mobile"
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-neutral-950/88 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-sidebar/94 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
         >
           <div className="mx-auto grid h-16 max-w-md grid-cols-5 items-center px-1.5">
             {mobileBottomNavItems.map((item) => {
@@ -846,14 +863,19 @@ export function Navbar() {
                   key={item.to}
                   to={item.to}
                   className={cn(
-                    'relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
-                    active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                    'relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors duration-150',
+                    active ? 'text-white' : 'text-muted-foreground hover:text-zinc-200'
                   )}
                 >
                   {active ? (
-                    <span className="absolute top-0 h-0.5 w-7 rounded-full bg-indigo-400" />
+                    <span className="absolute top-0 h-0.5 w-7 rounded-full bg-primary shadow-[0_0_8px_rgba(59,131,246,0.7)]" />
                   ) : null}
-                  <Icon className={cn('size-4.5', active ? 'text-indigo-400' : 'text-zinc-400')} />
+                  <Icon
+                    className={cn(
+                      'size-4.5',
+                      active ? 'text-primary-light' : 'text-muted-foreground'
+                    )}
+                  />
                   <span>{item.label}</span>
                 </Link>
               );
@@ -863,12 +885,15 @@ export function Navbar() {
               type="button"
               onClick={() => openSearch(true)}
               className={cn(
-                'relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors',
-                searchOpen ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                'relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors duration-150',
+                searchOpen ? 'text-white' : 'text-muted-foreground hover:text-zinc-200'
               )}
             >
               <Search
-                className={cn('size-4.5', searchOpen ? 'text-indigo-400' : 'text-zinc-400')}
+                className={cn(
+                  'size-4.5',
+                  searchOpen ? 'text-primary-light' : 'text-muted-foreground'
+                )}
               />
               <span>Cari</span>
             </button>

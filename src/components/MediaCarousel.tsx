@@ -117,7 +117,7 @@ export function MediaCarousel({
             aria-label={`Geser ${title} ke kiri`}
             disabled={!canScrollLeft}
             className={cn(
-              'absolute top-[calc(50%-1.5rem)] -left-3 z-30 hidden size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-card/90 text-white shadow-2xl shadow-black/80 backdrop-blur-md transition-all duration-200 hover:scale-105 hover:border-primary/60 hover:bg-primary-strong focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none md:flex lg:-left-5',
+              'absolute top-[calc(50%-1.5rem)] -left-3 z-30 hidden size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-xl border border-line-strong bg-elevated/95 text-foreground shadow-2xl shadow-black/80 backdrop-blur-md transition-all duration-150 hover:scale-105 hover:border-indigo-400/40 hover:bg-primary-strong hover:text-white focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-95 md:flex lg:-left-5',
               canScrollLeft
                 ? 'opacity-0 group-hover/carousel:opacity-100'
                 : 'pointer-events-none opacity-0'
@@ -132,7 +132,7 @@ export function MediaCarousel({
             aria-label={`Geser ${title} ke kanan`}
             disabled={!canScrollRight}
             className={cn(
-              'absolute top-[calc(50%-1.5rem)] -right-3 z-30 hidden size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-card/90 text-white shadow-2xl shadow-black/80 backdrop-blur-md transition-all duration-200 hover:scale-105 hover:border-primary/60 hover:bg-primary-strong focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none md:flex lg:-right-5',
+              'absolute top-[calc(50%-1.5rem)] -right-3 z-30 hidden size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-xl border border-line-strong bg-elevated/95 text-foreground shadow-2xl shadow-black/80 backdrop-blur-md transition-all duration-150 hover:scale-105 hover:border-indigo-400/40 hover:bg-primary-strong hover:text-white focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:outline-none active:scale-95 md:flex lg:-right-5',
               canScrollRight
                 ? 'opacity-0 group-hover/carousel:opacity-100'
                 : 'pointer-events-none opacity-0'

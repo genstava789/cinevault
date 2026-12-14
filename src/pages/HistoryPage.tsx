@@ -119,8 +119,8 @@ export function HistoryPage() {
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="flex items-center gap-2 text-3xl font-medium tracking-[-0.045em] text-foreground sm:text-4xl">
-              <History className="size-6 text-indigo-400" />
+            <h1 className="flex items-center gap-2 text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              <History className="size-6 text-primary-light" />
               Riwayat Tonton
             </h1>
             <Badge variant="accent">{allItems.length} Judul</Badge>
@@ -149,7 +149,7 @@ export function HistoryPage() {
               Masuk Akun
             </Button>
           ) : null}
-          <div className="inline-flex w-fit items-center gap-1 rounded-full p-1 glass-pill">
+          <div className="inline-flex w-fit items-center gap-1 rounded-xl border border-line bg-card p-1">
             {(
               [
                 { value: 'all', label: 'Semua' },
@@ -165,10 +165,10 @@ export function HistoryPage() {
                   setPage(1);
                 }}
                 className={cn(
-                  'cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors',
+                  'cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all duration-150',
                   mediaFilter === tab.value
-                    ? 'bg-foreground text-background'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'bg-primary-strong font-semibold text-white shadow-[0_2px_10px_rgba(38,99,235,0.34)]'
+                    : 'text-muted-foreground hover:bg-nav-hover hover:text-foreground'
                 )}
               >
                 {tab.label}
@@ -229,7 +229,7 @@ export function HistoryPage() {
               return (
                 <article
                   key={itemKey}
-                  className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-colors duration-200 hover:border-white/25"
+                  className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-card transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/60 hover:bg-[#151822] hover:shadow-[0_14px_32px_-8px_rgba(0,0,0,0.72),0_0_0_1px_rgba(59,131,246,0.22)]"
                 >
                   <Link
                     to={watchUrl}
@@ -274,15 +274,15 @@ export function HistoryPage() {
                       {progressPercent !== null ? (
                         <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/15">
                           <div
-                            className="h-full rounded-full bg-linear-to-r from-primary to-signal-cyan"
+                            className="h-full rounded-full bg-linear-to-r from-signal-indigo via-primary to-signal-cyan"
                             style={{ width: `${progressPercent}%` }}
                           />
                         </div>
                       ) : null}
                     </div>
 
-                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-strong px-4 py-2 text-xs font-medium text-white">
+                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0b0d14]/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/35 bg-primary-strong px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_18px_rgba(38,99,235,0.48)]">
                         <Play className="size-3.5 fill-current" />
                         Lanjutkan
                       </span>

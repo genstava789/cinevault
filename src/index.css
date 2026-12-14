@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 @plugin "@tailwindcss/typography";
 
-/* ───────────────────────── Typography (Glia Kit: Geist + JetBrains Mono) ───────────────────────── */
+/* ───────────────────────── Typography (Cobalt Obsidian: Inter + Geist fallback + JetBrains Mono) ───────────────────────── */
 @font-face {
   font-family: 'Geist';
   src: url('/fonts/Geist-Variable.woff2') format('woff2');
@@ -32,90 +32,124 @@
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* ───────────────────────── Design tokens (Glia Kit dark palette) ───────────────────────── */
+/* ───────────────────────── Design tokens (Cobalt Obsidian palette) ───────────────────────── */
 @theme {
-  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-background: #000000;
-  --color-foreground: #ededf2;
-  --color-card: #111118;
-  --color-elevated: #16161e;
-  --color-line: #1f1f2a;
-  --color-muted-foreground: #a3a3b3;
-  --color-primary: #7c5cff;
-  --color-primary-strong: #6f4bff;
-  --color-signal-cyan: #06b6d4;
+  --color-background: #0e0f12;
+  --color-sidebar: #111113;
+  --color-foreground: #f4f5f7;
+  --color-card: #121214;
+  --color-elevated: #18181b;
+  --color-surface-hover: #27272a;
+  --color-nav-hover: #1c1d22;
+  --color-line: #1f2026;
+  --color-line-strong: #2e3340;
+  --color-muted-foreground: #8b90a0;
+
+  --color-primary: #3b83f6;
+  --color-primary-strong: #2663eb;
+  --color-primary-pressed: #1d4ed8;
+  --color-primary-light: #60a5fa;
+  --color-signal-cyan: #24d3ef;
+  --color-signal-indigo: #6466f1;
 
   /* Back-compat aliases used across legacy class names */
-  --color-obsidian: #000000;
-  --color-obsidian-elevated: #111118;
-  --color-accent-glow: #7c5cff;
+  --color-obsidian: #0e0f12;
+  --color-obsidian-elevated: #121214;
+  --color-accent-glow: #3b83f6;
 
-  /* "indigo" accent scale remapped onto the Glia violet signal colour */
-  --color-indigo-50: #f3f0ff;
-  --color-indigo-100: #e8e2ff;
-  --color-indigo-200: #d2c8ff;
-  --color-indigo-300: #b8a8ff;
-  --color-indigo-400: #9b82ff;
-  --color-indigo-500: #7c5cff;
-  --color-indigo-600: #6f4bff;
-  --color-indigo-700: #5a38e6;
-  --color-indigo-800: #44299f;
-  --color-indigo-900: #2c1c6b;
-  --color-indigo-950: #1a1040;
+  /* "indigo" accent scale remapped onto Electric Cobalt Blue */
+  --color-indigo-50: #eff6ff;
+  --color-indigo-100: #dbeafe;
+  --color-indigo-200: #bfdbfe;
+  --color-indigo-300: #93c5fd;
+  --color-indigo-400: #60a5fa;
+  --color-indigo-500: #3b83f6;
+  --color-indigo-600: #2663eb;
+  --color-indigo-700: #1d4ed8;
+  --color-indigo-800: #1e40af;
+  --color-indigo-900: #1e3a8a;
+  --color-indigo-950: #141d33;
 
-  /* Neutral scale remapped to the Glia ink palette (cool, slightly violet-tinted) */
-  --color-zinc-50: #f6f6fa;
-  --color-zinc-100: #ededf2;
-  --color-zinc-200: #dcdce4;
-  --color-zinc-300: #c4c4ce;
-  --color-zinc-400: #a3a3b3;
-  --color-zinc-500: #7d7d8e;
-  --color-zinc-600: #5c5c6b;
-  --color-zinc-700: #3a3a48;
-  --color-zinc-800: #24242f;
-  --color-zinc-900: #16161e;
-  --color-zinc-950: #0b0b10;
-  --color-neutral-300: #c4c4ce;
-  --color-neutral-400: #a3a3b3;
-  --color-neutral-500: #7d7d8e;
-  --color-neutral-950: #050508;
+  /* Neutral scale remapped to Obsidian Charcoal + Cool Slate ink */
+  --color-zinc-50: #fafafa;
+  --color-zinc-100: #f4f5f7;
+  --color-zinc-200: #e2e4ea;
+  --color-zinc-300: #c7cad3;
+  --color-zinc-400: #8b90a0;
+  --color-zinc-500: #646978;
+  --color-zinc-600: #464a57;
+  --color-zinc-700: #323642;
+  --color-zinc-800: #27272a;
+  --color-zinc-900: #18181b;
+  --color-zinc-950: #0e0f12;
+  --color-neutral-300: #c7cad3;
+  --color-neutral-400: #8b90a0;
+  --color-neutral-500: #646978;
+  --color-neutral-950: #111113;
+}
+
+/* Signature Midnight Cobalt atmospheric top glow + hairline vertical grid */
+@utility app-canvas {
+  background-color: var(--color-background);
+  background-image:
+    radial-gradient(
+      ellipse 78% 36% at 52% -8%,
+      rgba(38, 99, 235, 0.14),
+      rgba(30, 35, 49, 0.26) 44%,
+      transparent 76%
+    ),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
+  background-size:
+    100% 680px,
+    96px 100%;
+  background-repeat: no-repeat, repeat-x;
 }
 
 @utility glass-panel {
   background: var(--color-card);
-  border: 1px solid var(--color-line);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--color-line-strong);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 @utility glass-pill {
-  background: rgba(17, 17, 24, 0.72);
+  background: rgba(18, 18, 20, 0.88);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--color-line);
 }
 
-/* Signature Glia violet → cyan gradient text */
+/* Active cobalt elevation shadow */
+@utility cobalt-glow {
+  box-shadow:
+    0 0 0 1px rgba(96, 165, 250, 0.28),
+    0 6px 18px rgba(38, 99, 235, 0.34);
+}
+
+/* Signature Cobalt → Cyan gradient text */
 @utility text-signal {
-  background-image: linear-gradient(90deg, #7c5cff, #06b6d4);
+  background-image: linear-gradient(90deg, #3b83f6, #24d3ef);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
-/* Mono eyebrow label (10px uppercase) */
+/* Crisp uppercase section label (Dribbble WORKSPACE / PROJECTS style) */
 @utility eyebrow {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-family: var(--font-sans);
+  font-size: 11px;
   line-height: 1;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--color-muted-foreground);
+  color: var(--color-zinc-500);
 }
 
-/* Unified Glia dark skeleton block */
+/* Unified obsidian skeleton block */
 @utility skeleton-block {
   background-color: var(--color-elevated);
   animation: var(--animate-pulse);
@@ -139,6 +173,7 @@
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
   }
@@ -146,17 +181,17 @@
   h1,
   h2,
   h3 {
-    letter-spacing: -0.035em;
+    letter-spacing: -0.028em;
   }
 
-  /* Custom Plyr Dark Obsidian Theme */
+  /* Custom Plyr Cobalt Obsidian Theme */
   .plyr {
-    --plyr-color-main: #7c5cff;
-    --plyr-video-background: #000000;
-    --plyr-menu-background: rgba(17, 17, 24, 0.96);
-    --plyr-menu-color: #f4f4f5;
-    --plyr-menu-arrow-color: #a1a1aa;
-    --plyr-menu-back-border-color: rgba(255, 255, 255, 0.12);
+    --plyr-color-main: #2663eb;
+    --plyr-video-background: #090a0d;
+    --plyr-menu-background: rgba(18, 18, 20, 0.96);
+    --plyr-menu-color: #f4f5f7;
+    --plyr-menu-arrow-color: #8b90a0;
+    --plyr-menu-back-border-color: rgba(255, 255, 255, 0.08);
     --plyr-menu-back-border-shadow-color: transparent;
     --plyr-range-track-height: 6px;
     --plyr-range-thumb-height: 15px;
@@ -177,9 +212,9 @@ textarea:-webkit-autofill,
 select:-webkit-autofill {
   -webkit-text-fill-color: var(--color-foreground) !important;
   caret-color: var(--color-foreground) !important;
-  -webkit-box-shadow: 0 0 0 1000px var(--color-card) inset !important;
-  box-shadow: 0 0 0 1000px var(--color-card) inset !important;
-  background-color: var(--color-card) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--color-elevated) inset !important;
+  box-shadow: 0 0 0 1000px var(--color-elevated) inset !important;
+  background-color: var(--color-elevated) !important;
   transition: background-color 99999s ease-in-out 0s;
 }
 
@@ -188,12 +223,12 @@ input:autofill:focus {
   -webkit-text-fill-color: var(--color-foreground) !important;
   caret-color: var(--color-foreground) !important;
   -webkit-box-shadow:
-    0 0 0 1000px var(--color-card) inset,
-    0 0 0 2px rgba(124, 92, 255, 0.25) !important;
+    0 0 0 1000px var(--color-elevated) inset,
+    0 0 0 2px rgba(59, 131, 246, 0.3) !important;
   box-shadow:
-    0 0 0 1000px var(--color-card) inset,
-    0 0 0 2px rgba(124, 92, 255, 0.25) !important;
-  background-color: var(--color-card) !important;
+    0 0 0 1000px var(--color-elevated) inset,
+    0 0 0 2px rgba(59, 131, 246, 0.3) !important;
+  background-color: var(--color-elevated) !important;
 }
 
 /* Unlayered overrides so Plyr layout & menu rules beat plyr/dist/plyr.css regardless of chunk order */
@@ -205,16 +240,16 @@ input:autofill:focus {
   display: flex;
   flex-direction: column;
   max-width: calc(100vw - 24px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(46, 51, 64, 0.9);
   border-radius: 0.625rem;
-  background: rgba(17, 17, 24, 0.96);
+  background: rgba(18, 18, 20, 0.96);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.68);
 }
 
 .plyr .plyr__menu__container::after {
-  border-top-color: rgba(17, 17, 24, 0.96);
+  border-top-color: rgba(18, 18, 20, 0.96);
 }
 
 .plyr .plyr__menu__container > div {
@@ -259,7 +294,7 @@ input:autofill:focus {
 
 .plyr .plyr__menu__container .plyr__control:hover,
 .plyr .plyr__menu__container .plyr__control:focus-visible {
-  background: var(--plyr-color-main, #7c5cff);
+  background: var(--plyr-color-main, #2663eb);
   color: #ffffff;
 }
 
@@ -339,8 +374,8 @@ input:autofill:focus {
 }
 
 .plyr .plyr__menu__container .plyr__control[role='menuitemradio'][aria-checked='true']::before {
-  background: var(--plyr-color-main, #7c5cff);
-  border-color: var(--plyr-color-main, #7c5cff);
+  background: var(--plyr-color-main, #2663eb);
+  border-color: var(--plyr-color-main, #2663eb);
 }
 
 .plyr .plyr__menu__container .plyr__control[role='menuitemradio']::after {
@@ -352,9 +387,9 @@ input:autofill:focus {
   flex-shrink: 0;
   padding: 2px 5px;
   border-radius: 4px;
-  background: rgba(124, 92, 255, 0.22);
-  border: 1px solid rgba(124, 92, 255, 0.35);
-  color: #d2c8ff;
+  background: rgba(38, 99, 235, 0.22);
+  border: 1px solid rgba(59, 131, 246, 0.4);
+  color: #bfdbfe;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;

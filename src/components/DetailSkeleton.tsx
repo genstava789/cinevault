@@ -5,17 +5,17 @@ export function MovieCardSkeleton({ className }: { className?: string }) {
     <div
       aria-hidden="true"
       className={cn(
-        'flex flex-col overflow-hidden rounded-xl border border-line bg-card md:overflow-visible md:rounded-none md:border-0 md:bg-transparent',
+        'flex flex-col overflow-hidden rounded-xl border border-line bg-card',
         className
       )}
     >
-      <div className="aspect-[2/3] w-full skeleton-block md:rounded-lg md:ring-1 md:ring-white/8 md:ring-inset" />
-      <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5 md:px-0.5 md:pt-3 md:pb-0">
+      <div className="aspect-[2/3] w-full skeleton-block" />
+      <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5 sm:p-3">
         <div className="min-h-[2.25rem] space-y-1.5">
           <div className="h-3.5 w-4/5 skeleton-block rounded" />
           <div className="h-3.5 w-1/2 skeleton-block rounded" />
         </div>
-        <div className="h-4 w-13 skeleton-block rounded-[4px]" />
+        <div className="h-4 w-13 skeleton-block rounded-md" />
       </div>
     </div>
   );

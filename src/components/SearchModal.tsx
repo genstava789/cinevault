@@ -173,24 +173,24 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className="fixed inset-0 z-50 flex flex-col bg-card text-zinc-100 focus:outline-none"
+          className="fixed inset-0 z-50 flex flex-col app-canvas text-zinc-100 focus:outline-none"
         >
           <DialogPrimitive.Title className="sr-only">Pencarian LeviStream</DialogPrimitive.Title>
 
           {/* Top Search Bar */}
-          <div className="border-b border-line bg-card">
+          <div className="border-b border-line bg-sidebar/90 backdrop-blur-xl">
             <div className="mx-auto max-w-4xl px-3 py-3 sm:px-6">
               <form onSubmit={handleOpenFullResults} className="flex items-center gap-2 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => onOpenChange(false)}
                   aria-label="Kembali"
-                  className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
+                  className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-zinc-300 transition-colors hover:bg-nav-hover hover:text-white"
                 >
                   <ChevronLeft className="size-5" />
                 </button>
 
-                <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 transition-colors focus-within:border-indigo-500/60">
+                <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line-strong bg-elevated px-3 transition-all duration-150 focus-within:border-primary focus-within:bg-[#141720] focus-within:ring-2 focus-within:ring-primary/25 hover:border-zinc-600">
                   <Search className="size-4 shrink-0 text-zinc-400" />
                   <input
                     type="text"
@@ -257,10 +257,10 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       type="button"
                       onClick={() => setFilterType(opt.key)}
                       className={cn(
-                        'cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                        'cursor-pointer rounded-lg border px-3 py-1 text-xs font-medium transition-all duration-150',
                         filterType === opt.key
-                          ? 'border-indigo-400/50 bg-indigo-500/25 text-indigo-200'
-                          : 'border-line bg-white/4 text-zinc-400 hover:text-white'
+                          ? 'border-indigo-400/35 bg-primary-strong text-white shadow-[0_2px_10px_rgba(38,99,235,0.3)]'
+                          : 'border-line bg-elevated text-zinc-400 hover:border-line-strong hover:bg-surface-hover hover:text-white'
                       )}
                     >
                       {opt.label}
@@ -366,7 +366,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                             key={item.id}
                             type="button"
                             onClick={() => handleSelectResult(item)}
-                            className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-white/3 p-2.5 text-left transition-colors hover:border-white/15 hover:bg-white/7"
+                            className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-card p-2.5 text-left transition-all duration-150 hover:border-primary/50 hover:bg-elevated"
                           >
                             <div className="h-15 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
                               <PosterImage src={item.posterUrl} alt={item.title} compact />
@@ -427,7 +427,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       key={item.id}
                       type="button"
                       onClick={() => handleSelectResult(item)}
-                      className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-white/3 p-2.5 text-left transition-colors hover:border-white/15 hover:bg-white/7"
+                      className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-card p-2.5 text-left transition-all duration-150 hover:border-primary/50 hover:bg-elevated"
                     >
                       <div className="h-15 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
                         <PosterImage src={item.posterUrl} alt={item.title} compact />
