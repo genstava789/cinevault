@@ -91,7 +91,7 @@ function inferVideoMimeType(url: string): string {
   if (pathname.endsWith('.mpd')) return 'application/dash+xml';
   if (pathname.endsWith('.ogg') || pathname.endsWith('.ogv')) return 'video/ogg';
   if (pathname.endsWith('.mov')) return 'video/quicktime';
-  if (pathname.endsWith('.mkv')) return 'video/x-matroska';
+  if (pathname.endsWith('.mkv')) return 'video/mp4';
   return 'video/mp4';
 }
 
