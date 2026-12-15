@@ -37,6 +37,36 @@ export function stripMarkdownForSeo(markdown: string): string {
     .trim();
 }
 
+export function buildVideoSourceContentUrl(
+  workerBaseUrl: string | undefined,
+  mediaType: 'movie' | 'tv',
+  tmdbId: number,
+  slug: string | null,
+  season: number,
+  episode: number,
+  fallbackUrl: string,
+  serverNumber = 1
+): string {
+  const cleanBase = (workerBaseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleanBase || !/^https?:\/\//i.test(cleanBase)) {
+    return fallbackUrl;
+  }
+  const url = new URL(`${cleanBase}/v/${mediaType}/${tmdbId}`);
+  if (slug) {
+    url.searchParams.set('post', slug);
+  }
+  if (mediaType === 'tv') {
+    const safeSeason = Number.isInteger(season) && season > 0 ? season : 1;
+    const safeEpisode = Number.isInteger(episode) && episode > 0 ? episode : 1;
+    url.searchParams.set('season', String(safeSeason));
+    url.searchParams.set('ep', String(safeEpisode));
+  }
+  if (Number.isInteger(serverNumber) && serverNumber > 1) {
+    url.searchParams.set('server', String(serverNumber));
+  }
+  return url.toString();
+}
+
 export interface WatchPageSeoInput {
   mediaType: 'movie' | 'tv';
   tmdbId: number;
@@ -60,16 +90,23 @@ export interface WatchPageSeoInput {
  */
 export function buildWatchSeoConfig(input: WatchPageSeoInput): PageSeoConfig {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const slugQuery = input.resolvedSlug ? `?post=${encodeURIComponent(input.resolvedSlug)}` : '';
-  const canonicalPath = `/watch/${input.mediaType}/${input.tmdbId}${slugQuery}`;
-  const canonicalUrl = origin ? `${origin}${canonicalPath}` : canonicalPath;
-  const yearLabel = input.displayYear ? ` (${input.displayYear})` : '';
-  const epLabel =
+  const hasEpisode =
     input.mediaType === 'tv' &&
     Number.isInteger(input.seasonParam) &&
-    Number.isInteger(input.epParam)
-      ? ` Season ${input.seasonParam} Episode ${input.epParam}`
-      : '';
+    input.seasonParam > 0 &&
+    Number.isInteger(input.epParam) &&
+    input.epParam > 0;
+  const params = new URLSearchParams();
+  if (input.resolvedSlug) params.set('post', input.resolvedSlug);
+  if (hasEpisode) {
+    params.set('season', String(input.seasonParam));
+    params.set('ep', String(input.epParam));
+  }
+  const query = params.toString() ? `?${params.toString()}` : '';
+  const canonicalPath = `/watch/${input.mediaType}/${input.tmdbId}${query}`;
+  const canonicalUrl = origin ? `${origin}${canonicalPath}` : canonicalPath;
+  const yearLabel = input.displayYear ? ` (${input.displayYear})` : '';
+  const epLabel = hasEpisode ? ` Season ${input.seasonParam} Episode ${input.epParam}` : '';
   const title = input.hasWatchMetadata
     ? `Nonton ${input.displayTitle}${yearLabel}${epLabel} — ${SITE_NAME}`
     : `${input.displayTitle} — ${SITE_NAME}`;

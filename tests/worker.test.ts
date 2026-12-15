@@ -649,6 +649,7 @@ describe('Hono Worker API Integration', () => {
                     episode_number: 2,
                     title: 'Ep 2',
                     video_url: 'https://cdn.example.com/arcane/s1e2.m3u8',
+                    video_servers: JSON.stringify(['https://backup.example.com/arcane/s1e2.mp4']),
                   },
                 ] as T[],
               };
@@ -710,8 +711,55 @@ describe('Hono Worker API Integration', () => {
     );
     expect(tvSchemaMatch).not.toBeNull();
     const tvParsed = JSON.parse(tvSchemaMatch![1]) as Record<string, unknown>;
+    expect(tvParsed.name).toBe('Arcane - S1E2');
     expect(tvParsed.contentUrl).toBe(
       'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&ep=2'
+    );
+
+    const tvPathRes = await videoSourceWorker.fetch(
+      new Request('https://levistream-source.storage03.workers.dev/v/tv/94605/s1/e2?server=2'),
+      { DB: mockDb }
+    );
+    expect(tvPathRes.status).toBe(200);
+    const tvPathHtml = await tvPathRes.text();
+    expect(tvPathHtml).toContain('<title>Arcane - S1E2</title>');
+    expect(tvPathHtml).toContain(
+      '<source src="https://backup.example.com/arcane/s1e2.mp4" type="video/mp4" />'
+    );
+
+    const tvAliasRes = await videoSourceWorker.fetch(
+      new Request(
+        'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&episode=2'
+      ),
+      { DB: mockDb }
+    );
+    expect(tvAliasRes.status).toBe(200);
+    expect(await tvAliasRes.text()).toContain(
+      '<source src="https://cdn.example.com/arcane/s1e2.m3u8" type="application/x-mpegURL" />'
+    );
+
+    const mainWatchAliasRes = await app.request(
+      'https://cinevault.example.com/watch/tv/94605?post=arcane&episode=2&server=2',
+      {},
+      {
+        ...baseEnv,
+        DB: mockDb,
+        ASSETS: {
+          async fetch() {
+            return new Response('<html><head></head><body><div id="root"></div></body></html>');
+          },
+        } as unknown as Fetcher,
+        VIDEO_SOURCE_WORKER_URL: 'https://levistream-source.storage03.workers.dev',
+      }
+    );
+    const mainAliasHtml = await mainWatchAliasRes.text();
+    const aliasSchemaMatch = mainAliasHtml.match(
+      /<script type="application\/ld\+json" id="video-schema">([\s\S]*?)<\/script>/
+    );
+    expect(aliasSchemaMatch).not.toBeNull();
+    const aliasParsed = JSON.parse(aliasSchemaMatch![1]) as Record<string, unknown>;
+    expect(aliasParsed.contentUrl).toBe(
+      'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&ep=2&server=2'
     );
   });
 });

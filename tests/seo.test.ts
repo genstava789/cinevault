@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildVideoSourceContentUrl, buildWatchSeoConfig } from '../src/lib/seo';
 import app from '../worker/index';
 import type { Env } from '../worker/types';
 
@@ -99,10 +100,22 @@ function createSeoMockDb(): D1Database {
             return {
               results: [
                 {
+                  tmdb_id: 94605,
+                  slug: 'arcane',
                   season_number: 1,
                   episode_number: 1,
                   title: 'Welcome to the Playground',
                   video_url: 'https://cdn.example.com/arcane-s1e1.m3u8',
+                  created_at: '2026-11-20T09:00:00.000Z',
+                },
+                {
+                  tmdb_id: 94605,
+                  slug: 'arcane',
+                  season_number: 1,
+                  episode_number: 2,
+                  title: 'Some Mysteries Are Better Left Unsolved',
+                  video_url: 'https://cdn.example.com/arcane-s1e2.m3u8',
+                  created_at: '2026-11-21T09:00:00.000Z',
                 },
               ] as unknown as T[],
             };
@@ -150,6 +163,12 @@ describe('Google SEO: robots.txt, sitemap.xml, SSR meta & JSON-LD', () => {
       '<loc>https://cinevault.example.com/watch/movie/1034541?post=terrifier-3</loc>'
     );
     expect(xml).toContain('<loc>https://cinevault.example.com/watch/tv/94605?post=arcane</loc>');
+    expect(xml).toContain(
+      '<loc>https://cinevault.example.com/watch/tv/94605?post=arcane&amp;season=1&amp;ep=1</loc>'
+    );
+    expect(xml).toContain(
+      '<loc>https://cinevault.example.com/watch/tv/94605?post=arcane&amp;season=1&amp;ep=2</loc>'
+    );
     expect(xml).toContain('<lastmod>2026-11-29T10:00:00.000Z</lastmod>');
   });
 
@@ -243,5 +262,61 @@ describe('Google SEO: robots.txt, sitemap.xml, SSR meta & JSON-LD', () => {
     );
     expect(missingRes.status).toBe(200);
     expect(missingRes.headers.get('X-Robots-Tag')).toBe('noindex, nofollow');
+  });
+
+  it('keeps TV episode canonical, title, and VideoObject contentUrl synced per episode', async () => {
+    const res = await app.request(
+      'https://cinevault.example.com/watch/tv/94605?post=arcane&season=1&ep=2&t=45',
+      {},
+      seoEnv
+    );
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const head = html.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? '';
+    const body = html.match(/<body>([\s\S]*?)<\/body>/)?.[1] ?? '';
+
+    expect(head).toContain('<title>Nonton Arcane (2021) Season 1 Episode 2 — LeviStream</title>');
+    expect(head).toContain(
+      '<link rel="canonical" href="https://cinevault.example.com/watch/tv/94605?post=arcane&amp;season=1&amp;ep=2" />'
+    );
+    expect(head).toContain('<meta property="og:type" content="video.tv_show" />');
+
+    const schemaMatch = body.match(
+      /<script type="application\/ld\+json" id="video-schema">([\s\S]*?)<\/script>/
+    );
+    expect(schemaMatch).not.toBeNull();
+    const parsed = JSON.parse(schemaMatch![1]) as Record<string, unknown>;
+    expect(parsed.name).toBe('Arcane (2021) - S1E2');
+    expect(parsed.contentUrl).toBe(
+      'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&ep=2'
+    );
+
+    const clientSeo = buildWatchSeoConfig({
+      mediaType: 'tv',
+      tmdbId: 94605,
+      resolvedSlug: 'arcane',
+      displayTitle: 'Arcane',
+      displayYear: '2021',
+      seasonParam: 1,
+      epParam: 2,
+      hasWatchMetadata: true,
+    });
+    expect(clientSeo.title).toBe('Nonton Arcane (2021) Season 1 Episode 2 — LeviStream');
+    expect(clientSeo.canonicalPath).toBe('/watch/tv/94605?post=arcane&season=1&ep=2');
+
+    expect(
+      buildVideoSourceContentUrl(
+        'https://levistream-source.storage03.workers.dev/',
+        'tv',
+        94605,
+        'arcane',
+        1,
+        2,
+        'https://cinevault.example.com/watch/tv/94605',
+        2
+      )
+    ).toBe(
+      'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&ep=2&server=2'
+    );
   });
 });

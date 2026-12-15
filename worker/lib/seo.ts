@@ -23,6 +23,16 @@ export interface SitemapPostEntry {
   published_at?: string | null;
 }
 
+export interface SitemapEpisodeEntry {
+  tmdb_id: number;
+  slug: string;
+  season_number: number;
+  episode_number: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+  published_at?: string | null;
+}
+
 export function escapeXml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -98,9 +108,14 @@ function toValidIsoDate(candidate: string | null | undefined): string | null {
 }
 
 /**
- * Builds an XML sitemap covering static indexable routes and all published CMS watch URLs.
+ * Builds an XML sitemap covering static indexable routes, all published CMS watch URLs,
+ * and individual published TV episode watch URLs.
  */
-export function buildSitemapXml(origin: string, posts: readonly SitemapPostEntry[]): string {
+export function buildSitemapXml(
+  origin: string,
+  posts: readonly SitemapPostEntry[],
+  episodes: readonly SitemapEpisodeEntry[] = []
+): string {
   const cleanOrigin = normalizeOrigin(origin);
   const staticUrls: {
     loc: string;
@@ -114,6 +129,7 @@ export function buildSitemapXml(origin: string, posts: readonly SitemapPostEntry
     { loc: `${cleanOrigin}/request`, changefreq: 'daily', priority: '0.6' },
   ];
 
+  const seenLocs = new Set<string>(staticUrls.map((item) => item.loc));
   const entries: string[] = staticUrls.map(
     (item) =>
       `  <url>\n    <loc>${escapeXml(item.loc)}</loc>\n    <changefreq>${item.changefreq}</changefreq>\n    <priority>${item.priority}</priority>\n  </url>`
@@ -123,6 +139,8 @@ export function buildSitemapXml(origin: string, posts: readonly SitemapPostEntry
     if (!Number.isInteger(post.tmdb_id) || post.tmdb_id <= 0) continue;
     const slugQuery = post.slug ? `?post=${encodeURIComponent(post.slug)}` : '';
     const loc = `${cleanOrigin}/watch/${post.media_type}/${post.tmdb_id}${slugQuery}`;
+    if (seenLocs.has(loc)) continue;
+    seenLocs.add(loc);
     const lastmod = toValidIsoDate(post.updated_at || post.published_at);
     const changefreq = post.media_type === 'tv' ? 'daily' : 'weekly';
     const lines = [
@@ -131,6 +149,36 @@ export function buildSitemapXml(origin: string, posts: readonly SitemapPostEntry
       ...(lastmod ? [`    <lastmod>${escapeXml(lastmod)}</lastmod>`] : []),
       `    <changefreq>${changefreq}</changefreq>`,
       '    <priority>0.8</priority>',
+      '  </url>',
+    ];
+    entries.push(lines.join('\n'));
+  }
+
+  for (const ep of episodes) {
+    if (
+      !Number.isInteger(ep.tmdb_id) ||
+      ep.tmdb_id <= 0 ||
+      !Number.isInteger(ep.season_number) ||
+      ep.season_number <= 0 ||
+      !Number.isInteger(ep.episode_number) ||
+      ep.episode_number <= 0
+    ) {
+      continue;
+    }
+    const params = new URLSearchParams();
+    if (ep.slug) params.set('post', ep.slug);
+    params.set('season', String(ep.season_number));
+    params.set('ep', String(ep.episode_number));
+    const loc = `${cleanOrigin}/watch/tv/${ep.tmdb_id}?${params.toString()}`;
+    if (seenLocs.has(loc)) continue;
+    seenLocs.add(loc);
+    const lastmod = toValidIsoDate(ep.created_at || ep.updated_at || ep.published_at);
+    const lines = [
+      '  <url>',
+      `    <loc>${escapeXml(loc)}</loc>`,
+      ...(lastmod ? [`    <lastmod>${escapeXml(lastmod)}</lastmod>`] : []),
+      '    <changefreq>weekly</changefreq>',
+      '    <priority>0.7</priority>',
       '  </url>',
     ];
     entries.push(lines.join('\n'));
@@ -338,8 +386,22 @@ export interface WatchSeoInput {
  */
 export function buildWatchSeoMetadata(input: WatchSeoInput): SeoMetadata {
   const cleanOrigin = normalizeOrigin(input.origin);
-  const slugQuery = input.slug ? `?post=${encodeURIComponent(input.slug)}` : '';
-  const canonicalUrl = `${cleanOrigin}/watch/${input.mediaType}/${input.tmdbId}${slugQuery}`;
+  const parsedSeason = input.season ? Number.parseInt(input.season, 10) : Number.NaN;
+  const parsedEpisode = input.episode ? Number.parseInt(input.episode, 10) : Number.NaN;
+  const normalizedSeason =
+    Number.isInteger(parsedSeason) && parsedSeason > 0 ? String(parsedSeason) : null;
+  const normalizedEpisode =
+    Number.isInteger(parsedEpisode) && parsedEpisode > 0 ? String(parsedEpisode) : null;
+  const hasEpisode = input.mediaType === 'tv' && Boolean(normalizedSeason && normalizedEpisode);
+
+  const canonicalParams = new URLSearchParams();
+  if (input.slug) canonicalParams.set('post', input.slug);
+  if (hasEpisode && normalizedSeason && normalizedEpisode) {
+    canonicalParams.set('season', normalizedSeason);
+    canonicalParams.set('ep', normalizedEpisode);
+  }
+  const canonicalQuery = canonicalParams.toString() ? `?${canonicalParams.toString()}` : '';
+  const canonicalUrl = `${cleanOrigin}/watch/${input.mediaType}/${input.tmdbId}${canonicalQuery}`;
 
   if (!input.hasMetadata) {
     return {
@@ -354,8 +416,8 @@ export function buildWatchSeoMetadata(input: WatchSeoInput): SeoMetadata {
 
   const yearLabel = input.releaseYear ? ` (${input.releaseYear})` : '';
   const epLabel =
-    input.mediaType === 'tv' && input.season && input.episode
-      ? ` Season ${input.season} Episode ${input.episode}`
+    hasEpisode && normalizedSeason && normalizedEpisode
+      ? ` Season ${normalizedSeason} Episode ${normalizedEpisode}`
       : '';
   const title = `Nonton ${input.title}${yearLabel}${epLabel} — ${SITE_NAME}`;
 

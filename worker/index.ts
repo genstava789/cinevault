@@ -67,6 +67,7 @@ import {
   buildStaticRouteSeoMetadata,
   buildWatchSeoMetadata,
   injectSeoIntoHtml,
+  type SitemapEpisodeEntry,
   type SitemapPostEntry,
 } from './lib/seo';
 import {
@@ -6215,14 +6216,24 @@ async function fetchTmdbWatchMeta(
       first_air_date?: string;
       runtime?: number | null;
       episode_run_time?: number[];
+      last_episode_to_air?: { runtime?: number | null } | null;
+      next_episode_to_air?: { runtime?: number | null } | null;
       backdrop_path?: string | null;
       poster_path?: string | null;
     };
     const releaseDate = data.release_date || data.first_air_date || null;
     const releaseYear = releaseDate && releaseDate.length >= 4 ? releaseDate.slice(0, 4) : null;
     const runtimeMinutes =
-      data.runtime ??
-      (Array.isArray(data.episode_run_time) ? (data.episode_run_time[0] ?? null) : null);
+      (typeof data.runtime === 'number' && data.runtime > 0 ? data.runtime : null) ??
+      (Array.isArray(data.episode_run_time)
+        ? (data.episode_run_time.find((v) => typeof v === 'number' && v > 0) ?? null)
+        : null) ??
+      (typeof data.last_episode_to_air?.runtime === 'number' && data.last_episode_to_air.runtime > 0
+        ? data.last_episode_to_air.runtime
+        : null) ??
+      (typeof data.next_episode_to_air?.runtime === 'number' && data.next_episode_to_air.runtime > 0
+        ? data.next_episode_to_air.runtime
+        : null);
 
     return {
       title: (data.title || data.name || '').trim() || `TMDB #${tmdbId}`,
@@ -6302,6 +6313,35 @@ async function fetchSpaIndexHtml(c: Context<{ Bindings: Env }>): Promise<Respons
   return c.env.ASSETS.fetch(c.req.raw);
 }
 
+function resolvePositiveIntParam(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function resolveWatchEpisode(
+  episodes: readonly EpisodeRecord[],
+  seasonNum: number | null,
+  epNum: number | null
+): EpisodeRecord | null {
+  if (episodes.length === 0) return null;
+  if (seasonNum !== null && epNum !== null) {
+    const exact = episodes.find(
+      (ep) => ep.season_number === seasonNum && ep.episode_number === epNum
+    );
+    if (exact) return exact;
+  }
+  if (seasonNum !== null) {
+    const bySeason = episodes.find((ep) => ep.season_number === seasonNum);
+    if (bySeason) return bySeason;
+  }
+  if (epNum !== null) {
+    const byEp = episodes.find((ep) => ep.episode_number === epNum);
+    if (byEp) return byEp;
+  }
+  return episodes.find((ep) => isSafeHttpUrl(ep.video_url)) ?? episodes[0] ?? null;
+}
+
 function buildVideoSourceContentUrl(
   workerBaseUrl: string,
   mediaType: MediaType,
@@ -6309,7 +6349,8 @@ function buildVideoSourceContentUrl(
   slug: string | null,
   season: string | null,
   episode: string | null,
-  fallbackUrl: string
+  fallbackUrl: string,
+  server?: string | null
 ): string {
   const cleanBase = workerBaseUrl.trim().replace(/\/+$/, '');
   if (!cleanBase || !isSafeHttpUrl(cleanBase)) {
@@ -6324,6 +6365,10 @@ function buildVideoSourceContentUrl(
     if (season) target.searchParams.set('season', season);
     if (episode) target.searchParams.set('ep', episode);
   }
+  const serverNum = resolvePositiveIntParam(server);
+  if (serverNum !== null && serverNum > 1) {
+    target.searchParams.set('server', String(serverNum));
+  }
   return target.toString();
 }
 
@@ -6336,24 +6381,38 @@ app.get('/robots.txt', (c) => {
 app.get('/sitemap.xml', async (c) => {
   const origin = new URL(c.req.url).origin;
   let posts: SitemapPostEntry[] = [];
+  let episodes: SitemapEpisodeEntry[] = [];
   if (c.env.DB) {
     try {
       const nowIso = new Date().toISOString();
-      const rows = await c.env.DB.prepare(
-        `SELECT tmdb_id, media_type, slug, updated_at, published_at
-         FROM posts
-         WHERE status = 'published' AND published_at <= ?
-         ORDER BY published_at DESC
-         LIMIT 5000`
-      )
-        .bind(nowIso)
-        .all<SitemapPostEntry>();
-      posts = rows.results ?? [];
+      const [postRows, episodeRows] = await Promise.all([
+        c.env.DB.prepare(
+          `SELECT tmdb_id, media_type, slug, updated_at, published_at
+           FROM posts
+           WHERE status = 'published' AND published_at <= ?
+           ORDER BY published_at DESC
+           LIMIT 5000`
+        )
+          .bind(nowIso)
+          .all<SitemapPostEntry>(),
+        c.env.DB.prepare(
+          `SELECT p.tmdb_id, p.slug, e.season_number, e.episode_number, e.created_at, p.updated_at, p.published_at
+           FROM episodes e
+           INNER JOIN posts p ON p.id = e.post_id
+           WHERE p.media_type = 'tv' AND p.status = 'published' AND p.published_at <= ?
+           ORDER BY p.published_at DESC, e.season_number ASC, e.episode_number ASC
+           LIMIT 10000`
+        )
+          .bind(nowIso)
+          .all<SitemapEpisodeEntry>(),
+      ]);
+      posts = postRows.results ?? [];
+      episodes = episodeRows.results ?? [];
     } catch (err) {
       console.error('GET /sitemap.xml DB error:', err);
     }
   }
-  return new Response(buildSitemapXml(origin, posts), {
+  return new Response(buildSitemapXml(origin, posts, episodes), {
     status: 200,
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
@@ -6387,7 +6446,8 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
   const mediaType: MediaType = rawType;
   const postParam = c.req.query('post')?.trim() || null;
   const seasonParam = c.req.query('season')?.trim() || null;
-  const episodeParam = c.req.query('ep')?.trim() || null;
+  const episodeParam = c.req.query('ep')?.trim() || c.req.query('episode')?.trim() || null;
+  const serverParam = c.req.query('server')?.trim() || null;
 
   const [post, tmdbMeta, videoSourceWorkerUrl] = await Promise.all([
     c.env.DB
@@ -6412,7 +6472,6 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
 
   const title = post?.title || tmdbMeta?.title || `TMDB #${tmdbId}`;
   const releaseYear = post?.release_year || tmdbMeta?.releaseYear || null;
-  const name = releaseYear ? `${title} (${releaseYear})` : title;
   const uploadDate = toIsoUploadDate(post?.published_at, tmdbMeta?.releaseDate, releaseYear);
   const duration = formatIsoDuration(tmdbMeta?.runtimeMinutes ?? null);
   const thumbnail =
@@ -6423,11 +6482,22 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     '';
 
   const resolvedSlug = post?.slug || postParam;
-  const firstEpisode = post?.episodes?.[0];
+  const requestedSeason = resolvePositiveIntParam(seasonParam);
+  const requestedEpisode = resolvePositiveIntParam(episodeParam);
+  const matchedEpisode =
+    mediaType === 'tv'
+      ? resolveWatchEpisode(post?.episodes ?? [], requestedSeason, requestedEpisode)
+      : null;
   const resolvedSeason =
-    mediaType === 'tv' ? seasonParam || String(firstEpisode?.season_number ?? 1) : null;
+    mediaType === 'tv' ? String(requestedSeason ?? matchedEpisode?.season_number ?? 1) : null;
   const resolvedEpisode =
-    mediaType === 'tv' ? episodeParam || String(firstEpisode?.episode_number ?? 1) : null;
+    mediaType === 'tv' ? String(requestedEpisode ?? matchedEpisode?.episode_number ?? 1) : null;
+
+  const baseVideoName = releaseYear ? `${title} (${releaseYear})` : title;
+  const name =
+    mediaType === 'tv' && resolvedSeason && resolvedEpisode
+      ? `${baseVideoName} - S${resolvedSeason}E${resolvedEpisode}`
+      : baseVideoName;
 
   const contentUrl = buildVideoSourceContentUrl(
     videoSourceWorkerUrl,
@@ -6436,7 +6506,8 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     resolvedSlug,
     resolvedSeason,
     resolvedEpisode,
-    c.req.url
+    c.req.url,
+    serverParam
   );
 
   const schemaPayload = {
@@ -6449,6 +6520,9 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     thumbnailUrl: thumbnail ? [thumbnail] : [],
     contentUrl,
   };
+
+  const hasExplicitEpisode =
+    mediaType === 'tv' && (requestedSeason !== null || requestedEpisode !== null);
 
   const seoMeta = buildWatchSeoMetadata({
     origin: reqUrl.origin,
@@ -6464,8 +6538,8 @@ app.get('/watch/:mediaType/:tmdbId', async (c) => {
     genres: tmdbMeta?.genres ?? [],
     voteAverage: tmdbMeta?.voteAverage ?? post?.vote_average ?? null,
     resolution: post?.resolution ?? null,
-    season: seasonParam,
-    episode: episodeParam,
+    season: hasExplicitEpisode ? resolvedSeason : null,
+    episode: hasExplicitEpisode ? resolvedEpisode : null,
     hasMetadata: true,
   });
 

@@ -11,6 +11,7 @@ interface PostRow {
   title: string;
   slug: string;
   video_url: string;
+  video_servers?: string | null;
   thumbnail_url: string;
   backdrop_url: string | null;
 }
@@ -20,6 +21,7 @@ interface EpisodeRow {
   episode_number: number;
   title: string | null;
   video_url: string;
+  video_servers?: string | null;
 }
 
 function isSafeHttpUrl(raw: unknown): raw is string {
@@ -32,6 +34,41 @@ function isSafeHttpUrl(raw: unknown): raw is string {
   } catch {
     return false;
   }
+}
+
+function parseVideoServers(raw: string | null | undefined): string[] {
+  if (!raw || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => isSafeHttpUrl(item))
+      .map((item) => item.trim())
+      .slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+function pickServerVideoUrl(
+  primaryUrl: string | null | undefined,
+  rawServers: string | null | undefined,
+  serverParam: string | null
+): string {
+  const candidates: string[] = [];
+  if (isSafeHttpUrl(primaryUrl)) {
+    candidates.push(primaryUrl.trim());
+  }
+  for (const backup of parseVideoServers(rawServers)) {
+    candidates.push(backup);
+  }
+  if (candidates.length === 0) return '';
+
+  const parsedServer = serverParam ? Number.parseInt(serverParam, 10) : Number.NaN;
+  if (Number.isInteger(parsedServer) && parsedServer >= 1 && parsedServer <= candidates.length) {
+    return candidates[parsedServer - 1];
+  }
+  return candidates[0];
 }
 
 function escapeHtmlText(value: string): string {
@@ -79,13 +116,51 @@ function renderNotFoundHtml(title = 'Video Tidak Tersedia'): Response {
   });
 }
 
+interface ParsedVideoRoute {
+  mediaType: MediaType;
+  rawId: string;
+  seasonFromPath: string | null;
+  episodeFromPath: string | null;
+}
+
+function safeDecodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return raw.trim();
+  }
+}
+
+function parseVideoRoute(pathname: string): ParsedVideoRoute | null {
+  const tvSegmentMatch = pathname.match(/^\/v\/tv\/([^/]+)\/s?(\d+)\/e?(\d+)\/?$/i);
+  if (tvSegmentMatch) {
+    return {
+      mediaType: 'tv',
+      rawId: safeDecodeSegment(tvSegmentMatch[1]),
+      seasonFromPath: tvSegmentMatch[2],
+      episodeFromPath: tvSegmentMatch[3],
+    };
+  }
+
+  const baseMatch = pathname.match(/^\/v\/(movie|tv)\/([^/]+)\/?$/i);
+  if (!baseMatch) return null;
+
+  return {
+    mediaType: baseMatch[1].toLowerCase() === 'tv' ? 'tv' : 'movie',
+    rawId: safeDecodeSegment(baseMatch[2]),
+    seasonFromPath: null,
+    episodeFromPath: null,
+  };
+}
+
 async function resolvePostAndVideo(
   db: D1Database,
   mediaType: MediaType,
   rawId: string,
   postParam: string | null,
   seasonParam: string | null,
-  episodeParam: string | null
+  episodeParam: string | null,
+  serverParam: string | null
 ): Promise<{ title: string; posterUrl: string; videoUrl: string } | null> {
   const nowIso = new Date().toISOString();
   let post: PostRow | null = null;
@@ -94,12 +169,12 @@ async function resolvePostAndVideo(
     const isNumericPost = /^\d+$/.test(postParam);
     post = await db
       .prepare(
-        `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url
+        `SELECT id, tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url, backdrop_url
          FROM posts
-         WHERE ${isNumericPost ? 'id = ?' : 'slug = ?'} AND status = 'published' AND published_at <= ?
+         WHERE ${isNumericPost ? 'id = ?' : 'slug = ?'} AND media_type = ? AND status = 'published' AND published_at <= ?
          LIMIT 1`
       )
-      .bind(isNumericPost ? Number(postParam) : postParam, nowIso)
+      .bind(isNumericPost ? Number(postParam) : postParam, mediaType, nowIso)
       .first<PostRow>();
   }
 
@@ -108,7 +183,7 @@ async function resolvePostAndVideo(
       const numericId = Number.parseInt(rawId, 10);
       post = await db
         .prepare(
-          `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url
+          `SELECT id, tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url, backdrop_url
            FROM posts
            WHERE tmdb_id = ? AND media_type = ? AND status = 'published' AND published_at <= ?
            ORDER BY published_at DESC
@@ -120,7 +195,7 @@ async function resolvePostAndVideo(
       if (!post) {
         post = await db
           .prepare(
-            `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url
+            `SELECT id, tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url, backdrop_url
              FROM posts
              WHERE id = ? AND media_type = ? AND status = 'published' AND published_at <= ?
              LIMIT 1`
@@ -131,7 +206,7 @@ async function resolvePostAndVideo(
     } else {
       post = await db
         .prepare(
-          `SELECT id, tmdb_id, media_type, title, slug, video_url, thumbnail_url, backdrop_url
+          `SELECT id, tmdb_id, media_type, title, slug, video_url, video_servers, thumbnail_url, backdrop_url
            FROM posts
            WHERE slug = ? AND media_type = ? AND status = 'published' AND published_at <= ?
            LIMIT 1`
@@ -144,12 +219,12 @@ async function resolvePostAndVideo(
   if (!post) return null;
 
   let displayTitle = post.title;
-  let resolvedVideoUrl = isSafeHttpUrl(post.video_url) ? post.video_url.trim() : '';
+  let resolvedVideoUrl = pickServerVideoUrl(post.video_url, post.video_servers, serverParam);
 
   if (post.media_type === 'tv') {
     const epRes = await db
       .prepare(
-        `SELECT season_number, episode_number, title, video_url
+        `SELECT season_number, episode_number, title, video_url, video_servers
          FROM episodes
          WHERE post_id = ?
          ORDER BY season_number ASC, episode_number ASC`
@@ -173,11 +248,22 @@ async function resolvePostAndVideo(
             ? episodes.find((ep) => ep.season_number === seasonNum)
             : hasEpisode
               ? episodes.find((ep) => ep.episode_number === episodeNum)
-              : undefined) ?? episodes[0];
+              : undefined) ??
+        episodes.find((ep) =>
+          Boolean(pickServerVideoUrl(ep.video_url, ep.video_servers, serverParam))
+        ) ??
+        episodes[0];
 
-      if (matched && isSafeHttpUrl(matched.video_url)) {
-        resolvedVideoUrl = matched.video_url.trim();
-        displayTitle = `${post.title} - S${matched.season_number}E${matched.episode_number}`;
+      if (matched) {
+        const epVideoUrl = pickServerVideoUrl(
+          matched.video_url,
+          matched.video_servers,
+          serverParam
+        );
+        if (epVideoUrl) {
+          resolvedVideoUrl = epVideoUrl;
+          displayTitle = `${post.title} - S${matched.season_number}E${matched.episode_number}`;
+        }
       }
     }
   }
@@ -213,8 +299,8 @@ export default {
       });
     }
 
-    const match = url.pathname.match(/^\/v\/(movie|tv)\/([^/]+)\/?$/i);
-    if (!match) {
+    const parsedRoute = parseVideoRoute(url.pathname);
+    if (!parsedRoute || !parsedRoute.rawId) {
       return renderNotFoundHtml();
     }
 
@@ -222,19 +308,22 @@ export default {
       return renderNotFoundHtml('Database D1 Belum Terhubung');
     }
 
-    const mediaType: MediaType = match[1].toLowerCase() === 'tv' ? 'tv' : 'movie';
-    const rawId = decodeURIComponent(match[2]).trim();
     const postParam = url.searchParams.get('post')?.trim() || null;
-    const seasonParam = url.searchParams.get('season')?.trim() || null;
-    const episodeParam = url.searchParams.get('ep')?.trim() || null;
+    const seasonParam = url.searchParams.get('season')?.trim() || parsedRoute.seasonFromPath;
+    const episodeParam =
+      url.searchParams.get('ep')?.trim() ||
+      url.searchParams.get('episode')?.trim() ||
+      parsedRoute.episodeFromPath;
+    const serverParam = url.searchParams.get('server')?.trim() || null;
 
     const resolved = await resolvePostAndVideo(
       env.DB,
-      mediaType,
-      rawId,
+      parsedRoute.mediaType,
+      parsedRoute.rawId,
       postParam,
       seasonParam,
-      episodeParam
+      episodeParam,
+      serverParam
     );
 
     if (!resolved) {

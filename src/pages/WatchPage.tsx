@@ -59,7 +59,7 @@ import {
   getEpisodePageCount,
   getPagedEpisodes,
 } from '@/lib/episodePagination';
-import { buildWatchSeoConfig, usePageSeo } from '@/lib/seo';
+import { buildVideoSourceContentUrl, buildWatchSeoConfig, usePageSeo } from '@/lib/seo';
 import { fetchHeroSlideAssets, fetchMediaDetails, fetchTmdbSeasonEpisodes } from '@/lib/tmdb';
 import { openAuthPrompt, showToast } from '@/lib/uiPrompt';
 import { cn, formatFullDateTime } from '@/lib/utils';
@@ -119,28 +119,22 @@ function toIsoUploadDate(
   return null;
 }
 
-function buildVideoSourceContentUrl(
-  workerBaseUrl: string | undefined,
-  mediaType: MediaType,
-  tmdbId: number,
-  slug: string | null,
-  season: number,
-  episode: number,
-  fallbackUrl: string
-): string {
-  const cleanBase = (workerBaseUrl || '').trim().replace(/\/+$/, '');
-  if (!cleanBase || !/^https?:\/\//i.test(cleanBase)) {
-    return fallbackUrl;
+function readInitialVideoSourceWorkerBase(): string {
+  if (typeof document === 'undefined') return '';
+  const el = document.getElementById('video-schema');
+  const raw = el?.textContent?.trim();
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw) as { contentUrl?: unknown };
+    if (typeof parsed.contentUrl !== 'string') return '';
+    const parsedUrl = new URL(parsed.contentUrl);
+    if (/^\/v\/(movie|tv)\//i.test(parsedUrl.pathname)) {
+      return parsedUrl.origin;
+    }
+  } catch {
+    // Ignore malformed JSON-LD
   }
-  const url = new URL(`${cleanBase}/v/${mediaType}/${tmdbId}`);
-  if (slug) {
-    url.searchParams.set('post', slug);
-  }
-  if (mediaType === 'tv') {
-    url.searchParams.set('season', String(season));
-    url.searchParams.set('ep', String(episode));
-  }
-  return url.toString();
+  return '';
 }
 
 function EpisodeStepButton({
@@ -182,13 +176,17 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const postSlug = searchParams.get('post');
   const seasonParam = Number.parseInt(searchParams.get('season') || '', 10);
-  const epParam = Number.parseInt(searchParams.get('ep') || '', 10);
+  const epParam = Number.parseInt(searchParams.get('ep') || searchParams.get('episode') || '', 10);
+  const serverParam = Number.parseInt(searchParams.get('server') || '', 10);
   const timeParam = Number.parseInt(searchParams.get('t') || '', 10);
 
-  const [selectedServerIndex, setSelectedServerIndex] = useState<number>(0);
+  const [ssrVideoSourceWorkerUrl] = useState<string>(readInitialVideoSourceWorkerBase);
+  const [selectedServerIndex, setSelectedServerIndex] = useState<number>(() =>
+    Number.isInteger(serverParam) && serverParam > 1 ? serverParam - 1 : 0
+  );
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [activeEpisodeKey, setActiveEpisodeKey] = useState<string | null>(null);
@@ -373,9 +371,11 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
       );
       if (found) return found;
     }
-    if (Number.isInteger(seasonParam) && Number.isInteger(epParam)) {
+    if (Number.isInteger(epParam) && epParam > 0) {
+      const targetSeason =
+        Number.isInteger(seasonParam) && seasonParam > 0 ? seasonParam : currentSeason;
       const fromUrl = displayEpisodes.find(
-        (ep) => ep.seasonNumber === seasonParam && ep.episodeNumber === epParam
+        (ep) => ep.seasonNumber === targetSeason && ep.episodeNumber === epParam
       );
       if (fromUrl) return fromUrl;
     }
@@ -388,7 +388,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
       if (fromHistory) return fromHistory;
     }
     return displayEpisodes.find((ep) => Boolean(ep.videoUrl)) ?? displayEpisodes[0];
-  }, [displayEpisodes, activeEpisodeKey, seasonParam, epParam, savedHistoryItem]);
+  }, [displayEpisodes, activeEpisodeKey, seasonParam, epParam, currentSeason, savedHistoryItem]);
 
   const totalEpisodePages = getEpisodePageCount(displayEpisodes.length, EPISODES_PER_PAGE);
   const defaultEpisodePage = activeEpisode
@@ -515,24 +515,108 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
     mediaType === 'tv'
       ? (activeEpisode?.runtimeMinutes ?? detail?.runtimeMinutes ?? null)
       : (detail?.runtimeMinutes ?? null);
-  const schemaTitle = displayYear ? `${displayTitle} (${displayYear})` : displayTitle;
+  const baseSchemaTitle = displayYear ? `${displayTitle} (${displayYear})` : displayTitle;
+  const resolvedSlug = cmsPost?.slug || postSlug || null;
+  const resolvedSeason = activeEpisode?.seasonNumber ?? currentSeason;
+  const resolvedEpisode =
+    activeEpisode?.episodeNumber ?? (Number.isInteger(epParam) && epParam > 0 ? epParam : 1);
+  const schemaTitle =
+    mediaType === 'tv'
+      ? `${baseSchemaTitle} - S${resolvedSeason}E${resolvedEpisode}`
+      : baseSchemaTitle;
   const schemaThumbnail = toHighResThumbnailUrl(displayBackdrop || displayPoster);
   const schemaUploadDate = toIsoUploadDate(cmsPost?.published_at, detail?.releaseDate, displayYear);
   const schemaDuration = formatIsoDuration(activeRuntimeMinutes);
-  const videoSourceWorkerUrl = appConfigQuery.data?.video_source_worker_url;
-  const resolvedSlug = cmsPost?.slug || postSlug || null;
-  const resolvedSeason = activeEpisode?.seasonNumber ?? currentSeason;
-  const resolvedEpisode = activeEpisode?.episodeNumber ?? 1;
+  const videoSourceWorkerUrl =
+    appConfigQuery.data?.video_source_worker_url || ssrVideoSourceWorkerUrl;
+  const isVideoSourceConfigReady = Boolean(videoSourceWorkerUrl) || !appConfigQuery.isLoading;
+
+  const syncEpisodeUrl = useCallback(
+    (
+      seasonNum: number,
+      epNum: number,
+      options?: { clearResume?: boolean; serverIndex?: number }
+    ) => {
+      if (mediaType !== 'tv') return;
+      if (!Number.isInteger(seasonNum) || seasonNum <= 0) return;
+      if (!Number.isInteger(epNum) || epNum <= 0) return;
+
+      if (cmsPost?.slug && !postSlug) {
+        queryClient.setQueryData(['cms-post', cmsPost.slug], cmsPost);
+      }
+
+      const next = new URLSearchParams(searchParams);
+      const targetSlug = cmsPost?.slug || postSlug;
+      if (targetSlug) {
+        next.set('post', targetSlug);
+      }
+      next.set('season', String(seasonNum));
+      next.set('ep', String(epNum));
+      next.delete('episode');
+      if (options?.clearResume) {
+        next.delete('t');
+      }
+      if (options?.serverIndex !== undefined) {
+        if (options.serverIndex > 0) {
+          next.set('server', String(options.serverIndex + 1));
+        } else {
+          next.delete('server');
+        }
+      }
+
+      if (next.toString() !== searchParams.toString()) {
+        setSearchParams(next, { replace: true });
+      }
+    },
+    [mediaType, cmsPost, postSlug, queryClient, searchParams, setSearchParams]
+  );
+
+  const syncServerUrl = useCallback(
+    (serverIndex: number) => {
+      const next = new URLSearchParams(searchParams);
+      if (serverIndex > 0) {
+        next.set('server', String(serverIndex + 1));
+      } else {
+        next.delete('server');
+      }
+      if (next.toString() !== searchParams.toString()) {
+        setSearchParams(next, { replace: true });
+      }
+    },
+    [searchParams, setSearchParams]
+  );
+
+  useEffect(() => {
+    if (mediaType !== 'tv' || isInitialLoading || !activeEpisode) return;
+    const urlSeason = Number.parseInt(searchParams.get('season') || '', 10);
+    const urlEp = Number.parseInt(searchParams.get('ep') || '', 10);
+    const hasLegacyEpisodeParam = searchParams.has('episode');
+    if (
+      urlSeason !== activeEpisode.seasonNumber ||
+      urlEp !== activeEpisode.episodeNumber ||
+      hasLegacyEpisodeParam
+    ) {
+      syncEpisodeUrl(activeEpisode.seasonNumber, activeEpisode.episodeNumber);
+    }
+  }, [mediaType, isInitialLoading, activeEpisode, searchParams, syncEpisodeUrl]);
 
   const hasWatchMetadata = Boolean(cmsPost || (detail && !isDetailFallback));
+  const seoSeason =
+    mediaType === 'tv' && (activeEpisode || Number.isInteger(seasonParam))
+      ? resolvedSeason
+      : Number.NaN;
+  const seoEpisode =
+    mediaType === 'tv' && (activeEpisode || Number.isInteger(epParam))
+      ? resolvedEpisode
+      : Number.NaN;
   const watchSeo = buildWatchSeoConfig({
     mediaType,
     tmdbId,
     resolvedSlug,
     displayTitle,
     displayYear,
-    seasonParam,
-    epParam,
+    seasonParam: seoSeason,
+    epParam: seoEpisode,
     hasWatchMetadata,
     overview: detail?.overview ?? null,
     markdownContent: cmsPost?.markdown_content ?? null,
@@ -684,12 +768,18 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
   );
 
   useEffect(() => {
+    return () => {
+      document.getElementById('video-schema')?.remove();
+    };
+  }, []);
+
+  useEffect(() => {
     const existing = document.getElementById('video-schema');
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
       existing?.remove();
       return;
     }
-    if (!readyForSchema) {
+    if (!readyForSchema || !isVideoSourceConfigReady) {
       return;
     }
 
@@ -700,7 +790,8 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
       resolvedSlug,
       resolvedSeason,
       resolvedEpisode,
-      window.location.href
+      window.location.href,
+      safeServerIndex + 1
     );
 
     const schemaPayload = {
@@ -724,14 +815,11 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
       document.body.appendChild(scriptEl);
     }
     scriptEl.textContent = `\n${JSON.stringify(schemaPayload, null, 2)}\n`;
-
-    return () => {
-      document.getElementById('video-schema')?.remove();
-    };
   }, [
     mediaType,
     tmdbId,
     readyForSchema,
+    isVideoSourceConfigReady,
     schemaTitle,
     schemaUploadDate,
     schemaDuration,
@@ -740,6 +828,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
     resolvedSlug,
     resolvedSeason,
     resolvedEpisode,
+    safeServerIndex,
     location.pathname,
     location.search,
   ]);
@@ -829,6 +918,7 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                         onClick={() => {
                           setSelectedServerIndex(idx);
                           setServerMenuOpen(false);
+                          syncServerUrl(idx);
                         }}
                         className={cn(
                           'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors duration-150',
@@ -926,6 +1016,17 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                     setActiveEpisodeKey(null);
                     setSelectedServerIndex(0);
                     setEpisodePageState({ season: nextSeason, page: 1 });
+                    const seasonCmsEps = (cmsPost?.episodes ?? []).filter(
+                      (ep) => ep.season_number === nextSeason
+                    );
+                    const firstEpNum =
+                      seasonCmsEps.find((ep) => Boolean(ep.video_url))?.episode_number ??
+                      seasonCmsEps[0]?.episode_number ??
+                      1;
+                    syncEpisodeUrl(nextSeason, firstEpNum, {
+                      clearResume: true,
+                      serverIndex: 0,
+                    });
                   }}
                   className="h-9 cursor-pointer rounded-lg border border-line bg-elevated px-3 text-xs font-medium text-zinc-100 transition-colors hover:border-line-strong hover:bg-surface-hover focus:border-primary focus:outline-none sm:text-sm"
                 >
@@ -1009,6 +1110,10 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                       onClick={() => {
                         setActiveEpisodeKey(key);
                         setSelectedServerIndex(0);
+                        syncEpisodeUrl(ep.seasonNumber, ep.episodeNumber, {
+                          clearResume: true,
+                          serverIndex: 0,
+                        });
                       }}
                       title={ep.title}
                       className={cn(
@@ -1043,6 +1148,10 @@ function WatchPageInner({ mediaType, tmdbId }: { mediaType: MediaType; tmdbId: n
                       onClick={() => {
                         setActiveEpisodeKey(key);
                         setSelectedServerIndex(0);
+                        syncEpisodeUrl(ep.seasonNumber, ep.episodeNumber, {
+                          clearResume: true,
+                          serverIndex: 0,
+                        });
                       }}
                       className={cn(
                         'group flex items-center gap-3 rounded-xl border p-2.5 text-left transition-all duration-150',
