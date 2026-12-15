@@ -98,13 +98,6 @@ function inferVideoMimeType(url: string): string {
 function buildVideoSourceTags(videoUrl: string): string {
   const escapedUrl = escapeHtmlAttr(videoUrl);
   const mimeType = inferVideoMimeType(videoUrl);
-  if (mimeType === 'video/x-matroska') {
-    return [
-      `    <source src="${escapedUrl}" type="video/webm" />`,
-      `    <source src="${escapedUrl}" type="video/x-matroska" />`,
-      `    <source src="${escapedUrl}" />`,
-    ].join('\n');
-  }
   return `    <source src="${escapedUrl}" type="${escapeHtmlAttr(mimeType)}" />`;
 }
 

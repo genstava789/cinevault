@@ -754,12 +754,10 @@ describe('Hono Worker API Integration', () => {
     const tvMkvHtml = await tvMkvRes.text();
     expect(tvMkvHtml).toContain('<title>Arcane - S1E3</title>');
     expect(tvMkvHtml).toContain(
-      '<source src="https://levistream.web.id/api/s3/stream/cloud/Arcane/S01E03.mkv" type="video/webm" />'
-    );
-    expect(tvMkvHtml).toContain(
       '<source src="https://levistream.web.id/api/s3/stream/cloud/Arcane/S01E03.mkv" type="video/x-matroska" />'
     );
-    expect(tvMkvHtml).toContain(
+    expect(tvMkvHtml).not.toContain('type="video/webm"');
+    expect(tvMkvHtml).not.toContain(
       '<source src="https://levistream.web.id/api/s3/stream/cloud/Arcane/S01E03.mkv" />'
     );
 
