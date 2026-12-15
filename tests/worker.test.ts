@@ -651,6 +651,12 @@ describe('Hono Worker API Integration', () => {
                     video_url: 'https://cdn.example.com/arcane/s1e2.m3u8',
                     video_servers: JSON.stringify(['https://backup.example.com/arcane/s1e2.mp4']),
                   },
+                  {
+                    season_number: 1,
+                    episode_number: 3,
+                    title: 'Ep 3 MKV',
+                    video_url: 'https://levistream.web.id/api/s3/stream/cloud/Arcane/S01E03.mkv',
+                  },
                 ] as T[],
               };
             }
@@ -736,6 +742,25 @@ describe('Hono Worker API Integration', () => {
     expect(tvAliasRes.status).toBe(200);
     expect(await tvAliasRes.text()).toContain(
       '<source src="https://cdn.example.com/arcane/s1e2.m3u8" type="application/x-mpegURL" />'
+    );
+
+    const tvMkvRes = await videoSourceWorker.fetch(
+      new Request(
+        'https://levistream-source.storage03.workers.dev/v/tv/94605?post=arcane&season=1&ep=3'
+      ),
+      { DB: mockDb }
+    );
+    expect(tvMkvRes.status).toBe(200);
+    const tvMkvHtml = await tvMkvRes.text();
+    expect(tvMkvHtml).toContain('<title>Arcane - S1E3</title>');
+    expect(tvMkvHtml).toContain(
+      '<source src="https://levistream.web.id/api/s3/stream/cloud/Arcane/S01E03.mkv" type="video/webm" />'
+    );
+    expect(tvMkvHtml).toContain(
+      '<source src="https://levistream.web.id/api/s3/stream/cloud/Arcane/S01E03.mkv" type="video/x-matroska" />'
+    );
+    expect(tvMkvHtml).toContain(
+      '<source src="https://levistream.web.id/api/s3/stream/cloud/Arcane/S01E03.mkv" />'
     );
 
     const mainWatchAliasRes = await app.request(

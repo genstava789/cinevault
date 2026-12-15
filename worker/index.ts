@@ -3443,6 +3443,12 @@ app.get('/api/admin/gdrive/files', async (c) => {
   }
 });
 
+function parseTotalSizeFromContentRange(contentRange: string | null): string | null {
+  if (!contentRange) return null;
+  const match = contentRange.match(/\/(\d+)$/);
+  return match ? match[1] : null;
+}
+
 async function handleGdriveVideoStream(c: Context<{ Bindings: Env }>): Promise<Response> {
   const fileId = c.req.param('fileId')?.trim() || '';
   const rawFilename = c.req.param('filename')?.trim() || '';
@@ -3536,21 +3542,47 @@ async function handleGdriveVideoStream(c: Context<{ Bindings: Env }>): Promise<R
     Authorization: `Bearer ${tokenResult.accessToken}`,
   };
   const rangeHeader = c.req.header('Range');
-  if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
-    upstreamHeaders.Range = rangeHeader.trim();
+  const safeRange =
+    rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim()) ? rangeHeader.trim() : undefined;
+  if (safeRange) {
+    upstreamHeaders.Range = safeRange;
   }
 
+  const isHead = c.req.method === 'HEAD';
+  let usedRangeHeadFallback = false;
+  const driveMediaUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&acknowledgeAbuse=true&supportsAllDrives=true`;
+
   try {
-    const upstream = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&acknowledgeAbuse=true&supportsAllDrives=true`,
-      {
-        method: c.req.method === 'HEAD' ? 'HEAD' : 'GET',
+    let upstream: Response | null = null;
+    try {
+      upstream = await fetch(driveMediaUrl, {
+        method: isHead ? 'HEAD' : 'GET',
         headers: upstreamHeaders,
         redirect: 'follow',
-      }
-    );
+      });
+    } catch (headErr) {
+      if (!isHead) throw headErr;
+    }
+
+    if (isHead && (!upstream || (!upstream.ok && upstream.status !== 404))) {
+      await upstream?.body?.cancel().catch(() => undefined);
+      upstream = await fetch(driveMediaUrl, {
+        method: 'GET',
+        headers: {
+          ...upstreamHeaders,
+          Range: safeRange ?? 'bytes=0-0',
+        },
+        redirect: 'follow',
+      });
+      usedRangeHeadFallback = true;
+    }
+
+    if (!upstream) {
+      return c.json({ error: 'Gagal mengalirkan video dari Google Drive.' }, 502);
+    }
 
     if (!upstream.ok && upstream.status !== 206) {
+      await upstream.body?.cancel().catch(() => undefined);
       return c.json({ error: `Upstream Google Drive status ${upstream.status}.` }, 502);
     }
 
@@ -3566,16 +3598,30 @@ async function handleGdriveVideoStream(c: Context<{ Bindings: Env }>): Promise<R
     headers.set('X-Content-Type-Options', 'nosniff');
 
     const contentRange = upstream.headers.get('Content-Range');
-    if (contentRange) headers.set('Content-Range', contentRange);
     const contentLength = upstream.headers.get('Content-Length');
-    if (contentLength) {
-      headers.set('Content-Length', contentLength);
-    } else if (!rangeHeader && validatedMeta.sizeBytes) {
-      headers.set('Content-Length', String(validatedMeta.sizeBytes));
+    if (usedRangeHeadFallback && !safeRange) {
+      const totalSize =
+        parseTotalSizeFromContentRange(contentRange) ||
+        (validatedMeta.sizeBytes ? String(validatedMeta.sizeBytes) : contentLength);
+      if (totalSize) headers.set('Content-Length', totalSize);
+    } else {
+      if (contentRange) headers.set('Content-Range', contentRange);
+      if (contentLength) {
+        headers.set('Content-Length', contentLength);
+      } else if (!safeRange && validatedMeta.sizeBytes) {
+        headers.set('Content-Length', String(validatedMeta.sizeBytes));
+      }
     }
 
-    return new Response(c.req.method === 'HEAD' ? null : upstream.body, {
-      status: upstream.status === 206 ? 206 : 200,
+    if (isHead) {
+      await upstream.body?.cancel().catch(() => undefined);
+    }
+
+    const responseStatus =
+      usedRangeHeadFallback && !safeRange ? 200 : upstream.status === 206 ? 206 : 200;
+
+    return new Response(isHead ? null : upstream.body, {
+      status: responseStatus,
       headers,
     });
   } catch (err) {
@@ -3983,17 +4029,39 @@ async function handleS3VideoStream(c: Context<{ Bindings: Env }>): Promise<Respo
 
   const rangeHeader = c.req.header('Range')?.trim();
   const safeRange = rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader) ? rangeHeader : undefined;
+  const isHead = c.req.method === 'HEAD';
+  let usedRangeHeadFallback = false;
 
   try {
-    const upstream = await fetchS3VideoStream(config, info.bucket, info.key, {
-      method: c.req.method === 'HEAD' ? 'HEAD' : 'GET',
-      range: safeRange,
-    });
+    let upstream: Response | null = null;
+    try {
+      upstream = await fetchS3VideoStream(config, info.bucket, info.key, {
+        method: isHead ? 'HEAD' : 'GET',
+        range: safeRange,
+      });
+    } catch (headErr) {
+      if (!isHead) throw headErr;
+    }
+
+    if (isHead && (!upstream || (!upstream.ok && upstream.status !== 404))) {
+      await upstream?.body?.cancel().catch(() => undefined);
+      upstream = await fetchS3VideoStream(config, info.bucket, info.key, {
+        method: 'GET',
+        range: safeRange ?? 'bytes=0-0',
+      });
+      usedRangeHeadFallback = true;
+    }
+
+    if (!upstream) {
+      return c.json({ error: 'Gagal mengalirkan video dari S3 Bucket.' }, 502);
+    }
 
     if (upstream.status === 404) {
+      await upstream.body?.cancel().catch(() => undefined);
       return c.json({ error: 'File video tidak ditemukan di S3 Bucket.' }, 404);
     }
     if (!upstream.ok && upstream.status !== 206) {
+      await upstream.body?.cancel().catch(() => undefined);
       return c.json({ error: `Upstream S3 mengembalikan status ${upstream.status}.` }, 502);
     }
 
@@ -4018,14 +4086,26 @@ async function handleS3VideoStream(c: Context<{ Bindings: Env }>): Promise<Respo
     headers.set('X-Content-Type-Options', 'nosniff');
 
     const contentRange = upstream.headers.get('Content-Range');
-    if (contentRange) headers.set('Content-Range', contentRange);
     const contentLength = upstream.headers.get('Content-Length');
-    if (contentLength) headers.set('Content-Length', contentLength);
+    if (usedRangeHeadFallback && !safeRange) {
+      const totalSize = parseTotalSizeFromContentRange(contentRange) || contentLength;
+      if (totalSize) headers.set('Content-Length', totalSize);
+    } else {
+      if (contentRange) headers.set('Content-Range', contentRange);
+      if (contentLength) headers.set('Content-Length', contentLength);
+    }
     const etag = upstream.headers.get('ETag');
     if (etag) headers.set('ETag', etag);
 
-    return new Response(c.req.method === 'HEAD' ? null : upstream.body, {
-      status: upstream.status === 206 ? 206 : 200,
+    if (isHead) {
+      await upstream.body?.cancel().catch(() => undefined);
+    }
+
+    const responseStatus =
+      usedRangeHeadFallback && !safeRange ? 200 : upstream.status === 206 ? 206 : 200;
+
+    return new Response(isHead ? null : upstream.body, {
+      status: responseStatus,
       headers,
     });
   } catch (err) {

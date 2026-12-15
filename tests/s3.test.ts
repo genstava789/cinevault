@@ -467,4 +467,68 @@ describe('Worker S3 Admin & Stream API Integration', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('falls back to 1-byte Range GET when upstream S3 rejects HEAD on /api/s3/stream', async () => {
+    const { db, store } = createMockDb();
+    store.set(
+      's3_config',
+      JSON.stringify({
+        provider: 'Ceph',
+        endpoint: 'https://demo.s3.hf.co',
+        region: 'us-east-1',
+        bucket: 'cloud',
+        access_key_id: 'HFAKExampleAccessKey123456',
+        secret_access_key: 'deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567',
+        public_url: '',
+        force_path_style: true,
+        list_version: 2,
+        upload_cutoff: '2Gi',
+        chunk_size: '2Gi',
+        upload_prefix: '',
+      })
+    );
+    const env: Env = { ...baseEnv, DB: db };
+
+    const seenRequests: { method: string; range: string | null }[] = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(String(input));
+      seenRequests.push({ method: req.method, range: req.headers.get('Range') });
+      if (req.method === 'HEAD') {
+        return new Response(null, { status: 403 });
+      }
+      if (req.method === 'GET' && req.headers.get('Range') === 'bytes=0-0') {
+        return new Response(new Uint8Array([0x1a]), {
+          status: 206,
+          headers: {
+            'Content-Type': 'video/x-matroska',
+            'Content-Range': 'bytes 0-0/1261051867',
+            'Content-Length': '1',
+            ETag: '"mkv-etag-1"',
+          },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    try {
+      const headRes = await app.request(
+        'https://cinevault.example.com/api/s3/stream/cloud/The.Rules/S01E01.mkv',
+        { method: 'HEAD' },
+        env
+      );
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get('Content-Type')).toBe('video/x-matroska');
+      expect(headRes.headers.get('Content-Length')).toBe('1261051867');
+      expect(headRes.headers.get('Accept-Ranges')).toBe('bytes');
+      expect(headRes.headers.get('Content-Range')).toBeNull();
+      expect(headRes.headers.get('ETag')).toBe('"mkv-etag-1"');
+      expect(await headRes.text()).toBe('');
+      expect(seenRequests).toEqual([
+        { method: 'HEAD', range: null },
+        { method: 'GET', range: 'bytes=0-0' },
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

@@ -95,6 +95,19 @@ function inferVideoMimeType(url: string): string {
   return 'video/mp4';
 }
 
+function buildVideoSourceTags(videoUrl: string): string {
+  const escapedUrl = escapeHtmlAttr(videoUrl);
+  const mimeType = inferVideoMimeType(videoUrl);
+  if (mimeType === 'video/x-matroska') {
+    return [
+      `    <source src="${escapedUrl}" type="video/webm" />`,
+      `    <source src="${escapedUrl}" type="video/x-matroska" />`,
+      `    <source src="${escapedUrl}" />`,
+    ].join('\n');
+  }
+  return `    <source src="${escapedUrl}" type="${escapeHtmlAttr(mimeType)}" />`;
+}
+
 function renderNotFoundHtml(title = 'Video Tidak Tersedia'): Response {
   const html = `<!doctype html>
 <html lang="id">
@@ -331,7 +344,7 @@ export default {
     }
 
     const posterAttr = resolved.posterUrl ? ` poster="${escapeHtmlAttr(resolved.posterUrl)}"` : '';
-    const mimeType = inferVideoMimeType(resolved.videoUrl);
+    const sourceTags = buildVideoSourceTags(resolved.videoUrl);
 
     const html = `<!doctype html>
 <html lang="id">
@@ -342,7 +355,7 @@ export default {
 </head>
 <body>
   <video controls preload="none"${posterAttr}>
-    <source src="${escapeHtmlAttr(resolved.videoUrl)}" type="${escapeHtmlAttr(mimeType)}" />
+${sourceTags}
   </video>
 </body>
 </html>`;
